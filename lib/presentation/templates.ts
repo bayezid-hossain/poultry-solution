@@ -79,22 +79,39 @@ export function buildDeck(p: { month: string; officerName: string; department: s
 }
 
 // New month from an existing deck: automatic slides are regenerated in place (same order),
-// manual slides (no `source`) are copied as they are, the title slide gets the new month.
+// manual slides (no `source`) are copied with new ids and last month's label ("November - 2026")
+// replaced by the new one; the title slide is copied the same way so the officer's edits survive.
 export function carryOver(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(prev.themeId);
     const fresh = autoSlides(p.month, p.auto, p.targets, theme);
+    const oldLabel = monthLabel(prev.month), newLabel = monthLabel(p.month);
+    const relabel = (t: string) => (oldLabel && oldLabel !== newLabel ? t.split(oldLabel).join(newLabel) : t);
+    const copy = (s: Slide, onlyExact: boolean): Slide => ({
+        ...s,
+        id: newId(),
+        title: onlyExact || s.title == null ? s.title : relabel(s.title),
+        elements: s.elements.map((e) => {
+            if (e.kind !== "text") return { ...e, id: newId() };
+            const text = onlyExact ? (e.text === oldLabel ? newLabel : e.text) : relabel(e.text);
+            return { ...e, id: newId(), text };
+        }),
+    });
     const used = new Set<string>();
     const slides: Slide[] = [];
     for (const s of prev.slides) {
         if (s.type === "title") {
-            // titleSlide puts the presenter at y=500 and the department at y=556
-            const presenter = s.elements.find((e) => e.kind === "text" && e.y > 480 && e.y < 540);
-            const dept = s.elements.find((e) => e.kind === "text" && e.y >= 540);
-            slides.push(titleSlide({ title: "Monthly Presentation", subtitle: monthLabel(p.month), presenter: presenter?.kind === "text" ? presenter.text : prev.officerName, department: dept?.kind === "text" ? dept.text : "" }, theme));
+            // Only the month line changes; presenter, department and any styling edits stay.
+            slides.push(copy(s, true));
         } else if (s.source && fresh[s.source]) {
-            if (!used.has(s.source)) { slides.push(...fresh[s.source]); used.add(s.source); }
+            // All slides of one automatic source (e.g. a table spilling onto "(continued)" slides,
+            // or a slide the officer duplicated) are replaced by ONE fresh set, placed where the
+            // first of them was. The first one's `hidden` flag applies to the whole fresh set.
+            if (!used.has(s.source)) {
+                slides.push(...fresh[s.source].map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+                used.add(s.source);
+            }
         } else {
-            slides.push({ ...s, id: newId(), elements: s.elements.map((e) => ({ ...e, id: newId() })) });
+            slides.push(copy(s, false));
         }
     }
     const d = newDeck({ month: p.month, officerName: prev.officerName, themeId: prev.themeId });

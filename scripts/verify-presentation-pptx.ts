@@ -6,7 +6,8 @@ import { buildDeck } from "../lib/presentation/templates";
 const row = (monthNumber: number, chicksIn: number, feedConsumption: number, fcr: number, averagePrice: number) =>
     ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption, survivalRate: 93.5, epi: 333, fcr, averagePrice, totalRevenue: 0 });
 // Some months have no data on purpose: charts must leave gaps there, not draw zeros.
-const annual = { monthlyData: [row(1, 37300, 2000, 1.56, 130.6), row(2, 38000, 1394, 1.66, 138.4), row(3, 41200, 1800, 1.52, 141), row(5, 39900, 1700, 1.58, 128.5), row(6, 42100, 1950, 1.6, 135.2), row(11, 1200, 300, 1.5, 132)] };
+// monthNumber is 0-based like the API (January = 0)
+const annual = { monthlyData: [row(0, 37300, 2000, 1.56, 130.6), row(1, 38000, 1394, 1.66, 138.4), row(2, 41200, 1800, 1.52, 141), row(4, 39900, 1700, 1.58, 128.5), row(5, 42100, 1950, 1.6, 135.2), row(10, 1200, 300, 1.5, 132)] };
 // 20 farmers so the running-stock table spills onto a "(continued)" slide
 const names = Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, name: i === 0 ? "MAIMUNA POULTRY" : `FARMER ${i + 1}`, location: i % 2 ? "Bhaluka" : "Trishal" }));
 const farmers = { items: names.map((n, i) => ({ ...n, activeCyclesCount: i < 16 ? 1 : 0, mainStock: 100 + i * 7 })) };

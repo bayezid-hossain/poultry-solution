@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
 import { buildDeck, carryOver, MANUAL_TARGETS_KEY, type AutoData } from "../lib/presentation/templates";
+import { sectionSlide } from "../lib/presentation/layouts";
 import { getTheme } from "../lib/presentation/themes";
 
 const theme = getTheme("newhope");
 
 // ---- generators
 const annual = { monthlyData: [
-    { month: "January", monthNumber: 1, chicksIn: 37300, chicksSold: 39550, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption: 2000, survivalRate: 93.5, epi: 333, fcr: 1.56, averagePrice: 130.6, totalRevenue: 0 },
-    { month: "February", monthNumber: 2, chicksIn: 38000, chicksSold: 31800, averageAge: 31.3, totalBirdWeight: 42068, feedConsumption: 1394, survivalRate: 81.6, epi: 253, fcr: 1.66, averagePrice: 138.4, totalRevenue: 0 },
-] };
+    { month: "January", monthNumber: 0, chicksIn: 37300, chicksSold: 39550, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption: 2000, survivalRate: 93.5, epi: 333, fcr: 1.56, averagePrice: 130.6, totalRevenue: 0 },
+    { month: "February", monthNumber: 1, chicksIn: 38000, chicksSold: 31800, averageAge: 31.3, totalBirdWeight: 42068, feedConsumption: 1394, survivalRate: 81.6, epi: 253, fcr: 1.66, averagePrice: 138.4, totalRevenue: 0 },
+] }; // monthNumber is 0-based in the API (January = 0)
 const targets = { "2026-01": 40000, "2026-02": 40000 };
 
 const doc = G.docPlacementByMonth(annual, targets, theme, 2026);
@@ -17,6 +18,15 @@ const docChart = doc.elements.find((e) => e.kind === "chart")!;
 assert.ok(docChart.kind === "chart" && docChart.chartType === "barTarget");
 assert.deepEqual(docChart.kind === "chart" && docChart.series.map((s) => s.values.slice(0, 2)), [[37300, 38000], [40000, 40000]]);
 assert.equal(docChart.kind === "chart" && docChart.categories.length, 12, "all 12 months");
+
+// a full year of 0-based months: January (0) .. December (11)
+const fullYear = { monthlyData: Array.from({ length: 12 }, (_, m) => ({ ...annual.monthlyData[0], month: "", monthNumber: m, chicksIn: m === 0 ? 1000 : m === 11 ? 1200 : 1100 })) };
+const fullChart = G.docPlacementByMonth(fullYear, {}, theme, 2026).elements.find((e) => e.kind === "chart")!;
+assert.equal(fullChart.kind === "chart" && fullChart.series[0].values[0], 1000, "January (monthNumber 0) under Jan");
+assert.equal(fullChart.kind === "chart" && fullChart.series[0].values[11], 1200, "December (monthNumber 11) under Dec");
+const fullPerf = G.annualPerformance(fullYear, theme)[0].elements.find((e) => e.kind === "table")!;
+assert.equal(fullPerf.kind === "table" && fullPerf.rows[1][0], "January");
+assert.equal(fullPerf.kind === "table" && fullPerf.rows[12][0], "December");
 
 const tva = G.targetVsAchievement({ placed: 49540, target: 40000 }, theme);
 assert.ok(tva.elements.some((e) => e.kind === "text" && e.text.includes("124%")));
@@ -52,6 +62,14 @@ const runTable = running[0].elements.find((e) => e.kind === "table")!;
 assert.deepEqual(runTable.kind === "table" && runTable.rows[1], ["MAIMUNA POULTRY", "1200", "1", "186.00", "29/11/2026"]);
 assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle leaves farmer cells blank");
 
+// invalid dates and non-finite numbers render as blanks, never "Invalid Date"/"NaN"
+const badRun = G.runningStock({ items: [{ farmerId: "z", farmerName: "Z", doc: 10, age: 2, farmerMainStock: Number.NaN, mainStockUpdatedAt: "garbage" }] }, theme)[0].elements.find((e) => e.kind === "table")!;
+assert.ok(badRun.kind === "table" && !/NaN|Invalid|Infinity/.test(badRun.rows[1].join("|")), "bad stock/date render blank: " + JSON.stringify(badRun.kind === "table" && badRun.rows[1]));
+const badProd = G.productionRecord([{ farmerName: "X", doc: 1, survivalRate: Number.NaN, averageWeight: Infinity, fcr: 1, epi: 1, age: 1 }], theme)[0].elements.find((e) => e.kind === "table")!;
+assert.ok(badProd.kind === "table" && !/NaN|Infinity/.test(badProd.rows[1].join("|")), "NaN survival renders blank: " + JSON.stringify(badProd.kind === "table" && badProd.rows[1]));
+const badPerf = G.annualPerformance({ monthlyData: [{ ...annual.monthlyData[0], survivalRate: Number.NaN, fcr: Infinity }] }, theme)[0].elements.find((e) => e.kind === "table")!;
+assert.ok(badPerf.kind === "table" && !/NaN|Infinity/.test(badPerf.rows[1].join("|")), "NaN in annual table renders blank");
+
 const farmers = { items: [
     { id: "a", name: "MAIMUNA POULTRY", location: "Bhaluka", activeCyclesCount: 2, mainStock: 186 },
     { id: "b", name: "ARIFUR RAHMAN", location: "Bhaluka", activeCyclesCount: 0, mainStock: 0 },
@@ -69,8 +87,28 @@ assert.match(areaText, /Bhaluka: 3000 Pcs/);
 assert.match(areaText, /Unknown area: 500 Pcs/);
 assert.match(areaText, /Targets Achievement : 88%/);
 
+// locations are grouped ignoring case and extra whitespace
+const spelled = { items: [
+    { id: "p", name: "P", location: "Bhaluka", activeCyclesCount: 1 },
+    { id: "q", name: "Q", location: " bhaluka ", activeCyclesCount: 1 },
+    { id: "r", name: "R", location: "BHALUKA", activeCyclesCount: 1 },
+    { id: "s", name: "S", location: "Bhaluka", activeCyclesCount: 1 },
+] };
+const areaText2 = G.areaVolume({ farmers: [{ farmerId: "p", totalDoc: 100 }, { farmerId: "q", totalDoc: 200 }, { farmerId: "r", totalDoc: 300 }, { farmerId: "s", totalDoc: 400 }] }, spelled, { placed: 1000, target: 0 }, theme)
+    .elements.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.text : "")).join("\n");
+assert.match(areaText2, /Bhaluka: 1000 Pcs/);
+assert.equal((areaText2.match(/bhaluka/gi) ?? []).length, 1, "one line per area: " + areaText2);
+
 const contents = G.contents(["DOC Placements & Overview", "Feed Stock"], theme);
 assert.ok(contents.elements.some((e) => e.kind === "text" && e.text === "1. DOC Placements & Overview"));
+
+// section title box is wide enough for "Doc Placement November - 2026" and clears the right panel
+const sec = sectionSlide({ title: "Doc Placement November - 2026" }, theme);
+const secTitle = sec.elements.find((e) => e.kind === "text")!;
+const secPanel = sec.elements.find((e) => e.kind === "shape" && e.shape === "roundRect")!;
+assert.ok(secTitle.w >= 700, "section title box w >= 700");
+assert.ok(secTitle.x + secTitle.w <= secPanel.x, "title box does not overlap the panel");
+assert.ok(secPanel.x + secPanel.w <= 1280, "panel stays on the slide");
 
 // ---- templates
 const auto: AutoData = { annual, production: [], placements, active, farmers, policies: [], placedThisMonth: 3500 };
@@ -96,5 +134,27 @@ assert.equal(MANUAL_TARGETS_KEY, "docTargets");
 // title slide presenter and department survive the carry over (detected by y position)
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "Test Officer"), "presenter kept");
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "CBF Department"), "department kept");
+
+// month labels on copied manual slides move to the new month
+assert.ok(next.slides.some((s) => s.type === "section" && s.title === "Doc Placement December - 2026" && s.elements.some((e) => e.kind === "text" && e.text === "Doc Placement December - 2026")), "section slide label updated");
+assert.ok(next.slides.some((s) => s.title === "Targets December - 2026" && s.elements.some((e) => e.kind === "text" && e.text === "Targets December - 2026")), "targets slide label updated");
+assert.ok(!next.slides.some((s) => (s.title ?? "").includes("November - 2026") || s.elements.some((e) => e.kind === "text" && e.text.includes("November - 2026"))), "no stale month label left");
+
+// hidden auto slides stay hidden after regeneration (all slides of that source)
+const hid = { ...built, slides: built.slides.map((s) => (s.source === "docByMonth" || s.source === "runningStock" ? { ...s, hidden: true } : s)) };
+const nextHid = carryOver(hid, { month: "2026-12", auto, targets: {} });
+assert.ok(nextHid.slides.filter((s) => s.source === "docByMonth").every((s) => s.hidden === true), "docByMonth stays hidden");
+assert.ok(nextHid.slides.filter((s) => s.source === "runningStock").every((s) => s.hidden === true), "runningStock stays hidden");
+assert.ok(nextHid.slides.filter((s) => s.source === "feedByMonth").every((s) => !s.hidden), "visible stays visible");
+
+// title slide edits survive: copied with new ids, only the month label changes
+const t0 = built.slides[0];
+const editedTitle = { ...built, slides: [{ ...t0, elements: [...t0.elements.map((e) => (e.kind === "text" && e.text === "Monthly Presentation" ? { ...e, text: "Monthly Review", style: { ...e.style, color: "#FF0000" } } : e)), { id: "extra", kind: "text" as const, text: "Bhaluka Zone", x: 76, y: 620, w: 400, h: 30, rotation: 0, z: 2, style: { fontSize: 12 } }] }, ...built.slides.slice(1)] };
+const nextTitle = carryOver(editedTitle, { month: "2026-12", auto, targets: {} }).slides[0];
+assert.equal(nextTitle.type, "title");
+assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "Monthly Review" && e.style.color === "#FF0000"), "edited title kept");
+assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "Bhaluka Zone"), "added element kept");
+assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "December - 2026"), "month label replaced");
+assert.ok(nextTitle.elements.every((e) => !t0.elements.some((o) => o.id === e.id)) && nextTitle.id !== t0.id, "new ids");
 
 console.log("presentation generators: all assertions passed");

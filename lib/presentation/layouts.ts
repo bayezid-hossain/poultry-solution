@@ -33,8 +33,8 @@ export function sectionSlide(p: { title: string }, theme: Theme): Slide {
     return base("section", "section", p.title, [
         logo({ x: 90, y: 64, w: 100, h: 110 }),
         { id: newId(), kind: "shape", shape: "ellipse", x: 90, y: 222, w: 24, h: 24, rotation: 0, z: 1, style: { fill: theme.accent, radius: 12 } },
-        text(p.title, { x: 90, y: 260, w: 640, h: 200 }, { fontSize: 40, bold: true, color: "#FFFFFF", font: "title" }),
-        { id: newId(), kind: "shape", shape: "roundRect", x: 790, y: 150, w: 420, h: 420, rotation: 0, z: 1, style: { fill: "#FFFFFF22", radius: 24 } },
+        text(p.title, { x: 90, y: 260, w: 740, h: 200 }, { fontSize: 40, bold: true, color: "#FFFFFF", font: "title" }),
+        { id: newId(), kind: "shape", shape: "roundRect", x: 850, y: 150, w: 360, h: 420, rotation: 0, z: 1, style: { fill: "#FFFFFF22", radius: 24 } },
     ]);
 }
 

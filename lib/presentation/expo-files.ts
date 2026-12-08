@@ -9,10 +9,12 @@ export const expoFiles: FileAdapter = {
     },
     read: (p) => FileSystem.readAsStringAsync(p),
     write: (p, s) => FileSystem.writeAsStringAsync(p, s),
+    // Not atomic: a crash between delete and move leaves only <id>.json.tmp, which the deck
+    // store's load() and list() pick up and recover (see storage.ts).
     async move(from, to) {
         await FileSystem.deleteAsync(to, { idempotent: true });
         await FileSystem.moveAsync({ from, to });
     },
     remove: (p) => FileSystem.deleteAsync(p, { idempotent: true }),
-    list: (dir) => FileSystem.readDirectoryAsync(dir),
+    list: (dir) => FileSystem.readDirectoryAsync(dir),             // files and folders directly in dir
 };

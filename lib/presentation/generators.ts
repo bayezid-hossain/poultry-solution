@@ -6,20 +6,24 @@ export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "A
 const KG_PER_BAG = 50;
 
 type MonthRow = { monthNumber: number; chicksIn: number; chicksSold: number; averageAge: number; totalBirdWeight: number; feedConsumption: number; survivalRate: number; epi: number; fcr: number; averagePrice: number };
+// monthNumber is 0-based (January = 0), as the reports API sends it.
 type Annual = { monthlyData: MonthRow[] };
 
 const byMonth = (a: Annual, pick: (r: MonthRow) => number | null) =>
     MONTHS_SHORT.map((_, i) => {
-        const r = a.monthlyData.find((m) => m.monthNumber === i + 1);
+        const r = a.monthlyData.find((m) => m.monthNumber === i);
         const v = r ? pick(r) : null;
-        return v == null || Number.isNaN(v) || v === 0 ? null : v;
+        return v == null || !Number.isFinite(v) || v === 0 ? null : v;
     });
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+// Table cell for a number: blank instead of "NaN"/"Infinity" when the value is missing or broken.
+const fmt = (n: number | null | undefined, digits?: number) => (n == null || !Number.isFinite(n) ? "" : digits == null ? String(n) : round(n, digits).toFixed(digits));
 const pct = (placed: number, target: number) => (target > 0 ? `${Math.round((placed / target) * 100)}%` : "-");
 // Local time on purpose: the officer reads the date in their own timezone.
 const ddmmyyyy = (iso?: string | Date | null) => {
     if (!iso) return "";
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
     return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 };
 
@@ -62,13 +66,13 @@ export function annualPerformance(a: Annual, theme: Theme): Slide[] {
     const rows = [["Month", "Chicks In", "Chicks Sold", "Age (days)", "Bird Weight", "Feed (Ton)", "Survival %", "EPI", "FCR", "Price"]];
     for (const r of [...a.monthlyData].sort((x, y) => x.monthNumber - y.monthNumber)) {
         if (!r.chicksIn && !r.chicksSold) continue;
-        rows.push([names[r.monthNumber - 1], String(r.chicksIn), String(r.chicksSold), round(r.averageAge).toFixed(2), String(Math.round(r.totalBirdWeight)), ((r.feedConsumption * KG_PER_BAG) / 1000).toFixed(1), round(r.survivalRate).toFixed(2), String(Math.round(r.epi)), round(r.fcr).toFixed(2), round(r.averagePrice).toFixed(2)]);
+        rows.push([names[r.monthNumber] ?? "", fmt(r.chicksIn), fmt(r.chicksSold), fmt(r.averageAge, 2), fmt(r.totalBirdWeight, 0), fmt((r.feedConsumption * KG_PER_BAG) / 1000, 1), fmt(r.survivalRate, 2), fmt(r.epi, 0), fmt(r.fcr, 2), fmt(r.averagePrice, 2)]);
     }
     return tableSlides({ title: "Jan To Dec Broiler Performance", rows, headerRow: true, rowsPerSlide: 13, source: "annualPerformance" }, theme);
 }
 
 export function productionRecord(rows: { farmerName: string; doc: number; survivalRate: number; averageWeight: number; fcr: number; epi: number; age: number }[], theme: Theme): Slide[] {
-    const t = [["Farmer", "DOC", "Surv. %", "Avg Wt (kg)", "FCR", "EPI", "Age"], ...rows.map((r) => [r.farmerName, String(r.doc), `${round(r.survivalRate).toFixed(2)}%`, round(r.averageWeight).toFixed(2), round(r.fcr).toFixed(2), round(r.epi).toFixed(2), round(r.age).toFixed(2)])];
+    const t = [["Farmer", "DOC", "Surv. %", "Avg Wt (kg)", "FCR", "EPI", "Age"], ...rows.map((r) => [r.farmerName, fmt(r.doc), Number.isFinite(r.survivalRate) ? `${fmt(r.survivalRate, 2)}%` : "", fmt(r.averageWeight, 2), fmt(r.fcr, 2), fmt(r.epi, 2), fmt(r.age, 2)])];
     return tableSlides({ title: "This Month Production Record", rows: t, headerRow: true, rowsPerSlide: 13, source: "productionRecord" }, theme);
 }
 
@@ -79,7 +83,7 @@ export function runningStock(active: Active, theme: Theme): Slide[] {
     let last = "";
     for (const c of sorted) {
         const first = c.farmerId !== last;
-        rows.push([first ? c.farmerName : "", String(c.doc), String(c.age), first ? Number(c.farmerMainStock ?? 0).toFixed(2) : "", first ? ddmmyyyy(c.mainStockUpdatedAt) : ""]);
+        rows.push([first ? c.farmerName : "", fmt(c.doc), fmt(c.age), first ? fmt(Number(c.farmerMainStock ?? 0), 2) : "", first ? ddmmyyyy(c.mainStockUpdatedAt) : ""]);
         last = c.farmerId;
     }
     return tableSlides({ title: "Doc and Feed Stock and Running Doc Input", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock" }, theme);
@@ -93,11 +97,23 @@ export function emptyFarmers(f: Farmers, theme: Theme): Slide[] {
 }
 
 export function areaVolume(placements: { farmers: { farmerId: string; totalDoc: number }[] }, f: Farmers, p: { placed: number; target: number }, theme: Theme): Slide {
-    const loc = new Map(f.items.map((x) => [x.id, (x.location || "").trim()]));
-    const totals = new Map<string, number>();
+    // Group "Bhaluka", " bhaluka ", "BHALUKA" together; show the spelling used most (ties: first seen).
+    const keyOf = (l: string) => l.trim().replace(/\s+/g, " ").toLowerCase();
+    const loc = new Map(f.items.map((x) => [x.id, (x.location || "").trim().replace(/\s+/g, " ")]));
+    const groups = new Map<string, { total: number; spellings: Map<string, number> }>();
     for (const x of placements.farmers) {
-        const area = loc.get(x.farmerId) || "Unknown area";
-        totals.set(area, (totals.get(area) ?? 0) + x.totalDoc);
+        const spelling = loc.get(x.farmerId) || "Unknown area";
+        const key = keyOf(spelling);
+        const g = groups.get(key) ?? { total: 0, spellings: new Map<string, number>() };
+        g.total += x.totalDoc;
+        g.spellings.set(spelling, (g.spellings.get(spelling) ?? 0) + 1);
+        groups.set(key, g);
+    }
+    const totals = new Map<string, number>();
+    for (const g of groups.values()) {
+        let best = "", n = 0;
+        for (const [sp, c] of g.spellings) if (c > n) { best = sp; n = c; }
+        totals.set(best, g.total);
     }
     const lines = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([a, v]) => `${a}: ${v} Pcs`);
     const body = [`Actual Target: ${p.target || "-"} Pcs`, `Doc Input : ${p.placed} Pcs`, `Targets Achievement : ${pct(p.placed, p.target)}`, "", ...lines].join("\n");
