@@ -1,9 +1,10 @@
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
+import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
     addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, updateElement, updateSlide,
-    type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
+    type ChartElement, type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
 import { importPhoto } from "@/lib/presentation/photos";
 import type { Theme } from "@/lib/presentation/themes";
@@ -11,7 +12,7 @@ import type { LucideIcon } from "lucide-react-native";
 import {
     AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, BarChart3, Bold, Camera, Copy, Crop as CropIcon, Eye, EyeOff,
     FlipHorizontal2, FlipVertical2, ImageIcon, Italic, List, Lock, Palette, Pencil, Proportions, RotateCw, Rows3, SendToBack,
-    BringToFront, Table2, Trash2, Undo2,
+    BringToFront, Link2, Link2Off, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -89,6 +90,15 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
     const [modal, setModal] = useState<null | "text" | "table" | "chart" | "replace">(null);
     const [colours, setColours] = useState(false);
     const patch = (p: ElementPatch) => commit((d) => updateElement(d, slide.id, el.id, p));
+    // Changes that touch several elements of this slide (chart data + its linked table).
+    const editSlide = (fn: (s: Slide) => Slide) => commit((d) => {
+        const s = d.slides.find((x) => x.id === slide.id);
+        return s ? updateSlide(d, slide.id, { elements: fn(s).elements }) : d;
+    });
+    const linkedChart = el.kind === "table" && el.linkedChartId
+        ? slide.elements.find((e): e is ChartElement => e.id === el.linkedChartId && e.kind === "chart")
+        : undefined;
+    const dataChart = el.kind === "chart" ? el : linkedChart;   // whose data the "chart" modal edits
     const style = (s: Partial<SlideElement["style"]>) => patch({ style: { ...el.style, ...s } });
 
     const common = (
@@ -150,6 +160,14 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Ratio" icon={Proportions} onPress={originalRatio} />
             </>
         );
+    } else if (el.kind === "table" && linkedChart) {
+        // A linked table mirrors its chart: edit the chart's data instead, or unlink to edit freely.
+        tools = (
+            <>
+                <ToolButton label="Chart data" icon={Pencil} onPress={() => setModal("chart")} />
+                <ToolButton label="Unlink" icon={Link2Off} onPress={() => patch({ linkedChartId: undefined })} />
+            </>
+        );
     } else if (el.kind === "table") {
         const cols = Math.max(1, ...el.rows.map((r) => r.length));
         tools = (
@@ -176,6 +194,9 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Data" icon={Pencil} onPress={() => setModal("chart")} />
                 <ToolButton label={names[el.chartType]} icon={BarChart3} onPress={() => patch({ chartType: next })} />
                 <ToolButton label="Values" icon={el.showValues ? Eye : EyeOff} active={el.showValues} onPress={() => patch({ showValues: !el.showValues })} />
+                <ToolButton label="Colours" icon={Palette} active={colours} onPress={() => setColours(!colours)} />
+                <ToolButton label={linkedTable(slide, el.id) ? "Unlink table" : "Link table"} icon={linkedTable(slide, el.id) ? Link2Off : Link2}
+                    onPress={() => editSlide((s) => toggleTableLink(s, el.id, theme))} />
             </>
         );
     }
@@ -195,6 +216,19 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     })}
                 </ScrollView>
             )}
+            {el.kind === "chart" && colours && el.series.map((s, i) => {
+                const current = seriesColor(el, i, theme.chartColors).toUpperCase();
+                return (
+                    <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 4, alignItems: "center" }}>
+                        <Text numberOfLines={1} className="text-xs font-semibold w-20">{s.name || `Series ${i + 1}`}</Text>
+                        {swatches.map((c) => (
+                            <Pressable key={c} accessibilityLabel={`${s.name} colour ${c}`} accessibilityRole="button"
+                                onPress={() => commit((d) => updateElement(d, slide.id, el.id, { seriesColors: setSeriesColor(el, i, c).seriesColors }))}
+                                style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: current === c ? 3 : 1, borderColor: current === c ? "#3B82F6" : "#9CA3AF" }} />
+                        ))}
+                    </ScrollView>
+                );
+            })}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 8, alignItems: "center" }}>
                 {tools}
                 {tools ? <Divider /> : null}
@@ -207,9 +241,9 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             {el.kind === "table" && (
                 <TableEditModal open={modal === "table"} initial={el.rows} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows) => { setModal(null); patch({ rows }); }} />
             )}
-            {el.kind === "chart" && (
-                <ChartEditModal open={modal === "chart"} categories={el.categories} series={el.series} onCancel={() => setModal(null)}
-                    onSave={(data) => { setModal(null); patch(data); }} />
+            {dataChart && (
+                <ChartEditModal open={modal === "chart"} categories={dataChart.categories} series={dataChart.series} onCancel={() => setModal(null)}
+                    onSave={(data) => { setModal(null); editSlide((s) => applyChartData(s, dataChart.id, data)); }} />
             )}
             {el.kind === "image" && (
                 <ActionSheet open={modal === "replace"} title="Replace photo" onClose={() => setModal(null)} actions={[

@@ -23,10 +23,12 @@ type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyl
 
 export type TextElement = Base & { kind: "text"; text: string };
 export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number; naturalH: number; crop: Crop; flipH: boolean; flipV: boolean };
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean };
+// linkedChartId: the table mirrors that chart's data (rewritten whenever the chart data is saved).
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
-export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean };
+// seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
+export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
 export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
 

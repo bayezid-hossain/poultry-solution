@@ -1,4 +1,5 @@
-import { newId, type ChartSeries, type ChartType, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
+import { chartTableRows } from "./chart-link";
+import { newId, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
 import type { Theme } from "./themes";
 
 // Logo asset key; the renderer and exporter resolve it (see SlideCanvas and export.ts).
@@ -61,9 +62,9 @@ export function tableSlides(p: { title: string; rows: string[][]; headerRow: boo
 }
 
 export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string }, theme: Theme): Slide {
-    const chart: SlideElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 } };
-    const rows = [["", ...p.categories], ...p.series.map((s) => [s.name, ...s.values.map((v) => (v == null ? "" : String(v)))])];
-    const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, x: 64, y: 560, w: 1152, h: Math.min(150, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 10, color: theme.bodyColor } };
+    const chart: ChartElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 } };
+    const rows = chartTableRows(chart);
+    const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, linkedChartId: chart.id, x: 64, y: 560, w: 1152, h: Math.min(150, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 10, color: theme.bodyColor } };
     return base("chartTable", "chartTable", p.title, [...header(p.title, theme), chart, table], p.source);
 }
 

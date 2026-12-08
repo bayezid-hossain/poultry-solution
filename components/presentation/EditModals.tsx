@@ -108,7 +108,7 @@ function CellGrid({ rows, onChange, focus, onFocusCell, headerRow, firstColLabel
 }) {
     const set = (i: number, j: number, v: string) => onChange(rows.map((r, ri) => (ri !== i ? r : r.map((c, cj) => (cj === j ? v : c)))));
     return (
-        <ScrollView horizontal keyboardShouldPersistTaps="handled">
+        <ScrollView horizontal nestedScrollEnabled keyboardShouldPersistTaps="handled">
             <View>
                 {rows.map((r, i) => (
                     <View key={i} className="flex-row">
@@ -151,24 +151,24 @@ function GridTools({ rows, focus, setRows, setFocus, rowName, colName, firstRow 
     const withRowLabel = (g: string[][], at: number) => (newRowLabel ? g.map((row, i) => (i === at ? [newRowLabel(at), ...row.slice(1)] : row)) : g);
     const withColLabel = (g: string[][], at: number) => (newColLabel ? g.map((row, i) => (i === 0 ? row.map((v, j) => (j === at ? newColLabel(at) : v)) : row)) : g);
     return (
-        <View className="gap-2 px-5 pb-3">
-            <View className="flex-row flex-wrap items-center gap-2">
-                <Text className="text-xs font-bold text-muted-foreground w-24">{rowName} {r + 1}</Text>
-                <SmallButton label="Above" icon={Plus} disabled={!rowOk} onPress={() => apply(withRowLabel(insertRow(rows, r), r), { r: r + 1, c })} />
-                <SmallButton label="Below" icon={Plus} onPress={() => apply(withRowLabel(insertRow(rows, r + 1), r + 1), { r: r + 1, c })} />
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" className="grow-0" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 8, gap: 16, alignItems: "center" }}>
+            <View className="flex-row items-center gap-2">
+                <Text className="text-xs font-bold text-muted-foreground mr-1">{rowName} {r + 1}</Text>
+                <SmallButton label="Add above" icon={Plus} disabled={!rowOk} onPress={() => apply(withRowLabel(insertRow(rows, r), r), { r: r + 1, c })} />
+                <SmallButton label="Add below" icon={Plus} onPress={() => apply(withRowLabel(insertRow(rows, r + 1), r + 1), { r: r + 1, c })} />
                 <SmallButton label="Up" icon={ArrowUp} disabled={!rowOk || r <= firstRow} onPress={() => apply(moveRow(rows, r, r - 1), { r: r - 1, c })} />
                 <SmallButton label="Down" icon={ArrowDown} disabled={!rowOk || r >= nRows - 1} onPress={() => apply(moveRow(rows, r, r + 1), { r: r + 1, c })} />
                 <SmallButton label="Delete" icon={Trash2} disabled={!rowOk || nRows - firstRow <= 1} onPress={() => apply(deleteRow(rows, r), { r: Math.min(r, nRows - 2), c })} />
             </View>
-            <View className="flex-row flex-wrap items-center gap-2">
-                <Text className="text-xs font-bold text-muted-foreground w-24">{colName} {c + 1}</Text>
-                <SmallButton label="Left" icon={Plus} disabled={!colOk} onPress={() => apply(withColLabel(insertCol(rows, c), c), { r, c: c + 1 })} />
-                <SmallButton label="Right" icon={Plus} onPress={() => apply(withColLabel(insertCol(rows, c + 1), c + 1), { r, c: c + 1 })} />
+            <View className="flex-row items-center gap-2">
+                <Text className="text-xs font-bold text-muted-foreground mr-1">{colName} {c + 1}</Text>
+                <SmallButton label="Add left" icon={Plus} disabled={!colOk} onPress={() => apply(withColLabel(insertCol(rows, c), c), { r, c: c + 1 })} />
+                <SmallButton label="Add right" icon={Plus} onPress={() => apply(withColLabel(insertCol(rows, c + 1), c + 1), { r, c: c + 1 })} />
                 <SmallButton label="Left" icon={ArrowLeft} disabled={!colOk || c <= firstCol} onPress={() => apply(moveCol(rows, c, c - 1), { r, c: c - 1 })} />
                 <SmallButton label="Right" icon={ArrowRight} disabled={!colOk || c >= nCols - 1} onPress={() => apply(moveCol(rows, c, c + 1), { r, c: c + 1 })} />
                 <SmallButton label="Delete" icon={Trash2} disabled={!colOk || nCols - firstCol <= 1} onPress={() => apply(deleteCol(rows, c), { r, c: Math.min(c, nCols - 2) })} />
             </View>
-        </View>
+        </ScrollView>
     );
 }
 
@@ -183,9 +183,9 @@ export function TableEditModal({ open, initial, headerRow, onCancel, onSave }: {
     const norm = normalize(rows);
     return (
         <Sheet open={open} onClose={onCancel} title="Edit table" full>
-            <Text variant="muted" className="text-xs px-5 pb-2">Tap a cell, then use the buttons to add, move or delete its row or column.</Text>
+            <Text variant="muted" numberOfLines={1} className="text-xs px-5 pb-1">Tap a cell; the buttons act on its row and column. Scroll to see more.</Text>
             <GridTools rows={norm} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Row" colName="Column" />
-            <ScrollView className="flex-1 px-5" keyboardShouldPersistTaps="handled">
+            <ScrollView className="flex-1 px-5" nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
                 <CellGrid rows={norm} onChange={setRows} focus={focus} onFocusCell={setFocus} headerRow={headerRow} />
             </ScrollView>
             <Footer onCancel={onCancel} onSave={() => onSave(norm)} />
@@ -221,10 +221,10 @@ export function ChartEditModal({ open, categories, series, onCancel, onSave }: {
     };
     return (
         <Sheet open={open} onClose={onCancel} title="Edit chart data" full>
-            <Text variant="muted" className="text-xs px-5 pb-2">First row: category names. Each other row: series name, then its values. Leave a value empty for no data. Tap a cell to add, move or delete its series or category.</Text>
+            <Text variant="muted" numberOfLines={2} className="text-xs px-5 pb-1">Row 1: categories. Other rows: series name, then values (empty = no data). Tap a cell; the buttons act on its series and category.</Text>
             <GridTools rows={rows} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Series" colName="Category"
                 firstRow={1} firstCol={1} newRowLabel={(n) => `Series ${n}`} newColLabel={(n) => `Item ${n}`} />
-            <ScrollView className="flex-1 px-5" keyboardShouldPersistTaps="handled">
+            <ScrollView className="flex-1 px-5" nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
                 <CellGrid rows={rows} onChange={setRows} focus={focus} onFocusCell={setFocus} headerRow firstColLabel numeric />
             </ScrollView>
             <Footer onCancel={onCancel} onSave={save} />

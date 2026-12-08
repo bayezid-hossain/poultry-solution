@@ -1,4 +1,5 @@
 import PptxGenJS from "pptxgenjs";
+import { seriesColor } from "./chart-link";
 import { LOGO_URI } from "./layouts";
 import type { ChartElement, Deck, Slide, SlideElement, TableElement } from "./model";
 import { getTheme, type Theme } from "./themes";
@@ -95,7 +96,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
     const data = el.series.map((s) => ({ name: s.name, labels: el.categories, values: s.values.map((v) => (v == null ? null : v)) as number[] }));
     // One colour per series, like ChartView. A single-series chart gets a one-entry list: with more entries
     // pptxgenjs colours every bar differently (varyColors).
-    const colors = el.series.map((_, i) => hex(theme.chartColors[i % theme.chartColors.length])!);
+    const colors = el.series.map((_, i) => hex(seriesColor(el, i, theme.chartColors))!);
     const fs = el.style.fontSize ?? 10;
     const common: PptxGenJS.IChartOpts = {
         ...box, // chart frames cannot be rotated in PowerPoint; rotation is ignored for charts

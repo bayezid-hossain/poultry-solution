@@ -1,3 +1,4 @@
+import { seriesColor } from "@/lib/presentation/chart-link";
 import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
 import type { Theme } from "@/lib/presentation/themes";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
@@ -29,7 +30,7 @@ export function ChartView({ el, theme, width, height, scale }: { el: ChartElemen
     const slot = plotW / n;
     const y = (v: number) => padT + plotH - ((v - bottom) / range) * plotH;
     const y0 = y(0);
-    const color = (i: number) => theme.chartColors[i % theme.chartColors.length];
+    const color = (i: number) => seriesColor(el, i, theme.chartColors);
 
     const bars = el.chartType === "line" ? [] : el.chartType === "barTarget" ? el.series.slice(0, 1) : el.series;
     const lines = el.chartType === "line" ? el.series : el.chartType === "barTarget" ? el.series.slice(1) : [];
