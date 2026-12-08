@@ -1,3 +1,4 @@
+import { ActionSheet, ConfirmSheet, PromptSheet } from "@/components/presentation/EditModals";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -12,9 +13,9 @@ import { newId } from "@/lib/presentation/model";
 import { buildDeck, carryOver, DEPARTMENT } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
-import { CopyPlus, FilePlus2, Presentation } from "lucide-react-native";
+import { Copy, CopyPlus, FilePlus2, Pencil, Presentation, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { toast } from "sonner-native";
 
 const store = createDeckStore(expoFiles);
@@ -46,8 +47,9 @@ export default function PresentationsScreen() {
     const creating = useRef(false);
     // DOC targets stored in the newest deck; used to pre-fill the target and to seed a fresh deck.
     const [storedTargets, setStoredTargets] = useState<Record<string, number>>({});
-    // Long-press menu: the deck it is for, and whether the rename field is showing.
-    const [menu, setMenu] = useState<{ deck: DeckSummary; renaming: boolean; title: string } | null>(null);
+    // Long-press: the menu sheet, then the rename prompt or the delete confirmation for that deck.
+    const [sheet, setSheet] = useState<{ deck: DeckSummary; mode: "menu" | "rename" | "delete" } | null>(null);
+    const closeSheet = useCallback(() => setSheet(null), []);
 
     const reload = useCallback(() => {
         store
@@ -120,18 +122,12 @@ export default function PresentationsScreen() {
         }
     };
 
-    const manage = (d: DeckSummary) => setMenu({ deck: d, renaming: false, title: d.title });
+    const manage = (d: DeckSummary) => setSheet({ deck: d, mode: "menu" });
 
-    const rename = async () => {
-        if (!menu) return;
-        const title = menu.title.trim();
-        if (!title) {
-            toast.error("Enter a name");
-            return;
-        }
-        setMenu(null);
+    const rename = async (d: DeckSummary, title: string) => {
+        setSheet(null);
         try {
-            const deck = await store.load(menu.deck.id);
+            const deck = await store.load(d.id);
             await store.save({ ...deck, title, updatedAt: new Date().toISOString() });
             toast.success("Presentation renamed");
         } catch (e) {
@@ -142,7 +138,6 @@ export default function PresentationsScreen() {
     };
 
     const duplicate = async (d: DeckSummary) => {
-        setMenu(null);
         try {
             const deck = await store.load(d.id);
             const now = new Date().toISOString();
@@ -156,24 +151,15 @@ export default function PresentationsScreen() {
         reload();
     };
 
-    const confirmDelete = (d: DeckSummary) => {
-        setMenu(null);
-        Alert.alert("Delete presentation?", `"${d.title}" and its photos will be removed from this phone.`, [
-            { text: "Cancel", style: "cancel" },
-            {
-                text: "Delete",
-                style: "destructive",
-                onPress: async () => {
-                    try {
-                        await store.remove(d.id);
-                        toast.success("Presentation deleted");
-                    } catch {
-                        toast.error("Could not delete the presentation");
-                    }
-                    reload();
-                },
-            },
-        ]);
+    const remove = async (d: DeckSummary) => {
+        setSheet(null);
+        try {
+            await store.remove(d.id);
+            toast.success("Presentation deleted");
+        } catch {
+            toast.error("Could not delete the presentation");
+        }
+        reload();
     };
 
     if (membership && !membership.isPro) {
@@ -294,51 +280,35 @@ export default function PresentationsScreen() {
                     </Pressable>
                 )}
             />
-            {/* Alert.prompt is iOS-only and Android alerts hold at most 3 buttons, so the menu is a small modal. */}
-            <Modal visible={!!menu} transparent animationType="fade" onRequestClose={() => setMenu(null)}>
-                <Pressable className="flex-1 bg-black/50 items-center justify-center px-6" onPress={() => setMenu(null)}>
-                    <Pressable className="w-full max-w-sm rounded-2xl bg-card p-5 gap-3" onPress={() => {}}>
-                        <Text className="text-base font-bold text-foreground" numberOfLines={2}>{menu?.deck.title}</Text>
-                        {menu?.renaming ? (
-                            <>
-                                <Input
-                                    value={menu.title}
-                                    onChangeText={(t) => setMenu((m) => (m ? { ...m, title: t } : m))}
-                                    autoFocus
-                                    selectTextOnFocus
-                                    returnKeyType="done"
-                                    onSubmitEditing={rename}
-                                    className="h-11 rounded-xl"
-                                />
-                                <View className="flex-row gap-3">
-                                    <Button variant="outline" className="flex-1 h-11 rounded-xl" onPress={() => setMenu(null)}>
-                                        <Text className="font-bold">Cancel</Text>
-                                    </Button>
-                                    <Button className="flex-1 h-11 rounded-xl" onPress={rename}>
-                                        <Text className="font-bold">Save</Text>
-                                    </Button>
-                                </View>
-                            </>
-                        ) : (
-                            <>
-                                <Text variant="muted" className="text-xs -mt-2">{menu?.deck.slideCount} slides</Text>
-                                <Button variant="outline" className="h-11 rounded-xl" onPress={() => setMenu((m) => (m ? { ...m, renaming: true } : m))}>
-                                    <Text className="font-bold">Rename</Text>
-                                </Button>
-                                <Button variant="outline" className="h-11 rounded-xl" onPress={() => menu && duplicate(menu.deck)}>
-                                    <Text className="font-bold">Duplicate</Text>
-                                </Button>
-                                <Button variant="destructive" className="h-11 rounded-xl" onPress={() => menu && confirmDelete(menu.deck)}>
-                                    <Text className="font-bold">Delete</Text>
-                                </Button>
-                                <Button variant="ghost" className="h-11 rounded-xl" onPress={() => setMenu(null)}>
-                                    <Text className="font-bold">Cancel</Text>
-                                </Button>
-                            </>
-                        )}
-                    </Pressable>
-                </Pressable>
-            </Modal>
+            <ActionSheet
+                open={sheet?.mode === "menu"}
+                title={sheet?.deck.title ?? ""}
+                subtitle={sheet ? `${sheet.deck.slideCount} slides` : undefined}
+                onClose={closeSheet}
+                actions={sheet ? [
+                    { label: "Rename", description: "Change the presentation name", icon: Pencil, onPress: () => setSheet({ deck: sheet.deck, mode: "rename" }) },
+                    { label: "Duplicate", description: "Make a copy with all slides and photos", icon: Copy, onPress: () => duplicate(sheet.deck) },
+                    { label: "Delete", description: "Remove it from this phone", icon: Trash2, destructive: true, onPress: () => setSheet({ deck: sheet.deck, mode: "delete" }) },
+                ] : []}
+            />
+            <PromptSheet
+                open={sheet?.mode === "rename"}
+                title="Rename presentation"
+                initial={sheet?.deck.title ?? ""}
+                placeholder="Presentation name"
+                onCancel={closeSheet}
+                onSave={(t) => sheet && rename(sheet.deck, t)}
+            />
+            <ConfirmSheet
+                open={sheet?.mode === "delete"}
+                title="Delete presentation?"
+                description={sheet ? `"${sheet.deck.title}" and its photos will be removed from this phone. This cannot be undone.` : ""}
+                confirmLabel="Delete"
+                icon={Trash2}
+                destructive
+                onCancel={closeSheet}
+                onConfirm={() => sheet && remove(sheet.deck)}
+            />
         </View>
     );
 }

@@ -1,5 +1,5 @@
 import { RotationCover } from "@/components/presentation/RotationCover";
-import { ActionSheet, type SheetAction } from "@/components/presentation/EditModals";
+import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import {
     RefreshCw, Share2, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, PixelRatio, Pressable, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
+import { ActivityIndicator, FlatList, PixelRatio, Pressable, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
 import { toast } from "sonner-native";
 
 const PAD = 16;
@@ -96,6 +96,7 @@ export default function SlideSorterScreen() {
 
     const [menuFor, setMenuFor] = useState<number | null>(null);
     const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
+    const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
     const [refreshing, setRefreshing] = useState(false);
     const [exporting, setExporting] = useState(false);
 
@@ -210,10 +211,7 @@ export default function SlideSorterScreen() {
         { label: "Add slide after this", icon: Plus, onPress: () => setAddAt(menuFor + 1) },
         {
             label: "Delete", icon: Trash2, destructive: true, onPress: () =>
-                Alert.alert("Delete slide?", `Slide ${menuFor + 1} will be removed.`, [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Delete", style: "destructive", onPress: () => commit((d) => removeSlide(d, menuSlide.id)) },
-                ]),
+                setConfirm({ kind: "deleteSlide", slideId: menuSlide.id, index: menuFor }),
         },
     ] : [];
 
@@ -258,11 +256,7 @@ export default function SlideSorterScreen() {
                         <Text className="font-bold">Add slide</Text>
                     </View>
                 </Button>
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() =>
-                    Alert.alert("Refresh data?", "Report slides are rebuilt from the latest data, and any changes you made on those slides will be replaced. Your own slides stay as they are. You can undo this.", [
-                        { text: "Cancel", style: "cancel" },
-                        { text: "Refresh", onPress: refresh },
-                    ])}>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() => setConfirm({ kind: "refresh" })}>
                     {refreshing ? <ActivityIndicator /> : (
                         <View className="flex-row items-center gap-2">
                             <Icon as={RefreshCw} size={18} className="text-foreground" />
@@ -302,7 +296,30 @@ export default function SlideSorterScreen() {
             />
 
             <ActionSheet open={menuFor != null} title={menuFor != null ? `Slide ${menuFor + 1}` : ""} actions={menuActions} onClose={() => setMenuFor(null)} />
-            <ActionSheet open={addAt != null} title="Add slide" actions={addActions} onClose={() => setAddAt(null)} />
+            <ActionSheet open={addAt != null} title="Add slide" subtitle="Choose a layout for the new slide" actions={addActions} onClose={() => setAddAt(null)} />
+            <ConfirmSheet
+                open={confirm?.kind === "deleteSlide"}
+                title="Delete slide?"
+                description={confirm?.kind === "deleteSlide" ? `Slide ${confirm.index + 1} will be removed. You can undo this.` : ""}
+                confirmLabel="Delete"
+                icon={Trash2}
+                destructive
+                onCancel={() => setConfirm(null)}
+                onConfirm={() => {
+                    const c = confirm;
+                    setConfirm(null);
+                    if (c?.kind === "deleteSlide") commit((d) => removeSlide(d, c.slideId));
+                }}
+            />
+            <ConfirmSheet
+                open={confirm?.kind === "refresh"}
+                title="Refresh report data?"
+                description="Report slides are rebuilt from the latest data, and changes you made on those slides will be replaced. Your own slides stay as they are. You can undo this."
+                confirmLabel="Refresh"
+                icon={RefreshCw}
+                onCancel={() => setConfirm(null)}
+                onConfirm={() => { setConfirm(null); refresh(); }}
+            />
             {cover}
         </View>
     );
