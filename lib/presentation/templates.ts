@@ -3,8 +3,6 @@ import { contentsSlide, photosSlide, sectionSlide, tableSlides, textSlide, title
 import { monthLabel, newDeck, newId, type Deck, type Slide } from "./model";
 import { getTheme, type Theme } from "./themes";
 
-export const MANUAL_TARGETS_KEY = "docTargets";
-
 export type AutoData = {
     annual: Parameters<typeof G.docPlacementByMonth>[0];
     production: Parameters<typeof G.productionRecord>[0];
@@ -75,15 +73,18 @@ function assemble(month: string, officerName: string, department: string, theme:
 export function buildDeck(p: { month: string; officerName: string; department: string; themeId: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(p.themeId);
     const d = newDeck({ month: p.month, officerName: p.officerName, themeId: p.themeId });
-    return { ...d, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme)) };
+    return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme)) };
 }
 
 // New month from an existing deck: automatic slides are regenerated in place (same order),
 // manual slides (no `source`) are copied with new ids and last month's label ("November - 2026")
 // replaced by the new one; the title slide is copied the same way so the officer's edits survive.
+// `p.targets` holds only what was typed now; it is merged over prev.targets.
 export function carryOver(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(prev.themeId);
-    const fresh = autoSlides(p.month, p.auto, p.targets, theme);
+    // Earlier months' targets come from the previous deck; a target typed now wins.
+    const targets = { ...(prev.targets ?? {}), ...p.targets };
+    const fresh = autoSlides(p.month, p.auto, targets, theme);
     const oldLabel = monthLabel(prev.month), newLabel = monthLabel(p.month);
     const relabel = (t: string) => (oldLabel && oldLabel !== newLabel ? t.split(oldLabel).join(newLabel) : t);
     const copy = (s: Slide, onlyExact: boolean): Slide => ({
@@ -115,5 +116,5 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
         }
     }
     const d = newDeck({ month: p.month, officerName: prev.officerName, themeId: prev.themeId });
-    return { ...d, slides, carriedFromDeckId: prev.id };
+    return { ...d, slides, targets, carriedFromDeckId: prev.id };
 }

@@ -17,6 +17,20 @@ async function allPages<T>(fetchPage: (page: number) => Promise<{ items: T[]; to
     return { items };
 }
 
+// Offset paging can repeat a row when the list changes between page reads; keep the first of each id.
+function uniqueById<T>(res: { items: T[] }): { items: T[] } {
+    const seen = new Set<unknown>();
+    return {
+        items: res.items.filter((r) => {
+            const id = (r as { id?: unknown } | null)?.id;
+            if (id == null) return true;
+            if (seen.has(id)) return false;
+            seen.add(id);
+            return true;
+        }),
+    };
+}
+
 // Officer-scoped data for one month ("YYYY-MM"). All procedures resolve the officer from the session.
 export async function fetchAutoData(utils: Utils, orgId: string, month: string): Promise<AutoData> {
     const year = Number(month.slice(0, 4));
@@ -25,8 +39,8 @@ export async function fetchAutoData(utils: Utils, orgId: string, month: string):
         utils.officer.performanceReports.getAnnualPerformance.fetch({ year }),
         utils.officer.performanceReports.getMonthlyProductionRecord.fetch({ year, month: m - 1 }), // month is 0-11 here
         utils.officer.reports.getMonthlyDocPlacements.fetch({ month: m, year }),                   // month is 1-12 here
-        allPages((page) => utils.officer.cycles.listActive.fetch({ orgId, page, pageSize: PAGE_SIZE })),
-        allPages((page) => utils.officer.farmers.listWithStock.fetch({ orgId, page, pageSize: PAGE_SIZE })),
+        allPages((page) => utils.officer.cycles.listActive.fetch({ orgId, page, pageSize: PAGE_SIZE })).then(uniqueById),
+        allPages((page) => utils.officer.farmers.listWithStock.fetch({ orgId, page, pageSize: PAGE_SIZE })).then(uniqueById),
         utils.officer.pricePolicies.list.fetch({ orgId }).catch(() => []),
     ]);
     const auto = {

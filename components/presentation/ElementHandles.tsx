@@ -197,7 +197,8 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
                             borderRadius: h.length === 2 ? DOT / 2 : 3, backgroundColor: "#FFFFFF", borderWidth: 2, borderColor: color }} />
                     </GestureDetector>
                 ))}
-                {!cropMode && (
+                {/* PowerPoint cannot rotate table or chart frames, so they get no rotate knob (app matches the export). */}
+                {!cropMode && el.kind !== "table" && el.kind !== "chart" && (
                     <>
                         <View pointerEvents="none" style={{ position: "absolute", left: W / 2 - 1, top: -KNOB_OFFSET + KNOB, width: 2, height: KNOB_OFFSET - KNOB, backgroundColor: BLUE }} />
                         <GestureDetector gesture={rotate}>

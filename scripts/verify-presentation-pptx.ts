@@ -24,6 +24,10 @@ const deck = buildDeck({
     const mv = deck.slides.find((s) => s.title === "Market Visit")!;
     mv.elements.push({ id: "img1", kind: "image", uri: "file:///x.png", naturalW: 231, naturalH: 255, crop: { l: 0, t: 0, r: 0, b: 0 }, flipH: false, flipV: false, x: 100, y: 160, w: 300, h: 330, rotation: 30, z: 3, style: {} });
 
+    // charts with no series or no categories are skipped, not thrown on
+    mv.elements.push({ id: "c-empty", kind: "chart", chartType: "bar", categories: ["Jan"], series: [], showValues: true, x: 700, y: 160, w: 400, h: 300, rotation: 0, z: 4, style: {} });
+    mv.elements.push({ id: "c-nocat", kind: "chart", chartType: "line", categories: [], series: [{ name: "X", values: [] }], showValues: false, x: 700, y: 470, w: 400, h: 200, rotation: 0, z: 5, style: {} });
+
     const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);
     mkdirSync("tmp", { recursive: true });

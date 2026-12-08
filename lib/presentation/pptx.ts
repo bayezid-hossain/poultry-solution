@@ -88,6 +88,8 @@ function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
 }
 
 function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, theme: Theme, box: Box) {
+    // pptxgenjs throws while writing the chart workbook for an empty chart; leave it out instead.
+    if (!el.series.length || !el.categories.length) return;
     // null stays null: pptxgenjs writes an empty point and displayBlanksAs "gap" leaves a hole
     // instead of a zero bar / a dip to zero.
     const data = el.series.map((s) => ({ name: s.name, labels: el.categories, values: s.values.map((v) => (v == null ? null : v)) as number[] }));
@@ -142,5 +144,5 @@ export async function buildPptxBase64(deck: Deck, images: Record<string, string>
     pptx.author = deck.officerName;
     const theme = getTheme(deck.themeId);
     for (const s of deck.slides) if (!s.hidden) addSlide(pptx, s, theme, images, opts.logoDataUrl);
-    return (await pptx.write({ outputType: "base64" })) as string;
+    return (await pptx.write({ outputType: "base64", compression: true })) as string;
 }

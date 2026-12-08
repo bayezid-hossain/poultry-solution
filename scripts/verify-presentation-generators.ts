@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
-import { buildDeck, carryOver, MANUAL_TARGETS_KEY, type AutoData } from "../lib/presentation/templates";
+import { buildDeck, carryOver, type AutoData } from "../lib/presentation/templates";
 import { sectionSlide } from "../lib/presentation/layouts";
 import { getTheme } from "../lib/presentation/themes";
 
@@ -130,7 +130,19 @@ assert.notEqual(next.id, built.id);
 const ps = next.slides.find((s) => s.title === "Problems & Solution")!;
 assert.ok(ps.elements.some((e) => e.kind === "table" && e.rows[1][0] === "Late bills"), "manual content carried over");
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "December - 2026"), "title regenerated for the new month");
-assert.equal(MANUAL_TARGETS_KEY, "docTargets");
+// DOC targets live in the deck and carry over (merged with the new month's target)
+assert.deepEqual(built.targets, { "2026-11": 4000 }, "buildDeck stores targets");
+assert.deepEqual(next.targets, { "2026-11": 4000, "2026-12": 4500 }, "carryOver merges targets");
+const nextDocChart = next.slides.find((s) => s.source === "docByMonth")!.elements.find((e) => e.kind === "chart")!;
+assert.ok(nextDocChart.kind === "chart");
+const tgt = nextDocChart.series.find((s) => s.name === "Target")!;
+assert.equal(tgt.values[10], 4000, "November target from the previous deck");
+assert.equal(tgt.values[11], 4500, "December target typed now");
+// a newly typed target for a month already in the deck wins
+assert.deepEqual(carryOver(next, { month: "2027-01", auto, targets: { "2026-12": 4800 } }).targets, { "2026-11": 4000, "2026-12": 4800 });
+// decks saved before targets existed still carry over
+const legacy = { ...built } as typeof built; delete (legacy as any).targets;
+assert.deepEqual(carryOver(legacy, { month: "2026-12", auto, targets: {} }).targets, {});
 // title slide presenter and department survive the carry over (detected by y position)
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "Test Officer"), "presenter kept");
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "CBF Department"), "department kept");

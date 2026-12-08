@@ -52,6 +52,9 @@ export type Deck = {
     createdAt: string;
     updatedAt: string;
     carriedFromDeckId?: string;
+    // DOC targets by month ("YYYY-MM" -> DOCs). Carried into the next month's deck so the
+    // month-wise chart keeps earlier targets. Optional: decks saved before this field have none.
+    targets?: Record<string, number>;
 };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
