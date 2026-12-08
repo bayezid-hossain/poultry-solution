@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { buildPptxBase64 } from "../lib/presentation/pptx";
+import { buildDeck } from "../lib/presentation/templates";
+
+const row = (monthNumber: number, chicksIn: number, feedConsumption: number, fcr: number, averagePrice: number) =>
+    ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption, survivalRate: 93.5, epi: 333, fcr, averagePrice, totalRevenue: 0 });
+// Some months have no data on purpose: charts must leave gaps there, not draw zeros.
+const annual = { monthlyData: [row(1, 37300, 2000, 1.56, 130.6), row(2, 38000, 1394, 1.66, 138.4), row(3, 41200, 1800, 1.52, 141), row(5, 39900, 1700, 1.58, 128.5), row(6, 42100, 1950, 1.6, 135.2), row(11, 1200, 300, 1.5, 132)] };
+// 20 farmers so the running-stock table spills onto a "(continued)" slide
+const names = Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, name: i === 0 ? "MAIMUNA POULTRY" : `FARMER ${i + 1}`, location: i % 2 ? "Bhaluka" : "Trishal" }));
+const farmers = { items: names.map((n, i) => ({ ...n, activeCyclesCount: i < 16 ? 1 : 0, mainStock: 100 + i * 7 })) };
+const active = { items: names.slice(0, 16).map((n, i) => ({ farmerId: n.id, farmerName: n.name, farmerLocation: n.location, doc: 1000 + i * 50, age: 5 + i, farmerMainStock: 100 + i * 7, mainStockUpdatedAt: "2026-11-29" })) };
+const deck = buildDeck({
+    month: "2026-11", officerName: "Test Officer", department: "CBF Department", themeId: "newhope",
+    targets: { "2026-01": 40000, "2026-02": 40000, "2026-03": 40000, "2026-05": 40000, "2026-06": 42000, "2026-11": 40000 },
+    auto: { annual, production: [], placements: { farmers: active.items.map((a) => ({ farmerId: a.farmerId, totalDoc: a.doc })) }, active, farmers, policies: [{ effectiveFrom: "2026-01-01", baseSellPrice: "135" }, { effectiveFrom: "2026-06-01", baseSellPrice: "140" }], placedThisMonth: 1200 },
+});
+
+(async () => {
+    // a rotated image element on the market-visit slide
+    const logoPng = readFileSync("assets/presentation/new-hope-logo.png").toString("base64");
+    const mv = deck.slides.find((s) => s.title === "Market Visit")!;
+    mv.elements.push({ id: "img1", kind: "image", uri: "file:///x.png", naturalW: 231, naturalH: 255, crop: { l: 0, t: 0, r: 0, b: 0 }, flipH: false, flipV: false, x: 100, y: 160, w: 300, h: 330, rotation: 30, z: 3, style: {} });
+
+    const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
+    assert.ok(b64.length > 10000);
+    mkdirSync("tmp", { recursive: true });
+    writeFileSync("tmp/sample.pptx", Buffer.from(b64, "base64"));
+    writeFileSync("tmp/sample-expect.json", JSON.stringify({ slides: deck.slides.filter((s) => !s.hidden).length }));
+    console.log("wrote tmp/sample.pptx with", deck.slides.length, "slides");
+})().catch((e) => { console.error(e); process.exit(1); });
