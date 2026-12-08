@@ -32,7 +32,7 @@ export function titleSlide(p: { title: string; subtitle: string; presenter: stri
 export function sectionSlide(p: { title: string }, theme: Theme): Slide {
     return base("section", "section", p.title, [
         logo({ x: 90, y: 64, w: 100, h: 110 }),
-        { id: newId(), kind: "shape", shape: "rect", x: 90, y: 222, w: 24, h: 24, rotation: 0, z: 1, style: { fill: theme.accent, radius: 12 } },
+        { id: newId(), kind: "shape", shape: "ellipse", x: 90, y: 222, w: 24, h: 24, rotation: 0, z: 1, style: { fill: theme.accent, radius: 12 } },
         text(p.title, { x: 90, y: 260, w: 640, h: 200 }, { fontSize: 40, bold: true, color: "#FFFFFF", font: "title" }),
         { id: newId(), kind: "shape", shape: "roundRect", x: 790, y: 150, w: 420, h: 420, rotation: 0, z: 1, style: { fill: "#FFFFFF22", radius: 24 } },
     ]);
@@ -63,7 +63,7 @@ export function tableSlides(p: { title: string; rows: string[][]; headerRow: boo
 export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string }, theme: Theme): Slide {
     const chart: SlideElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 } };
     const rows = [["", ...p.categories], ...p.series.map((s) => [s.name, ...s.values.map((v) => (v == null ? "" : String(v)))])];
-    const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, x: 64, y: 560, w: 1152, h: 38 * rows.length, rotation: 0, z: 2, style: { fontSize: 10, color: theme.bodyColor } };
+    const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, x: 64, y: 560, w: 1152, h: Math.min(150, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 10, color: theme.bodyColor } };
     return base("chartTable", "chartTable", p.title, [...header(p.title, theme), chart, table], p.source);
 }
 

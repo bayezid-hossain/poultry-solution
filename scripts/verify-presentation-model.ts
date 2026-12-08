@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-    addSlide, applyCrop, duplicateSlide, moveSlide, newDeck, removeSlide, resizeRect, rotateTo,
+    addSlide, applyCrop, panCrop, duplicateSlide, moveSlide, newDeck, removeSlide, resizeRect, rotateTo,
     SLIDE_H, SLIDE_W, updateElement, type Rect, type Slide,
 } from "../lib/presentation/model";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
@@ -77,5 +77,34 @@ assert.ok(ctTable && ctTable.kind === "table" && ctTable.rows.length === 3, "cha
 assert.equal(textSlide({ title: "Targets", body: "1. A\n2. B" }, theme).elements.filter((e) => e.kind === "text").length, 2);
 assert.equal(photosSlide({ title: "Market Visit", count: 4 }, theme).elements.filter((e) => e.kind === "shape").length, 4);
 assert.equal(sectionSlide({ title: "Analysis of Production Record" }, theme).type, "section");
+
+// ---- review fixes
+assert.deepEqual(resizeRect({ x: 0, y: 100, w: 200, h: 100 }, "l", -50, 0, false), { x: 0, y: 100, w: 200, h: 100 });
+assert.deepEqual(resizeRect({ x: 100, y: 100, w: 200, h: 100 }, "l", -300, 0, false), { x: 0, y: 100, w: 300, h: 100 });
+assert.deepEqual(resizeRect({ x: 1200, y: 0, w: 80, h: 100 }, "r", 100, 0, false), { x: 1200, y: 0, w: 80, h: 100 });
+assert.deepEqual(resizeRect({ x: 1000, y: 500, w: 200, h: 100 }, "br", 200, 0, true), { x: 1000, y: 500, w: 280, h: 140 });
+assert.deepEqual(resizeRect({ x: 50, y: 50, w: 200, h: 100 }, "tl", -200, 0, true), { x: 0, y: 25, w: 250, h: 125 });
+assert.deepEqual(resizeRect({ x: 0, y: 0, w: 200, h: 100 }, "br", -190, 0, true), { x: 0, y: 0, w: 40, h: 20 });
+const rr = resizeRect({ x: 600, y: 300, w: 200, h: 100 }, "tl", 0, -1000, true);
+assert.ok(Math.abs(rr.w / rr.h - 2) < 1e-9 && Math.abs(rr.x + rr.w - 800) < 1e-9 && Math.abs(rr.y + rr.h - 400) < 1e-9);
+assert.ok(Number.isFinite(resizeRect({ x: 0, y: 0, w: 0, h: 0 }, "br", 10, 10, true).w));
+
+const ca = applyCrop({ l: 0, t: 0, r: 0.5, b: 0 }, { l: 0.7 });
+assert.ok(Math.abs(ca.l - 0.4) < 1e-9 && ca.r === 0.5);
+const pc1 = panCrop({ l: 0.1, t: 0, r: 0.3, b: 0 }, -0.2, 0);
+assert.ok(Math.abs(pc1.l) < 1e-9 && Math.abs(pc1.r - 0.4) < 1e-9);
+const pc2 = panCrop({ l: 0.1, t: 0, r: 0.3, b: 0 }, 0.5, 0);
+assert.ok(Math.abs(pc2.l - 0.4) < 1e-9 && Math.abs(pc2.r) < 1e-9);
+
+assert.equal(rotateTo(359.6, false), 0);
+assert.equal(rotateTo(NaN, false), 0);
+
+const dupDeck = addSlide(newDeck({ month: "2026-11", officerName: "O", themeId: "newhope" }), withEl);
+const dup = duplicateSlide(dupDeck, "x");
+assert.notEqual(dup.slides[1].elements[0].style, dup.slides[0].elements[0].style, "duplicate deep-copies elements");
+
+const ctH = chartTableSlide({ title: "T", chartType: "bar", categories: ["a"], series: Array.from({ length: 6 }, (_, i) => ({ name: `s${i}`, values: [1] })) }, theme).elements.find((e) => e.kind === "table")!;
+assert.ok(ctH.h <= 150);
+assert.equal(sectionSlide({ title: "S" }, theme).elements.find((e) => e.kind === "shape")!.kind, "shape");
 
 console.log("presentation model: all assertions passed");
