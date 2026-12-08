@@ -4,7 +4,8 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import type { ChartSeries } from "@/lib/presentation/model";
 import type { LucideIcon } from "lucide-react-native";
-import { Minus, Plus } from "lucide-react-native";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Trash2 } from "lucide-react-native";
+import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize } from "@/lib/presentation/grid";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -98,8 +99,12 @@ function SmallButton({ label, icon, onPress, disabled }: { label: string; icon: 
     );
 }
 
-function CellGrid({ rows, onChange, headerRow, firstColLabel, numeric }: {
-    rows: string[][]; onChange: (rows: string[][]) => void; headerRow?: boolean; firstColLabel?: boolean; numeric?: boolean;
+type Cell = { r: number; c: number };
+
+// The row and column of the last tapped cell are highlighted; the grid tools act on them.
+function CellGrid({ rows, onChange, focus, onFocusCell, headerRow, firstColLabel, numeric }: {
+    rows: string[][]; onChange: (rows: string[][]) => void; focus: Cell; onFocusCell: (cell: Cell) => void;
+    headerRow?: boolean; firstColLabel?: boolean; numeric?: boolean;
 }) {
     const set = (i: number, j: number, v: string) => onChange(rows.map((r, ri) => (ri !== i ? r : r.map((c, cj) => (cj === j ? v : c)))));
     return (
@@ -109,14 +114,16 @@ function CellGrid({ rows, onChange, headerRow, firstColLabel, numeric }: {
                     <View key={i} className="flex-row">
                         {r.map((c, j) => {
                             const head = (headerRow && i === 0) || (firstColLabel && j === 0);
+                            const active = i === focus.r || j === focus.c;
                             return (
                                 <TextInput
                                     key={j}
                                     value={c}
                                     onChangeText={(v) => set(i, j, v)}
+                                    onFocus={() => onFocusCell({ r: i, c: j })}
                                     keyboardType={numeric && !head ? "numbers-and-punctuation" : "default"}
                                     style={{ width: CELL_W }}
-                                    className={`h-10 border border-border px-2 text-sm text-foreground ${head ? "bg-muted font-bold" : "bg-background"}`}
+                                    className={`h-10 border px-2 text-sm text-foreground ${i === focus.r && j === focus.c ? "border-primary border-2" : "border-border"} ${head ? "bg-muted font-bold" : active ? "bg-primary/10" : "bg-background"}`}
                                 />
                             );
                         })}
@@ -127,25 +134,59 @@ function CellGrid({ rows, onChange, headerRow, firstColLabel, numeric }: {
     );
 }
 
+// Insert / move / delete for the focused row and column. `firstRow` / `firstCol` protect label rows
+// and columns (chart data: row 0 holds category names, column 0 holds series names).
+function GridTools({ rows, focus, setRows, setFocus, rowName, colName, firstRow = 0, firstCol = 0, newRowLabel, newColLabel }: {
+    rows: string[][]; focus: Cell; setRows: (rows: string[][]) => void; setFocus: (cell: Cell) => void;
+    rowName: string; colName: string; firstRow?: number; firstCol?: number;
+    newRowLabel?: (n: number) => string; newColLabel?: (n: number) => string;
+}) {
+    const nRows = rows.length;
+    const nCols = Math.max(1, ...rows.map((r) => r.length));
+    const r = Math.min(Math.max(focus.r, firstRow), nRows - 1);
+    const c = Math.min(Math.max(focus.c, firstCol), nCols - 1);
+    const rowOk = r >= firstRow && nRows > firstRow;
+    const colOk = c >= firstCol && nCols > firstCol;
+    const apply = (next: string[][], cell: Cell) => { setRows(next); setFocus(cell); };
+    const withRowLabel = (g: string[][], at: number) => (newRowLabel ? g.map((row, i) => (i === at ? [newRowLabel(at), ...row.slice(1)] : row)) : g);
+    const withColLabel = (g: string[][], at: number) => (newColLabel ? g.map((row, i) => (i === 0 ? row.map((v, j) => (j === at ? newColLabel(at) : v)) : row)) : g);
+    return (
+        <View className="gap-2 px-5 pb-3">
+            <View className="flex-row flex-wrap items-center gap-2">
+                <Text className="text-xs font-bold text-muted-foreground w-24">{rowName} {r + 1}</Text>
+                <SmallButton label="Above" icon={Plus} disabled={!rowOk} onPress={() => apply(withRowLabel(insertRow(rows, r), r), { r: r + 1, c })} />
+                <SmallButton label="Below" icon={Plus} onPress={() => apply(withRowLabel(insertRow(rows, r + 1), r + 1), { r: r + 1, c })} />
+                <SmallButton label="Up" icon={ArrowUp} disabled={!rowOk || r <= firstRow} onPress={() => apply(moveRow(rows, r, r - 1), { r: r - 1, c })} />
+                <SmallButton label="Down" icon={ArrowDown} disabled={!rowOk || r >= nRows - 1} onPress={() => apply(moveRow(rows, r, r + 1), { r: r + 1, c })} />
+                <SmallButton label="Delete" icon={Trash2} disabled={!rowOk || nRows - firstRow <= 1} onPress={() => apply(deleteRow(rows, r), { r: Math.min(r, nRows - 2), c })} />
+            </View>
+            <View className="flex-row flex-wrap items-center gap-2">
+                <Text className="text-xs font-bold text-muted-foreground w-24">{colName} {c + 1}</Text>
+                <SmallButton label="Left" icon={Plus} disabled={!colOk} onPress={() => apply(withColLabel(insertCol(rows, c), c), { r, c: c + 1 })} />
+                <SmallButton label="Right" icon={Plus} onPress={() => apply(withColLabel(insertCol(rows, c + 1), c + 1), { r, c: c + 1 })} />
+                <SmallButton label="Left" icon={ArrowLeft} disabled={!colOk || c <= firstCol} onPress={() => apply(moveCol(rows, c, c - 1), { r, c: c - 1 })} />
+                <SmallButton label="Right" icon={ArrowRight} disabled={!colOk || c >= nCols - 1} onPress={() => apply(moveCol(rows, c, c + 1), { r, c: c + 1 })} />
+                <SmallButton label="Delete" icon={Trash2} disabled={!colOk || nCols - firstCol <= 1} onPress={() => apply(deleteCol(rows, c), { r, c: Math.min(c, nCols - 2) })} />
+            </View>
+        </View>
+    );
+}
+
 // ---------- Table ----------
 
 export function TableEditModal({ open, initial, headerRow, onCancel, onSave }: {
     open: boolean; initial: string[][]; headerRow: boolean; onCancel: () => void; onSave: (rows: string[][]) => void;
 }) {
     const [rows, setRows] = useState(initial);
-    useEffect(() => { if (open) setRows(initial); }, [open, initial]);
-    const cols = Math.max(1, ...rows.map((r) => r.length));
-    const norm = rows.map((r) => [...r, ...Array(cols - r.length).fill("")]);
+    const [focus, setFocus] = useState<Cell>({ r: 0, c: 0 });
+    useEffect(() => { if (open) { setRows(initial); setFocus({ r: 0, c: 0 }); } }, [open, initial]);
+    const norm = normalize(rows);
     return (
         <Sheet open={open} onClose={onCancel} title="Edit table" full>
-            <View className="flex-row flex-wrap gap-2 px-5 pb-3">
-                <SmallButton label="Row" icon={Plus} onPress={() => setRows([...norm, Array(cols).fill("")])} />
-                <SmallButton label="Row" icon={Minus} disabled={norm.length <= 1} onPress={() => setRows(norm.slice(0, -1))} />
-                <SmallButton label="Column" icon={Plus} onPress={() => setRows(norm.map((r) => [...r, ""]))} />
-                <SmallButton label="Column" icon={Minus} disabled={cols <= 1} onPress={() => setRows(norm.map((r) => r.slice(0, -1)))} />
-            </View>
+            <Text variant="muted" className="text-xs px-5 pb-2">Tap a cell, then use the buttons to add, move or delete its row or column.</Text>
+            <GridTools rows={norm} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Row" colName="Column" />
             <ScrollView className="flex-1 px-5" keyboardShouldPersistTaps="handled">
-                <CellGrid rows={norm} onChange={setRows} headerRow={headerRow} />
+                <CellGrid rows={norm} onChange={setRows} focus={focus} onFocusCell={setFocus} headerRow={headerRow} />
             </ScrollView>
             <Footer onCancel={onCancel} onSave={() => onSave(norm)} />
         </Sheet>
@@ -169,8 +210,8 @@ export function ChartEditModal({ open, categories, series, onCancel, onSave }: {
 }) {
     const build = () => [["Series", ...categories], ...series.map((s) => [s.name, ...categories.map((_, i) => toCell(s.values[i] ?? null))])];
     const [rows, setRows] = useState<string[][]>(build);
-    useEffect(() => { if (open) setRows(build()); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-    const cols = rows[0]?.length ?? 1;
+    const [focus, setFocus] = useState<Cell>({ r: 1, c: 1 });
+    useEffect(() => { if (open) { setRows(build()); setFocus({ r: 1, c: 1 }); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
     const save = () => {
         const cats = rows[0].slice(1);
         onSave({
@@ -180,15 +221,11 @@ export function ChartEditModal({ open, categories, series, onCancel, onSave }: {
     };
     return (
         <Sheet open={open} onClose={onCancel} title="Edit chart data" full>
-            <View className="flex-row flex-wrap gap-2 px-5 pb-3">
-                <SmallButton label="Category" icon={Plus} onPress={() => setRows(rows.map((r, i) => [...r, i === 0 ? `Item ${cols}` : ""]))} />
-                <SmallButton label="Category" icon={Minus} disabled={cols <= 2} onPress={() => setRows(rows.map((r) => r.slice(0, -1)))} />
-                <SmallButton label="Series" icon={Plus} onPress={() => setRows([...rows, [`Series ${rows.length}`, ...Array(cols - 1).fill("")]])} />
-                <SmallButton label="Series" icon={Minus} disabled={rows.length <= 2} onPress={() => setRows(rows.slice(0, -1))} />
-            </View>
-            <Text variant="muted" className="text-xs px-5 pb-2">First row: category names. Each other row: series name, then its values. Leave a value empty for no data.</Text>
+            <Text variant="muted" className="text-xs px-5 pb-2">First row: category names. Each other row: series name, then its values. Leave a value empty for no data. Tap a cell to add, move or delete its series or category.</Text>
+            <GridTools rows={rows} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Series" colName="Category"
+                firstRow={1} firstCol={1} newRowLabel={(n) => `Series ${n}`} newColLabel={(n) => `Item ${n}`} />
             <ScrollView className="flex-1 px-5" keyboardShouldPersistTaps="handled">
-                <CellGrid rows={rows} onChange={setRows} headerRow firstColLabel numeric />
+                <CellGrid rows={rows} onChange={setRows} focus={focus} onFocusCell={setFocus} headerRow firstColLabel numeric />
             </ScrollView>
             <Footer onCancel={onCancel} onSave={save} />
         </Sheet>

@@ -156,9 +156,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             <>
                 <ToolButton label="Edit" icon={Table2} onPress={() => setModal("table")} />
                 <ToolButton label="+ Row" icon={Rows3} onPress={() => patch({ rows: [...el.rows, Array(cols).fill("")] })} />
-                <ToolButton label="- Row" icon={Rows3} disabled={el.rows.length <= 1} onPress={() => patch({ rows: el.rows.slice(0, -1) })} />
                 <ToolButton label="+ Col" icon={Table2} onPress={() => patch({ rows: el.rows.map((r) => [...r, ...Array(cols - r.length).fill(""), ""]) })} />
-                <ToolButton label="- Col" icon={Table2} disabled={cols <= 1} onPress={() => patch({ rows: el.rows.map((r) => r.slice(0, cols - 1)) })} />
                 <ToolButton label="Header" icon={el.headerRow ? Eye : EyeOff} active={el.headerRow} onPress={() => patch({ headerRow: !el.headerRow })} />
             </>
         );
