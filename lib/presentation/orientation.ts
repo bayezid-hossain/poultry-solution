@@ -1,5 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
+import * as SystemUI from "expo-system-ui";
 import { useCallback, useEffect, useState } from "react";
 import { useWindowDimensions } from "react-native";
 
@@ -17,6 +18,21 @@ const LOCKS: Record<Orientation, ScreenOrientation.OrientationLock> = {
 export function lockOrientation(o: Orientation): Promise<void> {
     // Failures (e.g. iOS builds without landscape) are ignored: the screens still work, just not rotated.
     return ScreenOrientation.lockAsync(LOCKS[o]).catch(() => {});
+}
+
+// Android shows the window background (black by default) around the content while it rotates. Setting it to
+// the colour of the cover that is on screen hides the black/grey flashes. Values match --background in global.css.
+const SCREEN_BG = { light: "#FFFFFF", dark: "#0C0A09" };
+export function setRotationBackground(color: "screen" | "black", scheme: "light" | "dark" | null | undefined): Promise<void> {
+    const c = color === "black" ? "#000000" : SCREEN_BG[scheme === "dark" ? "dark" : "light"];
+    return SystemUI.setBackgroundColorAsync(c).catch(() => {});
+}
+
+// Resolves after the next frame has been drawn. Used to get the loading cover on screen BEFORE asking for a
+// rotation: Android animates a snapshot of what is on screen when the rotation starts, so the cover must
+// already be there, otherwise the old screen is seen turning and the spinner pops in afterwards.
+export function afterNextPaint(): Promise<void> {
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
 // Locks, then resolves; never waits longer than `maxMs` so a stuck native call cannot block navigation.

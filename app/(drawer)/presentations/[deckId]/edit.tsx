@@ -6,7 +6,8 @@ import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { addElement, newId, removeElement, updateElement, updateSlide, type ElementPatch, type SlideElement } from "@/lib/presentation/model";
-import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
 import { getTheme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -15,7 +16,7 @@ import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
 import { Camera, Check, ChevronLeft, ChevronRight, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
@@ -65,7 +66,7 @@ function Blank() {
     return (
         <>
             <StatusBar hidden />
-            <RotationCover className="bg-muted" />
+            <RotationCover />
         </>
     );
 }
@@ -163,14 +164,24 @@ export default function SlideEditorScreen() {
 
     // Portrait is requested before going back, so the sorter appears with the rotation already under way
     // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
+    const scheme = useColorScheme();
     const leaving = useRef(false);
+    const [exiting, setExiting] = useState(false);   // loading cover shown before rotating back to portrait
     const done = useCallback(async () => {
         if (leaving.current) return;
         leaving.current = true;
+        setExiting(true);
+        await afterNextPaint();
+        await setRotationBackground("screen", scheme);
         await lockBeforeNavigating("portrait");
         if (router.canGoBack()) router.back();
         else router.replace(`/presentations/${deckId}` as any);
-    }, [router, deckId]);
+    }, [router, deckId, scheme]);
+    // Android back button / back gesture: leave through done() too, so the loading cover is up before rotating.
+    useEffect(() => {
+        const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
+        return () => sub.remove();
+    }, [done]);
 
     const renderOverlay = useCallback((el: SlideElement, scale: number, origin: number) => (
         <ElementHandles
@@ -188,7 +199,7 @@ export default function SlideEditorScreen() {
 
     if (!deck || !slide) {
         return (
-            <View className="flex-1 bg-muted items-center justify-center p-6">
+            <View className="flex-1 bg-background items-center justify-center p-6">
                 <StatusBar hidden />
                 {error || (deck && !slide) ? (
                     <>
@@ -196,7 +207,7 @@ export default function SlideEditorScreen() {
                         <RailButton label="Back" icon={Check} onPress={done} />
                     </>
                 ) : <ActivityIndicator />}
-                {!gate.visible && <RotationCover className="bg-muted" overlay />}
+                {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover overlay />}
             </View>
         );
     }
@@ -251,7 +262,7 @@ export default function SlideEditorScreen() {
     const lockedCount = slide.elements.filter((e) => e.locked).length;
 
     return (
-        <View className="flex-1 bg-muted" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
+        <View className="flex-1 bg-background" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
             <StatusBar hidden />
             <View className="flex-1 flex-row">
                 {/* Left rail: done, undo, redo, more */}
@@ -323,7 +334,7 @@ export default function SlideEditorScreen() {
                 },
             ]} />
             {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
-            {!gate.visible && <RotationCover className="bg-muted" overlay />}
+            {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover overlay />}
         </View>
     );
 }

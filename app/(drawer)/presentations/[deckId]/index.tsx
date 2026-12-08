@@ -9,7 +9,8 @@ import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
-import { lockBeforeNavigating, useOrientationGate } from "@/lib/presentation/orientation";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { afterNextPaint, lockBeforeNavigating, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { carryOver } from "@/lib/presentation/templates";
 import { getTheme, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -118,11 +119,16 @@ export default function SlideSorterScreen() {
     // Coming back from the editor: pick up what it saved. The first focus is covered by the hook's own load.
     const focused = useRef(false);
     const navigating = useRef(false);
+    // Loading cover drawn over the list before rotating into the editor ("screen" background) or the
+    // presenter ("black"); cleared when the list is focused again.
+    const [opening, setOpening] = useState<null | "screen" | "black">(null);
+    const scheme = useColorScheme();
     useFocusEffect(
         useCallback(() => {
             if (focused.current) reload();
             focused.current = true;
             navigating.current = false;
+            setOpening(null);
             return () => { flush(); };
         }, [reload, flush]),
     );
@@ -135,11 +141,14 @@ export default function SlideSorterScreen() {
     const openLandscape = useCallback(async (path: string, waitForSave: boolean) => {
         if (navigating.current) return;
         navigating.current = true;
+        setOpening(waitForSave ? "black" : "screen");
         const saved = flush();
+        await afterNextPaint();
         if (waitForSave) await saved;
+        await setRotationBackground(waitForSave ? "black" : "screen", scheme);
         await lockBeforeNavigating("landscape");
         router.push(path as any);
-    }, [flush, router]);
+    }, [flush, router, scheme]);
 
     const openEditor = useCallback((index: number) => {
         openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
@@ -187,7 +196,8 @@ export default function SlideSorterScreen() {
 
     // Returning from a landscape screen: cover the list until the window is portrait again (it stays
     // mounted, so the scroll position is kept).
-    const cover = gate.visible ? null : <RotationCover overlay />;
+    const cover = opening ? <RotationCover overlay className={opening === "black" ? "bg-black" : "bg-background"} dark={opening === "black"} />
+        : gate.visible ? null : <RotationCover overlay />;
 
     if (!deck) {
         return (

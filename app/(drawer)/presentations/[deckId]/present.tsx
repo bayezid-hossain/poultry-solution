@@ -1,7 +1,8 @@
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import type { Deck } from "@/lib/presentation/model";
-import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { getTheme } from "@/lib/presentation/themes";
 import { loadDeck } from "@/lib/presentation/use-deck";
 import { useKeepAwake } from "expo-keep-awake";
@@ -9,7 +10,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { BackHandler, ActivityIndicator, Animated, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 const SWIPE_DISTANCE = 50;
@@ -44,13 +45,23 @@ export default function PresentScreen() {
         }, []),
     );
 
+    const scheme = useColorScheme();
     const leaving = useRef(false);
+    const [exiting, setExiting] = useState(false);   // loading cover shown before rotating back to portrait
     const close = useCallback(async () => {
         if (leaving.current) return;
         leaving.current = true;
+        setExiting(true);
+        await afterNextPaint();
+        await setRotationBackground("screen", scheme);
         await lockBeforeNavigating("portrait");
         router.back();
-    }, []);
+    }, [scheme]);
+    // Android back button / back gesture: leave through close() too, so the loading cover is up before rotating.
+    useEffect(() => {
+        const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
+        return () => sub.remove();
+    }, [close]);
 
     const slides = useMemo(() => (deck ? deck.slides.filter((s) => !s.hidden) : []), [deck]);
     const theme = useMemo(() => getTheme(deck?.themeId ?? ""), [deck?.themeId]);
@@ -130,7 +141,7 @@ export default function PresentScreen() {
                 style={{ position: "absolute", top: 16, right: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center", justifyContent: "center" }}>
                 <X size={22} color="#fff" />
             </Pressable>
-            {!gate.visible && <RotationCover className="bg-black" dark overlay />}
+            {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover className="bg-black" dark overlay />}
         </View>
     );
 }
