@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Accounts with two-factor authentication can now finish signing in on the app: after the password, enter the code sent by email, a code from an authenticator app, or a backup code, and optionally trust the device for 30 days
+
 ### Fixed
-- Security: updated dependencies to patched versions
+- Signing in no longer jumps back to an empty sign-in screen while the app re-checks your session
+- Security: updated dependencies to patched versions, including the sign-in library
 
 ## [v1.0.64] - 2026-11-23
 

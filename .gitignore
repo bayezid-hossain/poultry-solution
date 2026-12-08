@@ -48,3 +48,6 @@ app-example
 
 # Firebase
 google-services.json
+
+# Presentations
+*.pptx
