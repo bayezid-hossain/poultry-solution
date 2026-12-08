@@ -45,6 +45,8 @@ export async function loadDeck(deckId: string): Promise<Deck> {
 // - commit(fn?): a finished change. Pushes the pre-gesture snapshot (or the current deck when no
 //   gesture is open) onto the undo stack, clears redo and schedules a save. commit() with no fn and no
 //   open gesture does nothing.
+// - endGesture(): close an open gesture (commit it if the deck changed since, otherwise drop it).
+// - loading: true while (re)loading; preview/commit/undo/redo do nothing until the load resolves.
 export function useDeck(deckId: string) {
     const [deck, setDeckState] = useState<Deck | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -61,8 +63,26 @@ export function useDeck(deckId: string) {
     }, []);
     const syncStack = useCallback(() => setStack({ undo: undoRef.current.length, redo: redoRef.current.length }), []);
 
+    // While a load is in flight the deck on screen may be stale, so edits, undo and redo are no-ops
+    // (loadingRef for the callbacks, `loading` for screens to disable their buttons).
+    const loadingRef = useRef(true);
+    const [loading, setLoading] = useState(true);
+    const loadedIdRef = useRef<string | null>(null);
+
     const reload = useCallback(async () => {
         const mySeq = ++seq.current;
+        loadingRef.current = true;
+        setLoading(true);
+        undoRef.current = [];
+        redoRef.current = [];
+        gestureRef.current = null;
+        syncStack();
+        // A different deck: never show the previous one while the new one loads.
+        if (loadedIdRef.current !== deckId) {
+            loadedIdRef.current = deckId;
+            set(null);
+            setError(null);
+        }
         try {
             const d = await loadDeck(deckId);
             if (seq.current !== mySeq) return;
@@ -73,7 +93,14 @@ export function useDeck(deckId: string) {
             setError(null);
             set(d);
         } catch (e: any) {
-            if (seq.current === mySeq) setError(e?.message ?? "Could not open the presentation");
+            if (seq.current !== mySeq) return;
+            console.warn("Could not open presentation", deckId, e);
+            setError("Could not open this presentation. Go back and try again.");
+        } finally {
+            if (seq.current === mySeq) {
+                loadingRef.current = false;
+                setLoading(false);
+            }
         }
     }, [deckId, set, syncStack]);
 
@@ -96,18 +123,28 @@ export function useDeck(deckId: string) {
 
     const preview = useCallback((fn: (d: Deck) => Deck) => {
         const d = deckRef.current;
-        if (!d) return;
+        if (!d || loadingRef.current) return;
         seq.current++;
         set(fn(d));
     }, [set]);
 
     const beginGesture = useCallback(() => {
+        if (loadingRef.current) return;
         if (!gestureRef.current) gestureRef.current = deckRef.current;
+    }, []);
+
+    // Closes an open gesture without a new change: commits it when the deck moved since the snapshot
+    // (a preview that never got its commit), otherwise just drops the snapshot.
+    const endGesture = useCallback(() => {
+        const before = gestureRef.current;
+        if (!before) return;
+        if (before === deckRef.current) gestureRef.current = null;
+        else commitRef.current();
     }, []);
 
     const commit = useCallback((fn?: (d: Deck) => Deck) => {
         const d = deckRef.current;
-        if (!d) return;
+        if (!d || loadingRef.current) return;
         const before = gestureRef.current ?? d;
         gestureRef.current = null;
         const next = fn ? fn(d) : d;
@@ -120,8 +157,11 @@ export function useDeck(deckId: string) {
         scheduleSave(next);
         syncStack();
     }, [set, syncStack]);
+    const commitRef = useRef(commit);
+    commitRef.current = commit;
 
     const undo = useCallback(() => {
+        if (loadingRef.current) return;
         const d = deckRef.current;
         const prev = undoRef.current.pop();
         if (!d || !prev) return;
@@ -134,6 +174,7 @@ export function useDeck(deckId: string) {
     }, [set, syncStack]);
 
     const redo = useCallback(() => {
+        if (loadingRef.current) return;
         const d = deckRef.current;
         const next = redoRef.current.pop();
         if (!d || !next) return;
@@ -148,13 +189,15 @@ export function useDeck(deckId: string) {
     return {
         deck,
         error,
+        loading,
         preview,
         beginGesture,
+        endGesture,
         commit,
         undo,
         redo,
-        canUndo: stack.undo > 0,
-        canRedo: stack.redo > 0,
+        canUndo: !loading && stack.undo > 0,
+        canRedo: !loading && stack.redo > 0,
         reload,
         flush,
         store: deckStore,

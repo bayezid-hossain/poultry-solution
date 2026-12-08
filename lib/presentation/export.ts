@@ -61,15 +61,31 @@ async function logoDataUrl(): Promise<string | undefined> {
     }
 }
 
+// Keeps letters of any script (Bangla titles stay readable); drops only characters file systems reject.
 export const safeFileName = (title: string) =>
-    title.replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "presentation";
+    // eslint-disable-next-line no-control-regex
+    title.replace(/[\\/:*?"<>|\x00-\x1F]/g, "").replace(/\s+/g, " ").trim().slice(0, 80).trim() || "presentation";
+
+const SHARING_UNAVAILABLE = "SHARING_UNAVAILABLE";
+
+// Thrown by exportDeck when the device has no share sheet. Checked by code rather than instanceof,
+// which is unreliable for Error subclasses after transpiling.
+export class SharingUnavailableError extends Error {
+    readonly code = SHARING_UNAVAILABLE;
+    constructor() {
+        super("Sharing is not available on this device.");
+        this.name = "SharingUnavailableError";
+    }
+}
+
+export const isSharingUnavailable = (e: unknown) => (e as { code?: unknown } | null)?.code === SHARING_UNAVAILABLE;
 
 /**
  * Bakes photo crops/flips, builds the .pptx and opens the share sheet.
  * Photos whose files are missing are left out (reported through onProgress) instead of failing the export.
  */
 export async function exportDeck(deck: Deck, onProgress?: (msg: string) => void): Promise<{ skippedImages: number }> {
-    if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing is not available on this device, so the PowerPoint file cannot be exported.");
+    if (!(await Sharing.isAvailableAsync())) throw new SharingUnavailableError();
 
     const photos: ImageElement[] = [];
     for (const s of deck.slides) {
@@ -91,7 +107,7 @@ export async function exportDeck(deck: Deck, onProgress?: (msg: string) => void)
             skipped++;
         }
     }
-    if (skipped) onProgress?.(`${skipped} photo${skipped === 1 ? "" : "s"} could not be found and will be left out`);
+    if (skipped) onProgress?.(`${skipped} photo${skipped === 1 ? "" : "s"} could not be added and will be left out`);
 
     onProgress?.("Building PowerPoint file");
     let b64: string | null = await buildPptxBase64(deck, images, { logoDataUrl: await logoDataUrl() });
@@ -102,6 +118,6 @@ export async function exportDeck(deck: Deck, onProgress?: (msg: string) => void)
     b64 = null;
 
     onProgress?.("Sharing");
-    await Sharing.shareAsync(uri, { mimeType: PPTX_MIME, UTI: "com.microsoft.powerpoint.ppt", dialogTitle: deck.title });
+    await Sharing.shareAsync(uri, { mimeType: PPTX_MIME, UTI: "org.openxmlformats.presentationml.presentation", dialogTitle: deck.title });
     return { skippedImages: skipped };
 }

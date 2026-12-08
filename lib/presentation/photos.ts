@@ -1,6 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
+import { Alert, Linking } from "react-native";
 import { expoFiles } from "./expo-files";
 import { newId } from "./model";
 import { deckStore } from "./use-deck";
@@ -11,13 +12,22 @@ export type ImportedPhoto = { uri: string; naturalW: number; naturalH: number };
 
 // Pick a photo (no system editing UI), downscale so the longest side is at most 2000 px,
 // re-encode as JPEG 0.85 and copy it into the shared photos folder under a unique name.
-// Returns null when the user cancels; throws with a readable message when permission is denied.
+// Returns null when the user cancels; throws with a readable message when camera permission is denied.
+// The gallery uses the system photo picker, which needs no permission, so none is requested for it.
+// When camera permission was permanently denied, an alert offers to open the app settings (returns null).
 export async function importPhoto(source: "library" | "camera"): Promise<ImportedPhoto | null> {
-    const perm = source === "camera"
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-        throw new Error(source === "camera" ? "Camera permission is needed to take a photo" : "Photo library permission is needed to add a photo");
+    if (source === "camera") {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+            if (!perm.canAskAgain) {
+                Alert.alert("Camera access is off", "To take photos, allow camera access for this app in your phone settings.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Open settings", onPress: () => { Linking.openSettings().catch(() => {}); } },
+                ]);
+                return null;
+            }
+            throw new Error("Camera permission is needed to take a photo.");
+        }
     }
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
     const res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);

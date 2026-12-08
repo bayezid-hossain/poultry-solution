@@ -4,7 +4,7 @@ import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { exportDeck } from "@/lib/presentation/export";
+import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
@@ -46,7 +46,7 @@ export default function SlideSorterScreen() {
     const router = useRouter();
     const utils = trpc.useUtils();
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
-    const { deck, error, commit, reload, flush, undo, canUndo } = useDeck(deckId);
+    const { deck, error, loading, commit, reload, flush, undo, canUndo } = useDeck(deckId);
     const { width: screenW } = useWindowDimensions();
     const thumbW = Math.floor((screenW - 48) / 2);
 
@@ -61,10 +61,10 @@ export default function SlideSorterScreen() {
         try {
             await flush();
             const { skippedImages } = await exportDeck(d);
-            if (skippedImages > 0) toast.warning(`${skippedImages} photo(s) could not be found and were left out`);
+            if (skippedImages > 0) toast.warning(`${skippedImages} photo(s) could not be added and were left out`);
         } catch (e: any) {
             console.warn("Export failed", e);
-            toast.error("Could not create the PowerPoint file. Try again.");
+            toast.error(isSharingUnavailable(e) ? "Sharing is not available on this device." : "Could not create the PowerPoint file. Try again.");
         } finally {
             setExporting(false);
         }
@@ -89,7 +89,8 @@ export default function SlideSorterScreen() {
 
     const refresh = async () => {
         const orgId = membership?.orgId;
-        if (!deck || !orgId) {
+        if (!deck || loading) return;
+        if (!orgId) {
             toast.error("Your organization is still loading. Try again in a moment.");
             return;
         }
@@ -104,7 +105,8 @@ export default function SlideSorterScreen() {
             });
             toast.success("Slides updated from your reports");
         } catch (e: any) {
-            toast.error(e?.message ?? "Could not refresh the data");
+            console.warn("Could not refresh presentation data", e);
+            toast.error("Could not refresh the data. Check your connection and try again.");
         } finally {
             setRefreshing(false);
         }
@@ -162,16 +164,17 @@ export default function SlideSorterScreen() {
         { label: "Blank", icon: Square, onPress: () => insert("blank") },
     ];
 
+    const hasVisible = deck.slides.some((s) => !s.hidden);
     const actions = (
         <View className="gap-3 mb-4">
             <View className="flex-row gap-3">
-                <Button className="flex-1 h-11 rounded-xl" disabled={deck.slides.length === 0} onPress={async () => { await flush(); router.push(`/presentations/${deckId}/present` as any); }}>
+                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={async () => { await flush(); router.push(`/presentations/${deckId}/present` as any); }}>
                     <View className="flex-row items-center gap-2">
                         <Icon as={Play} size={18} className="text-primary-foreground" />
                         <Text className="font-bold">Present</Text>
                     </View>
                 </Button>
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={exporting || deck.slides.length === 0} onPress={() => onExport(deck)}>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || exporting || !hasVisible} onPress={() => onExport(deck)}>
                     <View className="flex-row items-center gap-2">
                         {exporting ? <ActivityIndicator size="small" /> : <Icon as={Share2} size={18} className="text-foreground" />}
                         <Text className="font-bold">Export</Text>
@@ -179,14 +182,14 @@ export default function SlideSorterScreen() {
                 </Button>
             </View>
             <View className="flex-row gap-3">
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" onPress={() => setAddAt(deck.slides.length)}>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading} onPress={() => setAddAt(deck.slides.length)}>
                     <View className="flex-row items-center gap-2">
                         <Icon as={Plus} size={18} className="text-foreground" />
                         <Text className="font-bold">Add slide</Text>
                     </View>
                 </Button>
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={refreshing} onPress={() =>
-                    Alert.alert("Refresh data?", "Automatic slides are rebuilt from your reports for this month. Your own slides stay as they are.", [
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() =>
+                    Alert.alert("Refresh data?", "Report slides are rebuilt from the latest data, and any changes you made on those slides will be replaced. Your own slides stay as they are. You can undo this.", [
                         { text: "Cancel", style: "cancel" },
                         { text: "Refresh", onPress: refresh },
                     ])}>
@@ -205,7 +208,7 @@ export default function SlideSorterScreen() {
     return (
         <View className="flex-1 bg-background">
             <ScreenHeader title={deck.title} leftElement={back} rightElement={
-                <Pressable accessibilityLabel="Undo" accessibilityRole="button" disabled={!canUndo} onPress={undo}
+                <Pressable accessibilityLabel="Undo" accessibilityRole="button" accessibilityState={{ disabled: !canUndo }} disabled={!canUndo} onPress={undo}
                     className={`w-10 h-10 items-center justify-center rounded-lg active:bg-accent ${canUndo ? "" : "opacity-30"}`}>
                     <Icon as={Undo2} size={20} className="text-foreground" />
                 </Pressable>

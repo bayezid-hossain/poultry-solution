@@ -24,7 +24,10 @@ export default function PresentScreen() {
     useEffect(() => {
         let alive = true;
         if (!deckId) return;
-        loadDeck(deckId).then((d) => alive && setDeck(d), (e) => alive && setError(String(e?.message ?? e)));
+        loadDeck(deckId).then((d) => alive && setDeck(d), (e) => {
+            console.warn("Could not open presentation", deckId, e);
+            if (alive) setError("Could not open this presentation. Go back and try again.");
+        });
         return () => { alive = false; };
     }, [deckId]);
 

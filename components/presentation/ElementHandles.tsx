@@ -94,14 +94,27 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
             start.current = { rect: { x: e.x, y: e.y, w: e.w, h: e.h }, rotation: e.rotation, crop: e.kind === "image" ? e.crop : undefined };
         };
         const change = (patch: ElementPatch) => onChangeRef.current(patch);
-        const commit = () => onCommitRef.current();
+        // Each gesture commits exactly once: from onEnd normally, or from onFinalize when it is cancelled
+        // or fails (onEnd does not run then), so a live preview never stays uncommitted.
+        const track = () => {
+            let open = false;
+            return {
+                start: () => { open = true; },
+                end: () => {
+                    if (!open) return;
+                    open = false;
+                    onCommitRef.current();
+                },
+            };
+        };
         const u = (px: number) => px / scale;
         const imageCrop = cropMode && el.kind === "image";
 
         // All callbacks run on the JS thread (.runOnJS(true)) so they can use refs and plain closures.
+        const moveT = track();
         const move = Gesture.Pan()
             .runOnJS(true)
-            .onBegin(begin)
+            .onBegin(() => { moveT.start(); begin(); })
             .onUpdate((e: GestureUpdateEvent<PanGestureHandlerEventPayload>) => {
                 const s = start.current;
                 if (imageCrop && s.crop) {
@@ -119,13 +132,15 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
                     change({ x: Math.round(s.rect.x + u(e.translationX)), y: Math.round(s.rect.y + u(e.translationY)) });
                 }
             })
-            .onEnd(commit);
+            .onEnd(moveT.end)
+            .onFinalize(moveT.end);
 
-        const handle = (h: Handle) =>
-            Gesture.Pan()
+        const handle = (h: Handle) => {
+            const t = track();
+            return Gesture.Pan()
                 .runOnJS(true)
                 .hitSlop(14)
-                .onBegin(begin)
+                .onBegin(() => { t.start(); begin(); })
                 .onUpdate((e: GestureUpdateEvent<PanGestureHandlerEventPayload>) => {
                     const s = start.current;
                     const [dx, dy] = toLocal(u(e.translationX), u(e.translationY), s.rotation);
@@ -137,18 +152,22 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
                         change(keepAnchorRotated(s.rect, next, s.rotation));
                     }
                 })
-                .onEnd(commit);
+                .onEnd(t.end)
+                .onFinalize(t.end);
+        };
         const handles = Object.fromEntries(HANDLES.map((h) => [h, handle(h)])) as Record<Handle, ReturnType<typeof handle>>;
 
         // Absolute angle of the finger about the element centre. One finger snaps to 15 degrees; with a second
         // finger down the rotation is free. Pan reports the centroid of all pointers, so whenever the pointer
         // count changes we re-base (angle0 = current angle, base = rotation on screen) to avoid a jump.
+        const rotT = track();
         const rotate = Gesture.Pan()
             .runOnJS(true)
             .hitSlop(14)
             .minPointers(1)
             .maxPointers(2)
             .onBegin((e) => {
+                rotT.start();
                 begin();
                 const r0 = start.current.rotation;
                 rot.current = { fingerX: e.absoluteX, fingerY: e.absoluteY, base: r0, shown: r0, pointers: e.numberOfPointers || 1 };
@@ -172,7 +191,8 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
                 r.shown = rotateTo(r.base + (now - r.angle0), pointers < 2);
                 change({ rotation: r.shown });
             })
-            .onEnd(commit);
+            .onEnd(rotT.end)
+            .onFinalize(rotT.end);
 
         return { move, handles, rotate };
         // el.kind and el.id stand in for "a different element"; live values come from elRef/start.current.

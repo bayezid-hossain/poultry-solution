@@ -1,10 +1,10 @@
 import { ActionSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
-import { ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
+import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { addElement, newId, removeElement, updateElement, updateSlide, type Rect, type SlideElement } from "@/lib/presentation/model";
+import { addElement, newId, removeElement, updateElement, updateSlide, type SlideElement } from "@/lib/presentation/model";
 import { importPhoto } from "@/lib/presentation/photos";
 import { getTheme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -37,7 +37,7 @@ export default function SlideEditorScreen() {
     const { deckId, slide: slideParam } = useLocalSearchParams<{ deckId: string; slide?: string }>();
     const router = useRouter();
     const insets = useSafeAreaInsets();
-    const { deck, error, preview, beginGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
+    const { deck, error, preview, beginGesture, endGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
     const [index, setIndex] = useState(() => Math.max(0, Number(slideParam) || 0));
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
@@ -69,6 +69,11 @@ export default function SlideEditorScreen() {
     useEffect(() => {
         if (selectedId && (!selected || selected.locked)) select(null);
     }, [selectedId, selected, select]);
+
+    // A gesture whose end never arrived must not leak its snapshot into the next element's first change.
+    useEffect(() => {
+        endGesture();
+    }, [selectedId, endGesture]);
 
     const go = (to: number) => {
         if (to < 0 || to >= count) return;
@@ -117,23 +122,25 @@ export default function SlideEditorScreen() {
         style: { fill: theme.accent, radius: 16 },
     });
 
-    // With a photo card (rounded rectangle) selected the photo replaces the card, fitted inside it;
-    // otherwise it is placed in the middle of the slide.
+    // With a photo card (rounded rectangle) selected the photo takes the card's exact place, cropped to
+    // fill it (like Replace); otherwise it is fitted in the middle of the slide.
     const addImage = async (source: "library" | "camera") => {
         const card = selected?.kind === "shape" && selected.shape === "roundRect" ? selected : undefined;
         setBusy(true);
         try {
             const p = await importPhoto(source);
             if (!p) return;
-            const box: Rect = card ?? { x: 240, y: 140, w: 800, h: 480 };
-            const img = newImageElement(p, fitRect(p.naturalW, p.naturalH, box), card ? card.z : topZ);
+            const img = card
+                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card) }
+                : newImageElement(p, fitRect(p.naturalW, p.naturalH, { x: 240, y: 140, w: 800, h: 480 }), topZ);
             commit((d) => {
                 const base = card ? removeElement(d, slide.id, card.id) : d;
                 return addElement(base, slide.id, img);
             });
             select(img.id);
         } catch (e: any) {
-            toast.error(e?.message ?? "Could not add the photo");
+            console.warn("Could not add photo", e);
+            toast.error(e?.message ?? "Could not add the photo.");
         } finally {
             setBusy(false);
         }
