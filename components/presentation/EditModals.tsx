@@ -9,32 +9,96 @@ import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize
 import { memo, useEffect, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
-// The editor runs in landscape; on iOS a Modal only shows in orientations it lists.
+// The editor follows the phone (portrait or landscape); on iOS a Modal only shows in orientations it lists.
 const ORIENTATIONS = ["portrait", "landscape", "landscape-left", "landscape-right"] as const;
 
-function Sheet({ open, onClose, title, children, full }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; full?: boolean }) {
+// Same look as the app's other sheets (components/cycles/confirm-modal.tsx): grab handle, black-weight title,
+// muted subtitle, rounded-2xl buttons with uppercase labels.
+function Sheet({ open, onClose, title, subtitle, children, full }: {
+    open: boolean; onClose: () => void; title: string; subtitle?: string; children: React.ReactNode; full?: boolean;
+}) {
     return (
         <BottomSheetModal open={open} onOpenChange={(o) => !o && onClose()} fullScreen={full} supportedOrientations={[...ORIENTATIONS]}>
-            <View className="px-5 pt-5 pb-2">
-                <Text className="text-lg font-bold text-foreground">{title}</Text>
+            <View className="items-center pt-3">
+                <View className="w-10 h-1.5 rounded-full bg-muted-foreground/30" />
+            </View>
+            <View className="px-6 pt-3 pb-3">
+                <Text className="text-lg font-black text-foreground" numberOfLines={2}>{title}</Text>
+                {subtitle ? <Text className="text-sm text-muted-foreground mt-1 leading-5" numberOfLines={3}>{subtitle}</Text> : null}
             </View>
             {children}
         </BottomSheetModal>
     );
 }
 
-function Footer({ onCancel, onSave, saveLabel = "Save" }: { onCancel: () => void; onSave: () => void; saveLabel?: string }) {
+function SheetButtons({ onCancel, onConfirm, confirmLabel, cancelLabel = "Cancel", destructive, disabled }: {
+    onCancel: () => void; onConfirm: () => void; confirmLabel: string; cancelLabel?: string; destructive?: boolean; disabled?: boolean;
+}) {
     return (
-        <View className="flex-row gap-3 px-5 pt-2 pb-6">
-            <Button variant="outline" className="flex-1 h-11 rounded-xl" onPress={onCancel}>
-                <Text className="font-bold">Cancel</Text>
-            </Button>
-            <Button className="flex-1 h-11 rounded-xl" onPress={onSave}>
-                <Text className="font-bold">{saveLabel}</Text>
+        <View className="flex-row gap-3 px-6 pt-3 pb-8">
+            <Pressable accessibilityRole="button" onPress={onCancel} className="flex-1 h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
+                <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">{cancelLabel}</Text>
+            </Pressable>
+            <Button onPress={onConfirm} disabled={disabled} variant={destructive ? "destructive" : "default"} className="flex-1 h-12 rounded-2xl">
+                <Text className={`font-bold uppercase tracking-wider text-xs ${destructive ? "text-white" : ""}`}>{confirmLabel}</Text>
             </Button>
         </View>
     );
 }
+
+function Footer({ onCancel, onSave, saveLabel = "Save" }: { onCancel: () => void; onSave: () => void; saveLabel?: string }) {
+    return <SheetButtons onCancel={onCancel} onConfirm={onSave} confirmLabel={saveLabel} />;
+}
+
+// ---------- Confirm (replaces native Alert dialogs, which do not match the app) ----------
+
+export const ConfirmSheet = memo(function ConfirmSheet({ open, title, description, confirmLabel, icon, destructive, onConfirm, onCancel }: {
+    open: boolean; title: string; description: string; confirmLabel: string; icon: LucideIcon; destructive?: boolean;
+    onConfirm: () => void; onCancel: () => void;
+}) {
+    return (
+        <BottomSheetModal open={open} onOpenChange={(o) => !o && onCancel()} supportedOrientations={[...ORIENTATIONS]}>
+            <View className="px-6 pt-6">
+                <View className={`w-14 h-14 rounded-2xl items-center justify-center self-center mb-4 ${destructive ? "bg-destructive/10" : "bg-primary/10"}`}>
+                    <Icon as={icon} size={26} className={destructive ? "text-destructive" : "text-primary"} />
+                </View>
+                <Text className="text-lg font-black text-center text-foreground">{title}</Text>
+                <Text className="text-sm text-muted-foreground text-center mt-3 leading-5">{description}</Text>
+            </View>
+            <View className="pt-3">
+                <SheetButtons onCancel={onCancel} onConfirm={onConfirm} confirmLabel={confirmLabel} destructive={destructive} />
+            </View>
+        </BottomSheetModal>
+    );
+}, skipWhileClosed);
+
+// ---------- One-line text prompt (Alert.prompt is iOS-only) ----------
+
+export const PromptSheet = memo(function PromptSheet({ open, title, initial, confirmLabel = "Save", placeholder, onSave, onCancel }: {
+    open: boolean; title: string; initial: string; confirmLabel?: string; placeholder?: string;
+    onSave: (value: string) => void; onCancel: () => void;
+}) {
+    const [value, setValue] = useState(initial);
+    useEffect(() => { if (open) setValue(initial); }, [open, initial]);
+    const save = () => { if (value.trim()) onSave(value.trim()); };
+    return (
+        <Sheet open={open} onClose={onCancel} title={title}>
+            <View className="px-6">
+                <TextInput
+                    value={value}
+                    onChangeText={setValue}
+                    autoFocus
+                    selectTextOnFocus
+                    placeholder={placeholder}
+                    returnKeyType="done"
+                    onSubmitEditing={save}
+                    className="h-12 rounded-2xl border border-border bg-background px-4 text-base text-foreground"
+                />
+            </View>
+            <SheetButtons onCancel={onCancel} onConfirm={save} confirmLabel={confirmLabel} disabled={!value.trim()} />
+        </Sheet>
+    );
+}, skipWhileClosed);
 
 // A closed sheet renders nothing, so while it stays closed its props do not matter: skip re-rendering it when
 // the parent re-renders (the editor re-renders on every move of a drag). Opening and closing render as usual.
@@ -42,12 +106,14 @@ const skipWhileClosed = (prev: { open: boolean }, next: { open: boolean }) => !p
 
 // ---------- Action sheet (Android Alert holds at most 3 buttons) ----------
 
-export type SheetAction = { label: string; icon?: LucideIcon; destructive?: boolean; onPress: () => void };
+export type SheetAction = { label: string; description?: string; icon?: LucideIcon; destructive?: boolean; onPress: () => void };
 
-export const ActionSheet = memo(function ActionSheet({ open, title, actions, onClose }: { open: boolean; title: string; actions: SheetAction[]; onClose: () => void }) {
+export const ActionSheet = memo(function ActionSheet({ open, title, subtitle, actions, onClose }: {
+    open: boolean; title: string; subtitle?: string; actions: SheetAction[]; onClose: () => void;
+}) {
     return (
-        <Sheet open={open} onClose={onClose} title={title}>
-            <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }}>
+        <Sheet open={open} onClose={onClose} title={title} subtitle={subtitle}>
+            <ScrollView className="grow-0" contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
                 {actions.map((a) => (
                     <Pressable
                         key={a.label}
@@ -56,13 +122,23 @@ export const ActionSheet = memo(function ActionSheet({ open, title, actions, onC
                             onClose();
                             a.onPress();
                         }}
-                        className="flex-row items-center gap-3 px-3 min-h-[48px] rounded-xl active:bg-accent"
+                        className="flex-row items-center gap-3 p-3 rounded-2xl border border-border/50 bg-card active:opacity-80"
                     >
-                        {a.icon && <Icon as={a.icon} size={20} className={a.destructive ? "text-destructive" : "text-foreground"} />}
-                        <Text className={`text-base ${a.destructive ? "text-destructive" : "text-foreground"}`}>{a.label}</Text>
+                        <View className={`w-10 h-10 rounded-xl items-center justify-center ${a.destructive ? "bg-destructive/10" : "bg-primary/10"}`}>
+                            {a.icon ? <Icon as={a.icon} size={20} className={a.destructive ? "text-destructive" : "text-primary"} /> : null}
+                        </View>
+                        <View className="flex-1">
+                            <Text className={`text-base font-bold ${a.destructive ? "text-destructive" : "text-foreground"}`}>{a.label}</Text>
+                            {a.description ? <Text className="text-xs text-muted-foreground mt-0.5" numberOfLines={2}>{a.description}</Text> : null}
+                        </View>
                     </Pressable>
                 ))}
             </ScrollView>
+            <View className="px-6 pt-3 pb-8">
+                <Pressable accessibilityRole="button" onPress={onClose} className="h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
+                    <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">Cancel</Text>
+                </Pressable>
+            </View>
         </Sheet>
     );
 }, skipWhileClosed);

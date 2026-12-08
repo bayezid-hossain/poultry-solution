@@ -1,14 +1,14 @@
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import type { Deck } from "@/lib/presentation/model";
-import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
+import { useFollowPhoneOrientation } from "@/lib/presentation/orientation";
 import { getTheme } from "@/lib/presentation/themes";
 import { loadDeck } from "@/lib/presentation/use-deck";
 import { useKeepAwake } from "expo-keep-awake";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 const SWIPE_DISTANCE = 50;
@@ -17,7 +17,6 @@ export default function PresentScreen() {
     useKeepAwake();
     const { deckId } = useLocalSearchParams<{ deckId: string }>();
     const { width: screenW, height: screenH } = useWindowDimensions();
-    const gate = useOrientationGate("landscape");
     const [deck, setDeck] = useState<Deck | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [index, setIndex] = useState(0);
@@ -32,22 +31,13 @@ export default function PresentScreen() {
         return () => { alive = false; };
     }, [deckId]);
 
-    // Landscape while presenting; back to portrait (app default) on leave. iOS may refuse if the
-    // build does not list landscape as supported, so failures are ignored. The sorter locks landscape
-    // before opening this screen and Close locks portrait before going back; these calls are the safety
-    // net (hardware back) and cost nothing when that lock was already requested.
-    useFocusEffect(
-        useCallback(() => {
-            lockOrientation("landscape");
-            return () => { lockOrientation("portrait"); };
-        }, []),
-    );
+    // Follows the phone while presenting (turn it sideways for a full-width slide); portrait again on leave.
+    useFollowPhoneOrientation();
 
     const leaving = useRef(false);
-    const close = useCallback(async () => {
+    const close = useCallback(() => {
         if (leaving.current) return;
         leaving.current = true;
-        await lockBeforeNavigating("portrait");
         router.back();
     }, []);
 
@@ -89,17 +79,9 @@ export default function PresentScreen() {
         return Gesture.Exclusive(pan, tap);
     }, [next, prev, screenW]);
 
+    // Contain: the largest 16:9 slide that fits the window in either orientation.
     const slideW = Math.min(screenW, (screenH * 16) / 9);
     const slide = slides[current];
-
-    // Nothing but black until the window is landscape (see useOrientationGate).
-    if (!gate.ready) {
-        return (
-            <View style={{ flex: 1, backgroundColor: "#000" }}>
-                <StatusBar hidden />
-            </View>
-        );
-    }
 
     return (
         <View style={{ flex: 1, backgroundColor: "#000" }}>
@@ -128,7 +110,6 @@ export default function PresentScreen() {
                 style={{ position: "absolute", top: 16, right: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center", justifyContent: "center" }}>
                 <X size={22} color="#fff" />
             </Pressable>
-            {!gate.visible && <View style={[StyleSheet.absoluteFill, { backgroundColor: "#000" }]} />}
         </View>
     );
 }
