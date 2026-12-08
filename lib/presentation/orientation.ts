@@ -3,17 +3,16 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useCallback, useEffect, useState } from "react";
 import { useWindowDimensions } from "react-native";
 
-// The app is portrait-only (app.json). The slide editor and the presenter follow the phone ("free":
-// they rotate only when the user turns the phone, honouring the system auto-rotate setting) and lock
-// portrait again when they lose focus.
-export type Orientation = "free" | "portrait";
+// The app is portrait-only (app.json); the slide editor and the presenter run in landscape.
+export type Orientation = "landscape" | "portrait";
 
 const LOCKS: Record<Orientation, ScreenOrientation.OrientationLock> = {
-    free: ScreenOrientation.OrientationLock.DEFAULT,
+    landscape: ScreenOrientation.OrientationLock.LANDSCAPE,
     portrait: ScreenOrientation.OrientationLock.PORTRAIT_UP,
 };
 
-// Last lock we asked for; asking again for the same one is skipped.
+// Last lock we asked for. Screens lock before navigating and again in their focus effects (a safety net
+// for hardware back); asking for the lock we already asked for is skipped, so the second call is free.
 let requested: Orientation | null = null;
 let last: Promise<void> = Promise.resolve();
 
@@ -25,27 +24,21 @@ export function lockOrientation(o: Orientation): Promise<void> {
     return last;
 }
 
-// Screen-level helper: follow the phone while focused, portrait again on blur.
-export function useFollowPhoneOrientation() {
-    useFocusEffect(
-        useCallback(() => {
-            lockOrientation("free");
-            return () => { lockOrientation("portrait"); };
-        }, []),
-    );
+// Locks, then resolves; never waits longer than `maxMs` so a stuck native call cannot block navigation.
+export function lockBeforeNavigating(o: Orientation, maxMs = 400): Promise<void> {
+    return Promise.race([lockOrientation(o), new Promise<void>((r) => setTimeout(r, maxMs))]);
 }
 
 const GATE_TIMEOUT = 800;
 
-// Portrait gate for the sorter, which may come back into focus while the window is still landscape
-// (the editor or presenter was held sideways and its blur re-locked portrait).
-// - visible: the window is portrait (or it did not flip within GATE_TIMEOUT ms while this screen is
-//   focused: tablets, devices that refuse the lock), so the real content may be shown.
+// Orientation gate for a screen that should only be drawn in `target` orientation.
+// - visible: the window has the target orientation (or it did not flip within GATE_TIMEOUT ms while this
+//   screen is focused: tablets, devices that refuse the lock), so the real content may be shown.
 // - ready: visible at least once. Before that, render only a plain background (no intermediate layouts);
 //   after it keep the content mounted and cover it with the background while `visible` is false.
-export function usePortraitGate() {
+export function useOrientationGate(target: Orientation) {
     const { width, height } = useWindowDimensions();
-    const matches = height >= width;
+    const matches = target === "landscape" ? width > height : height >= width;
 
     // Each focus starts a new generation, so a timeout from an earlier visit never shows a wrong layout now.
     const [focus, setFocus] = useState({ on: false, gen: 0 });

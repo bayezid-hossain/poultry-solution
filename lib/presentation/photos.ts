@@ -31,14 +31,15 @@ export async function importPhoto(source: "library" | "camera"): Promise<Importe
         }
     }
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
-    // On Android the system photo picker opened over a landscape-locked screen never got an input window
-    // (it froze, then ANR), so pick in portrait and let the editor follow the phone again afterwards.
+    // The editor is locked to landscape. On Android the system photo picker opened over a
+    // landscape-locked screen never got an input window (it froze, then ANR), so pick in portrait
+    // and go back to landscape afterwards.
     await lockOrientation("portrait");
     let res: ImagePicker.ImagePickerResult;
     try {
         res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     } finally {
-        await lockOrientation("free");
+        await lockOrientation("landscape");
     }
     if (res.canceled || !res.assets?.length) return null;
     const asset = res.assets[0];

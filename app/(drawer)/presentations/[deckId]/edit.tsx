@@ -1,3 +1,4 @@
+import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
 import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
@@ -5,28 +6,22 @@ import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { addElement, newId, removeElement, updateElement, updateSlide, type ElementPatch, type SlideElement } from "@/lib/presentation/model";
-import { useFollowPhoneOrientation } from "@/lib/presentation/orientation";
+import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
 import { getTheme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
 import { Camera, Check, ChevronLeft, ChevronRight, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
 const PAD = 48;      // room around the slide for handles and the rotate knob (SlideCanvas `pad`)
-const RAIL = 72;     // landscape: side rails with the editor controls
+const RAIL = 72;     // side rails with the top-bar controls
 const DARK = "#1F2933";
-
-// The one place the slide size is computed: the largest 16:9 slide that fits the measured canvas area
-// (whatever the layout) with PAD of room on every side for the handles.
-function fitSlideWidth(area: { w: number; h: number }) {
-    return Math.max(120, Math.floor(Math.min(area.w - 2 * PAD, ((area.h - 2 * PAD) * 16) / 9)));
-}
 
 type PendingMove = { slideId: string; elId: string; patch: ElementPatch };
 
@@ -39,15 +34,12 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
     );
 }
 
-// Landscape: each group is a side rail (column of RAIL width). Portrait: both sit in the top bar (row).
-// They do not depend on the element being dragged, so they skip the re-render of every move.
-const railStyle = (top: number) => ({ width: RAIL, paddingTop: top });
-
-const EditActions = memo(function EditActions({ row, top, canUndo, canRedo, onDone, onUndo, onRedo, onMore }: {
-    row: boolean; top: number; canUndo: boolean; canRedo: boolean; onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void;
+// The rails do not depend on the element being dragged, so they skip the re-render of every move.
+const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, onDone, onUndo, onRedo, onMore }: {
+    top: number; canUndo: boolean; canRedo: boolean; onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void;
 }) {
     return (
-        <View style={row ? undefined : railStyle(top)} className={row ? "flex-row items-center" : "items-center gap-2"}>
+        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
             <RailButton label="Done" icon={Check} onPress={onDone} />
             <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
             <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
@@ -56,24 +48,33 @@ const EditActions = memo(function EditActions({ row, top, canUndo, canRedo, onDo
     );
 });
 
-const SlideNav = memo(function SlideNav({ row, top, i, count, busy, onGo }: { row: boolean; top: number; i: number; count: number; busy: boolean; onGo: (to: number) => void }) {
+const RightRail = memo(function RightRail({ top, i, count, busy, onGo }: { top: number; i: number; count: number; busy: boolean; onGo: (to: number) => void }) {
     return (
-        <View style={row ? undefined : railStyle(top)} className={row ? "flex-row items-center" : "items-center gap-2"}>
-            {row && busy && <ActivityIndicator style={{ marginRight: 4 }} />}
+        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
             <RailButton label="Previous slide" icon={ChevronLeft} disabled={i === 0} onPress={() => onGo(i - 1)} />
             <Text className="text-xs font-bold" style={{ color: DARK }}>{i + 1}/{count}</Text>
             <RailButton label="Next slide" icon={ChevronRight} disabled={i >= count - 1} onPress={() => onGo(i + 1)} />
-            {!row && busy && <ActivityIndicator style={{ marginTop: 8 }} />}
+            {busy && <ActivityIndicator style={{ marginTop: 8 }} />}
         </View>
     );
 });
+
+// Plain background shown until the window is landscape (see useOrientationGate); the status bar is hidden
+// from the first frame so hiding it never shifts the real layout.
+function Blank() {
+    return (
+        <>
+            <StatusBar hidden />
+            <RotationCover className="bg-muted" />
+        </>
+    );
+}
 
 export default function SlideEditorScreen() {
     const { deckId, slide: slideParam } = useLocalSearchParams<{ deckId: string; slide?: string }>();
     const router = useRouter();
     const insets = useSafeAreaInsets();
-    const win = useWindowDimensions();
-    const landscape = win.width > win.height;
+    const gate = useOrientationGate("landscape");
     const { deck, error, preview, beginGesture, endGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
     const [index, setIndex] = useState(() => Math.max(0, Number(slideParam) || 0));
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -82,14 +83,16 @@ export default function SlideEditorScreen() {
     const [sheet, setSheet] = useState<null | "more" | "image">(null);
     const [busy, setBusy] = useState(false);
 
-    // The editor follows the phone; leaving it (Done, hardware back) locks portrait again, since the rest
-    // of the app is portrait-only. Rotating only changes the layout below: selection, crop mode and a
-    // pending gesture live in state/refs that a rotation does not touch, and the canvas is not remounted.
-    useFollowPhoneOrientation();
-    const onArea = useCallback((e: LayoutChangeEvent) => {
-        const { width: w, height: h } = e.nativeEvent.layout;
-        setArea((a) => (a.w === w && a.h === h ? a : { w, h }));
-    }, []);
+    // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
+    // back restores portrait rather than unlocking (unlocking would let every other screen rotate).
+    // The sorter locks landscape before opening the editor and Done locks portrait before going back;
+    // these calls are the safety net (hardware back, deep links) and are free when already requested.
+    useFocusEffect(
+        useCallback(() => {
+            lockOrientation("landscape");
+            return () => { lockOrientation("portrait"); };
+        }, []),
+    );
 
     const count = deck?.slides.length ?? 0;
     const i = Math.min(index, Math.max(0, count - 1));
@@ -158,11 +161,13 @@ export default function SlideEditorScreen() {
         setIndex(to);
     }, [count, select]);
 
-    // The blur re-locks portrait; the sorter's gate covers it until the window is portrait.
+    // Portrait is requested before going back, so the sorter appears with the rotation already under way
+    // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
     const leaving = useRef(false);
-    const done = useCallback(() => {
+    const done = useCallback(async () => {
         if (leaving.current) return;
         leaving.current = true;
+        await lockBeforeNavigating("portrait");
         if (router.canGoBack()) router.back();
         else router.replace(`/presentations/${deckId}` as any);
     }, [router, deckId]);
@@ -179,6 +184,8 @@ export default function SlideEditorScreen() {
         />
     ), [cropMode, slideId, queueMove, flushMove, commit]);
 
+    if (!gate.ready) return <Blank />;
+
     if (!deck || !slide) {
         return (
             <View className="flex-1 bg-muted items-center justify-center p-6">
@@ -189,12 +196,13 @@ export default function SlideEditorScreen() {
                         <RailButton label="Back" icon={Check} onPress={done} />
                     </>
                 ) : <ActivityIndicator />}
+                {!gate.visible && <RotationCover className="bg-muted" overlay />}
             </View>
         );
     }
 
-    const slideW = fitSlideWidth(area);
-    const top = Math.max(insets.top, 8);
+    // Slide width: fit the canvas area (minus the handle padding) at 16:9.
+    const slideW = Math.max(120, Math.floor(Math.min(area.w - 2 * PAD, ((area.h - 2 * PAD) * 16) / 9)));
     const topZ = Math.max(0, ...slide.elements.map((e) => e.z)) + 1;
     const onDark = slide.type === "title" || slide.type === "section";
 
@@ -245,20 +253,12 @@ export default function SlideEditorScreen() {
     return (
         <View className="flex-1 bg-muted" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
             <StatusBar hidden />
-            {/* Portrait: top bar with the editor controls and slide navigation. The `cond && ...` slots keep
-                the canvas at the same place in the tree in both layouts, so rotating never remounts it. */}
-            {!landscape && (
-                <View className="flex-row items-center justify-between px-1" style={{ paddingTop: Math.max(insets.top, 4) }}>
-                    <EditActions row top={0} canUndo={canUndo} canRedo={canRedo} onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} />
-                    <SlideNav row top={0} i={i} count={count} busy={busy} onGo={go} />
-                </View>
-            )}
             <View className="flex-1 flex-row">
-                {/* Landscape: left rail with done, undo, redo, more */}
-                {landscape && <EditActions row={false} top={top} canUndo={canUndo} canRedo={canRedo} onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} />}
+                {/* Left rail: done, undo, redo, more */}
+                <LeftRail top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} />
 
                 {/* Canvas */}
-                <View className="flex-1 items-center justify-center" onLayout={onArea}>
+                <View className="flex-1 items-center justify-center" onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
                     {area.w > 0 && (
                         <SlideCanvas
                             slide={slide}
@@ -273,8 +273,8 @@ export default function SlideEditorScreen() {
                     {slide.hidden && <Text className="absolute top-2 text-xs text-muted-foreground">Hidden slide (skipped when presenting)</Text>}
                 </View>
 
-                {/* Landscape: right rail with slide navigation */}
-                {landscape && <SlideNav row={false} top={top} i={i} count={count} busy={busy} onGo={go} />}
+                {/* Right rail: slide navigation */}
+                <RightRail top={Math.max(insets.top, 8)} i={i} count={count} busy={busy} onGo={go} />
             </View>
 
             {/* Bottom: tools for the selection, or the add row */}
@@ -322,6 +322,8 @@ export default function SlideEditorScreen() {
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
             ]} />
+            {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
+            {!gate.visible && <RotationCover className="bg-muted" overlay />}
         </View>
     );
 }

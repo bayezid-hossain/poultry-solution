@@ -1,3 +1,4 @@
+import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { ScreenHeader } from "@/components/screen-header";
@@ -8,7 +9,7 @@ import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
-import { usePortraitGate } from "@/lib/presentation/orientation";
+import { lockBeforeNavigating, useOrientationGate } from "@/lib/presentation/orientation";
 import { carryOver } from "@/lib/presentation/templates";
 import { getTheme, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -19,7 +20,7 @@ import {
     RefreshCw, Share2, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, PixelRatio, Pressable, StyleSheet, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
+import { ActivityIndicator, Alert, FlatList, PixelRatio, Pressable, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
 import { toast } from "sonner-native";
 
 const PAD = 16;
@@ -83,10 +84,10 @@ export default function SlideSorterScreen() {
     const utils = trpc.useUtils();
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const { deck, error, loading, commit, reload, flush, undo, canUndo } = useDeck(deckId);
-    const gate = usePortraitGate();
+    const gate = useOrientationGate("portrait");
     const { width: winW, height: winH } = useWindowDimensions();
-    // The sorter is portrait-only: size thumbnails from the short side, so the window being landscape
-    // while the editor is held sideways does not re-render every thumbnail at a new width.
+    // The sorter is portrait-only: size thumbnails from the short side, so the window turning landscape
+    // under the editor does not re-render every thumbnail at a new width.
     const thumbW = Math.floor((Math.min(winW, winH) - 48) / 2);
     const thumbH = Math.ceil(((thumbW - 2) * SLIDE_H) / SLIDE_W) + 2; // canvas + 1 px border top and bottom
     const labelH = Math.ceil(18 * PixelRatio.getFontScale());          // one line of text-xs at the user's font scale
@@ -127,20 +128,21 @@ export default function SlideSorterScreen() {
 
     const theme = getTheme(deck?.themeId ?? "");
 
-    // Opens the editor or presenter (they follow the phone's orientation; nothing rotates on open).
-    // A second tap meanwhile is ignored. The presenter reads the deck from disk, so it waits for the save;
-    // the editor's own load does that.
-    const openScreen = useCallback(async (path: string, waitForSave: boolean) => {
+    // The editor and presenter are landscape: lock first, then push (they appear without an animation and
+    // show a plain background until the rotation has settled). A second tap meanwhile is ignored.
+    // The presenter reads the deck from disk, so it waits for the save; the editor's own load does that.
+    const openLandscape = useCallback(async (path: string, waitForSave: boolean) => {
         if (navigating.current) return;
         navigating.current = true;
         const saved = flush();
         if (waitForSave) await saved;
+        await lockBeforeNavigating("landscape");
         router.push(path as any);
     }, [flush, router]);
 
     const openEditor = useCallback((index: number) => {
-        openScreen(`/presentations/${deckId}/edit?slide=${index}`, false);
-    }, [openScreen, deckId]);
+        openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
+    }, [openLandscape, deckId]);
 
     const renderItem = useCallback(({ item, index }: ListRenderItemInfo<Slide>) => (
         <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} />
@@ -180,11 +182,11 @@ export default function SlideSorterScreen() {
         </Pressable>
     );
 
-    if (!gate.ready) return <View className="flex-1 bg-background" />;
+    if (!gate.ready) return <RotationCover />;
 
-    // Returning from the editor or presenter held sideways: cover the list until the window is portrait
-    // again (it stays mounted, so the scroll position is kept).
-    const cover = gate.visible ? null : <View className="bg-background" style={StyleSheet.absoluteFill} />;
+    // Returning from a landscape screen: cover the list until the window is portrait again (it stays
+    // mounted, so the scroll position is kept).
+    const cover = gate.visible ? null : <RotationCover overlay />;
 
     if (!deck) {
         return (
@@ -236,7 +238,7 @@ export default function SlideSorterScreen() {
     const actions = (
         <View className="gap-3 pb-4" onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}>
             <View className="flex-row gap-3">
-                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={() => openScreen(`/presentations/${deckId}/present`, true)}>
+                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={() => openLandscape(`/presentations/${deckId}/present`, true)}>
                     <View className="flex-row items-center gap-2">
                         <Icon as={Play} size={18} className="text-primary-foreground" />
                         <Text className="font-bold">Present</Text>

@@ -12,6 +12,10 @@ import { Pressable, ScrollView, TextInput, View } from "react-native";
 // The editor follows the phone (portrait or landscape); on iOS a Modal only shows in orientations it lists.
 const ORIENTATIONS = ["portrait", "landscape", "landscape-left", "landscape-right"] as const;
 
+// A closed sheet renders nothing, so while it stays closed its props do not matter: skip re-rendering it when
+// the parent re-renders (the editor re-renders on every move of a drag). Opening and closing render as usual.
+const skipWhileClosed = (prev: { open: boolean }, next: { open: boolean }) => !prev.open && !next.open;
+
 // Same look as the app's other sheets (components/cycles/confirm-modal.tsx): grab handle, black-weight title,
 // muted subtitle, rounded-2xl buttons with uppercase labels.
 function Sheet({ open, onClose, title, subtitle, children, full }: {
@@ -100,9 +104,6 @@ export const PromptSheet = memo(function PromptSheet({ open, title, initial, con
     );
 }, skipWhileClosed);
 
-// A closed sheet renders nothing, so while it stays closed its props do not matter: skip re-rendering it when
-// the parent re-renders (the editor re-renders on every move of a drag). Opening and closing render as usual.
-const skipWhileClosed = (prev: { open: boolean }, next: { open: boolean }) => !prev.open && !next.open;
 
 // ---------- Action sheet (Android Alert holds at most 3 buttons) ----------
 
