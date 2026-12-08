@@ -23,6 +23,12 @@ WebBrowser.maybeCompleteAuthSession();
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const { data: session, isPending: isSessionPending } = authClient.useSession();
+  // better-auth re-checks the session after auth calls (e.g. every /two-factor/* request) and marks it
+  // pending again while signed out. Only the first check may swap in the full-screen loader: replacing
+  // the navigator later unmounts it, which threw users from the 2FA screen back to a blank sign-in.
+  const sessionResolvedRef = useRef(false);
+  if (!isSessionPending) sessionResolvedRef.current = true;
+  const isInitialSessionLoad = isSessionPending && !sessionResolvedRef.current;
   const segments = useSegments();
   const router = useRouter();
 
@@ -98,7 +104,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
       action = "redirect";
       redirectTarget = "/(auth)/sign-in";
     }
-  } else if (isSessionPending) {
+  } else if (isInitialSessionLoad) {
     action = "loading";
   } else if (isAuthCallback && !session) {
     // If we have an auth code but no session yet, we are processing login.

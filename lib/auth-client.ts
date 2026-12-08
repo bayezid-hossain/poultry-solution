@@ -1,5 +1,5 @@
 import { expoClient, storageAdapter } from "@better-auth/expo/client";
-import { emailOTPClient, organizationClient } from "better-auth/client/plugins";
+import { emailOTPClient, organizationClient, twoFactorClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import * as SecureStore from "expo-secure-store";
 import { API_URL } from "./config/api";
@@ -16,6 +16,8 @@ export const authClient = createAuthClient({
         }),
         emailOTPClient(),
         organizationClient(),
+        // Sign-in returns { twoFactorRedirect } for accounts with 2FA; the sign-in screen routes to /two-factor.
+        twoFactorClient(),
     ],
 });
 
