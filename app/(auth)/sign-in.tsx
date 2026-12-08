@@ -51,6 +51,12 @@ export default function SignInScreen() {
             });
             if (result.error) {
                 setError(result.error.message ?? "Sign in failed. Please try again.");
+            } else if (result.data && "twoFactorRedirect" in result.data && result.data.twoFactorRedirect) {
+                // Password was correct but the account has 2FA: finish sign-in on the code screen.
+                const methods = "twoFactorMethods" in result.data && Array.isArray(result.data.twoFactorMethods)
+                    ? result.data.twoFactorMethods.join(",")
+                    : "";
+                router.push({ pathname: "/two-factor", params: { email: email.trim().toLowerCase(), methods } });
             } else {
                 queryClient.clear();
                 router.replace("/");
