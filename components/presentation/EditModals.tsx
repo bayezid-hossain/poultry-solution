@@ -6,7 +6,7 @@ import type { ChartSeries } from "@/lib/presentation/model";
 import type { LucideIcon } from "lucide-react-native";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Trash2 } from "lucide-react-native";
 import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize } from "@/lib/presentation/grid";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
 // The editor follows the phone (portrait or landscape); on iOS a Modal only shows in orientations it lists.
@@ -183,11 +183,31 @@ function SmallButton({ label, icon, onPress, disabled }: { label: string; icon: 
 type Cell = { r: number; c: number };
 
 // The row and column of the last tapped cell are highlighted; the grid tools act on them.
+// Cells are plain text so swipes scroll the grid (a TextInput grabs the touch on Android). Tap a cell to
+// select it (the tools act on its row/column); tap the selected cell again, or double-tap, to edit it in
+// place. Only the cell being edited is a TextInput, which also keeps big tables light on weak phones.
+// Keyboard "next" saves and moves to the next cell, still editing.
 function CellGrid({ rows, onChange, focus, onFocusCell, headerRow, firstColLabel, numeric }: {
     rows: string[][]; onChange: (rows: string[][]) => void; focus: Cell; onFocusCell: (cell: Cell) => void;
     headerRow?: boolean; firstColLabel?: boolean; numeric?: boolean;
 }) {
+    const [editing, setEditing] = useState(false);
+    const lastTap = useRef({ r: -1, c: -1, t: 0 });
     const set = (i: number, j: number, v: string) => onChange(rows.map((r, ri) => (ri !== i ? r : r.map((c, cj) => (cj === j ? v : c)))));
+    const tap = (i: number, j: number) => {
+        const now = Date.now();
+        const same = focus.r === i && focus.c === j;
+        const double = lastTap.current.r === i && lastTap.current.c === j && now - lastTap.current.t < 350;
+        lastTap.current = { r: i, c: j, t: now };
+        if (same || double) setEditing(true);
+        else { onFocusCell({ r: i, c: j }); setEditing(false); }
+    };
+    const next = () => {
+        const cols = rows[focus.r]?.length ?? 0;
+        if (focus.c + 1 < cols) onFocusCell({ r: focus.r, c: focus.c + 1 });
+        else if (focus.r + 1 < rows.length) onFocusCell({ r: focus.r + 1, c: 0 });
+        else setEditing(false);
+    };
     return (
         <ScrollView horizontal nestedScrollEnabled keyboardShouldPersistTaps="handled">
             <View>
@@ -195,17 +215,35 @@ function CellGrid({ rows, onChange, focus, onFocusCell, headerRow, firstColLabel
                     <View key={i} className="flex-row">
                         {r.map((c, j) => {
                             const head = (headerRow && i === 0) || (firstColLabel && j === 0);
+                            const selected = i === focus.r && j === focus.c;
                             const active = i === focus.r || j === focus.c;
+                            const box = `h-10 border px-2 justify-center ${selected ? "border-primary border-2" : "border-border"} ${head ? "bg-muted" : active ? "bg-primary/10" : "bg-background"}`;
+                            if (selected && editing) {
+                                return (
+                                    <TextInput
+                                        key={j}
+                                        value={c}
+                                        autoFocus
+                                        selectTextOnFocus
+                                        onChangeText={(v) => set(i, j, v)}
+                                        onBlur={() => setEditing(false)}
+                                        returnKeyType="next"
+                                        blurOnSubmit={false}
+                                        onSubmitEditing={next}
+                                        keyboardType={numeric && !head ? "numbers-and-punctuation" : "default"}
+                                        style={{ width: CELL_W }}
+                                        className={`${box} text-sm text-foreground ${head ? "font-bold" : ""}`}
+                                    />
+                                );
+                            }
                             return (
-                                <TextInput
-                                    key={j}
-                                    value={c}
-                                    onChangeText={(v) => set(i, j, v)}
-                                    onFocus={() => onFocusCell({ r: i, c: j })}
-                                    keyboardType={numeric && !head ? "numbers-and-punctuation" : "default"}
-                                    style={{ width: CELL_W }}
-                                    className={`h-10 border px-2 text-sm text-foreground ${i === focus.r && j === focus.c ? "border-primary border-2" : "border-border"} ${head ? "bg-muted font-bold" : active ? "bg-primary/10" : "bg-background"}`}
-                                />
+                                <Pressable key={j} onPress={() => tap(i, j)} accessibilityRole="button"
+                                    accessibilityLabel={`Row ${i + 1}, column ${j + 1}: ${c || "empty"}${selected ? ". Tap again to edit" : ""}`}
+                                    style={{ width: CELL_W }} className={box}>
+                                    <Text numberOfLines={1} className={`text-sm ${head ? "font-bold" : ""} ${c ? "text-foreground" : "text-muted-foreground"}`}>
+                                        {c || (selected ? "Tap to edit" : "")}
+                                    </Text>
+                                </Pressable>
                             );
                         })}
                     </View>
@@ -264,7 +302,7 @@ export const TableEditModal = memo(function TableEditModal({ open, initial, head
     const norm = normalize(rows);
     return (
         <Sheet open={open} onClose={onCancel} title="Edit table" full>
-            <Text variant="muted" numberOfLines={1} className="text-xs px-5 pb-1">Tap a cell; the buttons act on its row and column. Scroll to see more.</Text>
+            <Text variant="muted" numberOfLines={1} className="text-xs px-5 pb-1">Tap a cell to select it, tap it again to type. The buttons act on its row and column. Swipe to scroll.</Text>
             <GridTools rows={norm} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Row" colName="Column" />
             <ScrollView className="flex-1 px-5" nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
                 <CellGrid rows={norm} onChange={setRows} focus={focus} onFocusCell={setFocus} headerRow={headerRow} />
@@ -302,7 +340,7 @@ export const ChartEditModal = memo(function ChartEditModal({ open, categories, s
     };
     return (
         <Sheet open={open} onClose={onCancel} title="Edit chart data" full>
-            <Text variant="muted" numberOfLines={2} className="text-xs px-5 pb-1">Row 1: categories. Other rows: series name, then values (empty = no data). Tap a cell; the buttons act on its series and category.</Text>
+            <Text variant="muted" numberOfLines={2} className="text-xs px-5 pb-1">Row 1: categories. Other rows: series name, then values (empty = no data). Tap a cell to select it, tap it again to type.</Text>
             <GridTools rows={rows} focus={focus} setRows={setRows} setFocus={setFocus} rowName="Series" colName="Category"
                 firstRow={1} firstCol={1} newRowLabel={(n) => `Series ${n}`} newColLabel={(n) => `Item ${n}`} />
             <ScrollView className="flex-1 px-5" nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
