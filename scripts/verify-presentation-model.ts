@@ -3,6 +3,8 @@ import {
     addSlide, applyCrop, duplicateSlide, moveSlide, newDeck, removeSlide, resizeRect, rotateTo,
     SLIDE_H, SLIDE_W, updateElement, type Rect, type Slide,
 } from "../lib/presentation/model";
+import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
+import { getTheme } from "../lib/presentation/themes";
 
 // ---- model
 const blank = (id: string): Slide => ({ id, type: "custom", layoutId: "blank", transition: "fade", elements: [] });
@@ -49,5 +51,31 @@ assert.deepEqual(applyCrop({ l: 0, t: 0, r: 0, b: 0 }, { l: 0.2, r: 0.1 }), { l:
 const c = applyCrop({ l: 0, t: 0, r: 0, b: 0 }, { l: 0.7, r: 0.5 });
 assert.ok(1 - c.l - c.r >= 0.1 - 1e-9);
 assert.equal(SLIDE_H, 720);
+
+// ---- theme and layouts
+const theme = getTheme("newhope");
+assert.equal(theme.id, "newhope");
+const ts = titleSlide({ title: "Monthly Presentation", subtitle: "November - 2026", presenter: "Test", department: "CBF Department" }, theme);
+assert.equal(ts.type, "title");
+assert.ok(ts.elements.some((e) => e.kind === "text" && e.text === "Monthly Presentation"));
+assert.ok(ts.elements.some((e) => e.kind === "image"), "logo on title slide");
+
+// tables split into continuation slides, header repeated
+const rows = [["Farmer", "DOC"], ...Array.from({ length: 30 }, (_, i) => [`F${i}`, String(1000 + i)])];
+const tbl = tableSlides({ title: "Running DOC", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock" }, theme);
+assert.equal(tbl.length, 3);
+assert.equal(tbl[1].title, "Running DOC (continued)");
+const t2 = tbl[1].elements.find((e) => e.kind === "table")!;
+assert.equal(t2.kind === "table" && t2.rows[0][0], "Farmer", "header repeated on continuation");
+assert.ok(tbl.every((s) => s.source === "runningStock"));
+
+const ct = chartTableSlide({ title: "DOC Placement", chartType: "barTarget", categories: ["Jan", "Feb"], series: [{ name: "Actual", values: [1, 2] }, { name: "Target", values: [3, 4] }], source: "docByMonth" }, theme);
+assert.ok(ct.elements.some((e) => e.kind === "chart"));
+const ctTable = ct.elements.find((e) => e.kind === "table");
+assert.ok(ctTable && ctTable.kind === "table" && ctTable.rows.length === 3, "chart data repeated as a table");
+
+assert.equal(textSlide({ title: "Targets", body: "1. A\n2. B" }, theme).elements.filter((e) => e.kind === "text").length, 2);
+assert.equal(photosSlide({ title: "Market Visit", count: 4 }, theme).elements.filter((e) => e.kind === "shape").length, 4);
+assert.equal(sectionSlide({ title: "Analysis of Production Record" }, theme).type, "section");
 
 console.log("presentation model: all assertions passed");
