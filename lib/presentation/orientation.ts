@@ -11,17 +11,12 @@ const LOCKS: Record<Orientation, ScreenOrientation.OrientationLock> = {
     portrait: ScreenOrientation.OrientationLock.PORTRAIT_UP,
 };
 
-// Last lock we asked for. Screens lock before navigating and again in their focus effects (a safety net
-// for hardware back); asking for the lock we already asked for is skipped, so the second call is free.
-let requested: Orientation | null = null;
-let last: Promise<void> = Promise.resolve();
-
+// Screens lock before navigating and again in their focus effects (a safety net for hardware back).
+// Every call goes to the OS: a remembered "already locked" flag got out of sync with the real lock
+// (other code, app reloads), which left the editor in portrait. Repeating a lock is cheap on Android.
 export function lockOrientation(o: Orientation): Promise<void> {
-    if (requested === o) return last;
-    requested = o;
     // Failures (e.g. iOS builds without landscape) are ignored: the screens still work, just not rotated.
-    last = ScreenOrientation.lockAsync(LOCKS[o]).catch(() => {});
-    return last;
+    return ScreenOrientation.lockAsync(LOCKS[o]).catch(() => {});
 }
 
 // Locks, then resolves; never waits longer than `maxMs` so a stuck native call cannot block navigation.
