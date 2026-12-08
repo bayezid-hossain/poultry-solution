@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
+import { buildDeck, carryOver, MANUAL_TARGETS_KEY, type AutoData } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
 
 const theme = getTheme("newhope");
@@ -70,5 +71,30 @@ assert.match(areaText, /Targets Achievement : 88%/);
 
 const contents = G.contents(["DOC Placements & Overview", "Feed Stock"], theme);
 assert.ok(contents.elements.some((e) => e.kind === "text" && e.text === "1. DOC Placements & Overview"));
+
+// ---- templates
+const auto: AutoData = { annual, production: [], placements, active, farmers, policies: [], placedThisMonth: 3500 };
+const built = buildDeck({ month: "2026-11", officerName: "Test Officer", department: "CBF Department", themeId: "newhope", auto, targets: { "2026-11": 4000 } });
+assert.equal(built.slides[0].type, "title");
+assert.equal(built.slides[1].type, "contents");
+assert.ok(built.slides.some((s) => s.source === "docByMonth"));
+assert.ok(built.slides.some((s) => s.title === "Total Farm List and Equipment"), "manual equipment table present");
+assert.ok(built.slides.some((s) => s.title === "Thank You All"));
+const contentsSlide0 = built.slides[1];
+assert.ok(contentsSlide0.elements.some((e) => e.kind === "text" && /Problems and Solution/.test(e.text)));
+
+// next month keeps manual slides and text, regenerates automatic ones
+const edited = { ...built, slides: built.slides.map((s) => (s.title === "Problems & Solution" ? { ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, rows: [["Problems", "Solution"], ["Late bills", "Pay faster"]] } : e)) } : s)) };
+const next = carryOver(edited, { month: "2026-12", auto, targets: { "2026-12": 4500 } });
+assert.equal(next.month, "2026-12");
+assert.equal(next.carriedFromDeckId, built.id);
+assert.notEqual(next.id, built.id);
+const ps = next.slides.find((s) => s.title === "Problems & Solution")!;
+assert.ok(ps.elements.some((e) => e.kind === "table" && e.rows[1][0] === "Late bills"), "manual content carried over");
+assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "December - 2026"), "title regenerated for the new month");
+assert.equal(MANUAL_TARGETS_KEY, "docTargets");
+// title slide presenter and department survive the carry over (detected by y position)
+assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "Test Officer"), "presenter kept");
+assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "CBF Department"), "department kept");
 
 console.log("presentation generators: all assertions passed");
