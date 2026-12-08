@@ -52,7 +52,7 @@ export function fcrByMonth(a: Annual, theme: Theme): Slide {
     return chartTableSlide({ title: "Yearly FCR record", chartType: "line", categories: MONTHS_SHORT, series: [{ name: "FCR", values: byMonth(a, (r) => round(r.fcr)) }], source: "fcrByMonth" }, theme);
 }
 
-export function priceSummary(a: Annual, policies: { effectiveFrom: string; baseSellPrice: string }[], year: number, theme: Theme): Slide {
+export function priceSummary(a: Annual, policies: { effectiveFrom: string | Date; baseSellPrice: string }[], year: number, theme: Theme): Slide {
     const ours = MONTHS_SHORT.map((_, i) => {
         const endOfMonth = new Date(year, i + 1, 0, 23, 59, 59);
         const p = policies.filter((x) => new Date(x.effectiveFrom) <= endOfMonth).sort((x, y) => +new Date(y.effectiveFrom) - +new Date(x.effectiveFrom))[0];
