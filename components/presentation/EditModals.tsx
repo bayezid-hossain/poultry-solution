@@ -6,7 +6,7 @@ import type { ChartSeries } from "@/lib/presentation/model";
 import type { LucideIcon } from "lucide-react-native";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Trash2 } from "lucide-react-native";
 import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize } from "@/lib/presentation/grid";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 
 // The editor runs in landscape; on iOS a Modal only shows in orientations it lists.
@@ -36,11 +36,15 @@ function Footer({ onCancel, onSave, saveLabel = "Save" }: { onCancel: () => void
     );
 }
 
+// A closed sheet renders nothing, so while it stays closed its props do not matter: skip re-rendering it when
+// the parent re-renders (the editor re-renders on every move of a drag). Opening and closing render as usual.
+const skipWhileClosed = (prev: { open: boolean }, next: { open: boolean }) => !prev.open && !next.open;
+
 // ---------- Action sheet (Android Alert holds at most 3 buttons) ----------
 
 export type SheetAction = { label: string; icon?: LucideIcon; destructive?: boolean; onPress: () => void };
 
-export function ActionSheet({ open, title, actions, onClose }: { open: boolean; title: string; actions: SheetAction[]; onClose: () => void }) {
+export const ActionSheet = memo(function ActionSheet({ open, title, actions, onClose }: { open: boolean; title: string; actions: SheetAction[]; onClose: () => void }) {
     return (
         <Sheet open={open} onClose={onClose} title={title}>
             <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }}>
@@ -61,11 +65,11 @@ export function ActionSheet({ open, title, actions, onClose }: { open: boolean; 
             </ScrollView>
         </Sheet>
     );
-}
+}, skipWhileClosed);
 
 // ---------- Text ----------
 
-export function TextEditModal({ open, initial, onCancel, onSave }: { open: boolean; initial: string; onCancel: () => void; onSave: (text: string) => void }) {
+export const TextEditModal = memo(function TextEditModal({ open, initial, onCancel, onSave }: { open: boolean; initial: string; onCancel: () => void; onSave: (text: string) => void }) {
     const [text, setText] = useState(initial);
     useEffect(() => { if (open) setText(initial); }, [open, initial]);
     return (
@@ -83,7 +87,7 @@ export function TextEditModal({ open, initial, onCancel, onSave }: { open: boole
             <Footer onCancel={onCancel} onSave={() => onSave(text)} />
         </Sheet>
     );
-}
+}, skipWhileClosed);
 
 // ---------- Grid of cells (tables and chart data) ----------
 
@@ -174,7 +178,7 @@ function GridTools({ rows, focus, setRows, setFocus, rowName, colName, firstRow 
 
 // ---------- Table ----------
 
-export function TableEditModal({ open, initial, headerRow, onCancel, onSave }: {
+export const TableEditModal = memo(function TableEditModal({ open, initial, headerRow, onCancel, onSave }: {
     open: boolean; initial: string[][]; headerRow: boolean; onCancel: () => void; onSave: (rows: string[][]) => void;
 }) {
     const [rows, setRows] = useState(initial);
@@ -191,7 +195,7 @@ export function TableEditModal({ open, initial, headerRow, onCancel, onSave }: {
             <Footer onCancel={onCancel} onSave={() => onSave(norm)} />
         </Sheet>
     );
-}
+}, skipWhileClosed);
 
 // ---------- Chart ----------
 
@@ -204,7 +208,7 @@ const parseNum = (s: string): number | null => {
 };
 
 // Grid layout: first row = ["", ...categories]; each following row = [series name, ...values].
-export function ChartEditModal({ open, categories, series, onCancel, onSave }: {
+export const ChartEditModal = memo(function ChartEditModal({ open, categories, series, onCancel, onSave }: {
     open: boolean; categories: string[]; series: ChartSeries[]; onCancel: () => void;
     onSave: (data: { categories: string[]; series: ChartSeries[] }) => void;
 }) {
@@ -230,4 +234,4 @@ export function ChartEditModal({ open, categories, series, onCancel, onSave }: {
             <Footer onCancel={onCancel} onSave={save} />
         </Sheet>
     );
-}
+}, skipWhileClosed);

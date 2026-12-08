@@ -4,16 +4,17 @@ import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from 
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { addElement, newId, removeElement, updateElement, updateSlide, type SlideElement } from "@/lib/presentation/model";
+import { addElement, newId, removeElement, updateElement, updateSlide, type ElementPatch, type SlideElement } from "@/lib/presentation/model";
+import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
 import { getTheme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
-import * as ScreenOrientation from "expo-screen-orientation";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
 import { Camera, Check, ChevronLeft, ChevronRight, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StatusBar, View } from "react-native";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
@@ -21,8 +22,7 @@ const PAD = 48;      // room around the slide for handles and the rotate knob (S
 const RAIL = 72;     // side rails with the top-bar controls
 const DARK = "#1F2933";
 
-const LANDSCAPE = ScreenOrientation.OrientationLock.LANDSCAPE;
-const PORTRAIT = ScreenOrientation.OrientationLock.PORTRAIT_UP;
+type PendingMove = { slideId: string; elId: string; patch: ElementPatch };
 
 function RailButton({ label, icon, onPress, disabled }: { label: string; icon: LucideIcon; onPress: () => void; disabled?: boolean }) {
     return (
@@ -33,10 +33,46 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
     );
 }
 
+// The rails do not depend on the element being dragged, so they skip the re-render of every move.
+const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, onDone, onUndo, onRedo, onMore }: {
+    top: number; canUndo: boolean; canRedo: boolean; onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void;
+}) {
+    return (
+        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
+            <RailButton label="Done" icon={Check} onPress={onDone} />
+            <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
+            <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
+            <RailButton label="More" icon={MoreVertical} onPress={onMore} />
+        </View>
+    );
+});
+
+const RightRail = memo(function RightRail({ top, i, count, busy, onGo }: { top: number; i: number; count: number; busy: boolean; onGo: (to: number) => void }) {
+    return (
+        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
+            <RailButton label="Previous slide" icon={ChevronLeft} disabled={i === 0} onPress={() => onGo(i - 1)} />
+            <Text className="text-xs font-bold" style={{ color: DARK }}>{i + 1}/{count}</Text>
+            <RailButton label="Next slide" icon={ChevronRight} disabled={i >= count - 1} onPress={() => onGo(i + 1)} />
+            {busy && <ActivityIndicator style={{ marginTop: 8 }} />}
+        </View>
+    );
+});
+
+// Plain background shown until the window is landscape (see useOrientationGate); the status bar is hidden
+// from the first frame so hiding it never shifts the real layout.
+function Blank() {
+    return (
+        <View className="flex-1 bg-muted">
+            <StatusBar hidden />
+        </View>
+    );
+}
+
 export default function SlideEditorScreen() {
     const { deckId, slide: slideParam } = useLocalSearchParams<{ deckId: string; slide?: string }>();
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const gate = useOrientationGate("landscape");
     const { deck, error, preview, beginGesture, endGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
     const [index, setIndex] = useState(() => Math.max(0, Number(slideParam) || 0));
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -47,10 +83,12 @@ export default function SlideEditorScreen() {
 
     // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
     // back restores portrait rather than unlocking (unlocking would let every other screen rotate).
+    // The sorter locks landscape before opening the editor and Done locks portrait before going back;
+    // these calls are the safety net (hardware back, deep links) and are free when already requested.
     useFocusEffect(
         useCallback(() => {
-            ScreenOrientation.lockAsync(LANDSCAPE).catch(() => {});
-            return () => { ScreenOrientation.lockAsync(PORTRAIT).catch(() => {}); };
+            lockOrientation("landscape");
+            return () => { lockOrientation("portrait"); };
         }, []),
     );
 
@@ -59,6 +97,7 @@ export default function SlideEditorScreen() {
     const slide = deck?.slides[i];
     const theme = getTheme(deck?.themeId ?? "");
     const selected = slide?.elements.find((e) => e.id === selectedId);
+    const slideId = slide?.id;
 
     const select = useCallback((id: string | null) => {
         setSelectedId(id);
@@ -70,25 +109,84 @@ export default function SlideEditorScreen() {
         if (selectedId && (!selected || selected.locked)) select(null);
     }, [selectedId, selected, select]);
 
+    // Live moves are applied at most once per frame: on a slow JS thread the gesture's updates would
+    // otherwise queue up and replay stale positions. Patches are absolute values, so merging keeps the
+    // latest; the gesture's commit applies whatever is still pending first.
+    const pendingMove = useRef<PendingMove | null>(null);
+    const frame = useRef<number | null>(null);
+    const flushMove = useCallback(() => {
+        if (frame.current != null) {
+            cancelAnimationFrame(frame.current);
+            frame.current = null;
+        }
+        const m = pendingMove.current;
+        if (!m) return;
+        pendingMove.current = null;
+        preview((d) => updateElement(d, m.slideId, m.elId, m.patch));
+    }, [preview]);
+    const queueMove = useCallback((sid: string, elId: string, patch: ElementPatch) => {
+        // The first change of a gesture records the deck as it was before it.
+        beginGesture();
+        const m = pendingMove.current;
+        if (m && (m.slideId !== sid || m.elId !== elId)) flushMove();
+        const cur = pendingMove.current;
+        pendingMove.current = cur ? { ...cur, patch: { ...cur.patch, ...patch } as ElementPatch } : { slideId: sid, elId, patch };
+        if (frame.current == null) {
+            frame.current = requestAnimationFrame(() => {
+                frame.current = null;
+                flushMove();
+            });
+        }
+    }, [beginGesture, flushMove]);
+    useEffect(() => () => {
+        if (frame.current != null) cancelAnimationFrame(frame.current);
+    }, []);
+
     // A gesture whose end never arrived must not leak its snapshot into the next element's first change.
     useEffect(() => {
+        flushMove();
         endGesture();
-    }, [selectedId, endGesture]);
+    }, [selectedId, endGesture, flushMove]);
 
-    const go = (to: number) => {
+    const onUndo = useCallback(() => { flushMove(); undo(); }, [flushMove, undo]);
+    const onRedo = useCallback(() => { flushMove(); redo(); }, [flushMove, redo]);
+    const onMore = useCallback(() => setSheet("more"), []);
+    const closeSheet = useCallback(() => setSheet(null), []);
+
+    const go = useCallback((to: number) => {
         if (to < 0 || to >= count) return;
         select(null);
         setIndex(to);
-    };
+    }, [count, select]);
 
-    const done = () => {
+    // Portrait is requested before going back, so the sorter appears with the rotation already under way
+    // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
+    const leaving = useRef(false);
+    const done = useCallback(async () => {
+        if (leaving.current) return;
+        leaving.current = true;
+        await lockBeforeNavigating("portrait");
         if (router.canGoBack()) router.back();
         else router.replace(`/presentations/${deckId}` as any);
-    };
+    }, [router, deckId]);
+
+    const renderOverlay = useCallback((el: SlideElement, scale: number, origin: number) => (
+        <ElementHandles
+            key={el.id}
+            el={el}
+            scale={scale}
+            origin={origin}
+            cropMode={cropMode && el.kind === "image"}
+            onChange={(p) => { if (slideId) queueMove(slideId, el.id, p); }}
+            onCommit={() => { flushMove(); commit(); }}
+        />
+    ), [cropMode, slideId, queueMove, flushMove, commit]);
+
+    if (!gate.ready) return <Blank />;
 
     if (!deck || !slide) {
         return (
-            <View className="flex-1 bg-background items-center justify-center p-6">
+            <View className="flex-1 bg-muted items-center justify-center p-6">
                 <StatusBar hidden />
                 {error || (deck && !slide) ? (
                     <>
@@ -96,6 +194,7 @@ export default function SlideEditorScreen() {
                         <RailButton label="Back" icon={Check} onPress={done} />
                     </>
                 ) : <ActivityIndicator />}
+                {!gate.visible && <View className="bg-muted" style={StyleSheet.absoluteFill} />}
             </View>
         );
     }
@@ -154,12 +253,7 @@ export default function SlideEditorScreen() {
             <StatusBar hidden />
             <View className="flex-1 flex-row">
                 {/* Left rail: done, undo, redo, more */}
-                <View style={{ width: RAIL, paddingTop: Math.max(insets.top, 8) }} className="items-center gap-2">
-                    <RailButton label="Done" icon={Check} onPress={done} />
-                    <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={undo} />
-                    <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={redo} />
-                    <RailButton label="More" icon={MoreVertical} onPress={() => setSheet("more")} />
-                </View>
+                <LeftRail top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} />
 
                 {/* Canvas */}
                 <View className="flex-1 items-center justify-center" onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
@@ -171,33 +265,14 @@ export default function SlideEditorScreen() {
                             pad={PAD}
                             selectedId={selectedId}
                             onSelect={select}
-                            renderOverlay={(el, scale, origin) => (
-                                <ElementHandles
-                                    key={el.id}
-                                    el={el}
-                                    scale={scale}
-                                    origin={origin}
-                                    cropMode={cropMode && el.kind === "image"}
-                                    onChange={(p) => {
-                                        // The first change of a gesture records the deck as it was before it.
-                                        beginGesture();
-                                        preview((d) => updateElement(d, slide.id, el.id, p));
-                                    }}
-                                    onCommit={() => commit()}
-                                />
-                            )}
+                            renderOverlay={renderOverlay}
                         />
                     )}
                     {slide.hidden && <Text className="absolute top-2 text-xs text-muted-foreground">Hidden slide (skipped when presenting)</Text>}
                 </View>
 
                 {/* Right rail: slide navigation */}
-                <View style={{ width: RAIL, paddingTop: Math.max(insets.top, 8) }} className="items-center gap-2">
-                    <RailButton label="Previous slide" icon={ChevronLeft} disabled={i === 0} onPress={() => go(i - 1)} />
-                    <Text className="text-xs font-bold" style={{ color: DARK }}>{i + 1}/{count}</Text>
-                    <RailButton label="Next slide" icon={ChevronRight} disabled={i >= count - 1} onPress={() => go(i + 1)} />
-                    {busy && <ActivityIndicator style={{ marginTop: 8 }} />}
-                </View>
+                <RightRail top={Math.max(insets.top, 8)} i={i} count={count} busy={busy} onGo={go} />
             </View>
 
             {/* Bottom: tools for the selection, or the add row */}
@@ -226,11 +301,11 @@ export default function SlideEditorScreen() {
                 )}
             </View>
 
-            <ActionSheet open={sheet === "image"} title="Add photo" onClose={() => setSheet(null)} actions={[
+            <ActionSheet open={sheet === "image"} title="Add photo" onClose={closeSheet} actions={[
                 { label: "Choose from gallery", icon: ImageIcon, onPress: () => addImage("library") },
                 { label: "Take a photo", icon: Camera, onPress: () => addImage("camera") },
             ]} />
-            <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={() => setSheet(null)} actions={[
+            <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={closeSheet} actions={[
                 {
                     label: lockedCount ? `Unlock all (${lockedCount})` : "Unlock all (nothing is locked)",
                     icon: Unlock,
@@ -245,6 +320,8 @@ export default function SlideEditorScreen() {
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
             ]} />
+            {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
+            {!gate.visible && <View className="bg-muted" style={StyleSheet.absoluteFill} />}
         </View>
     );
 }

@@ -1,14 +1,14 @@
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import type { Deck } from "@/lib/presentation/model";
+import { lockBeforeNavigating, lockOrientation, useOrientationGate } from "@/lib/presentation/orientation";
 import { getTheme } from "@/lib/presentation/themes";
 import { loadDeck } from "@/lib/presentation/use-deck";
 import { useKeepAwake } from "expo-keep-awake";
-import { Stack, router, useLocalSearchParams } from "expo-router";
-import * as ScreenOrientation from "expo-screen-orientation";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 const SWIPE_DISTANCE = 50;
@@ -17,6 +17,7 @@ export default function PresentScreen() {
     useKeepAwake();
     const { deckId } = useLocalSearchParams<{ deckId: string }>();
     const { width: screenW, height: screenH } = useWindowDimensions();
+    const gate = useOrientationGate("landscape");
     const [deck, setDeck] = useState<Deck | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [index, setIndex] = useState(0);
@@ -32,10 +33,22 @@ export default function PresentScreen() {
     }, [deckId]);
 
     // Landscape while presenting; back to portrait (app default) on leave. iOS may refuse if the
-    // build does not list landscape as supported, so failures are ignored.
-    useEffect(() => {
-        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-        return () => { ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
+    // build does not list landscape as supported, so failures are ignored. The sorter locks landscape
+    // before opening this screen and Close locks portrait before going back; these calls are the safety
+    // net (hardware back) and cost nothing when that lock was already requested.
+    useFocusEffect(
+        useCallback(() => {
+            lockOrientation("landscape");
+            return () => { lockOrientation("portrait"); };
+        }, []),
+    );
+
+    const leaving = useRef(false);
+    const close = useCallback(async () => {
+        if (leaving.current) return;
+        leaving.current = true;
+        await lockBeforeNavigating("portrait");
+        router.back();
     }, []);
 
     const slides = useMemo(() => (deck ? deck.slides.filter((s) => !s.hidden) : []), [deck]);
@@ -79,9 +92,17 @@ export default function PresentScreen() {
     const slideW = Math.min(screenW, (screenH * 16) / 9);
     const slide = slides[current];
 
+    // Nothing but black until the window is landscape (see useOrientationGate).
+    if (!gate.ready) {
+        return (
+            <View style={{ flex: 1, backgroundColor: "#000" }}>
+                <StatusBar hidden />
+            </View>
+        );
+    }
+
     return (
         <View style={{ flex: 1, backgroundColor: "#000" }}>
-            <Stack.Screen options={{ headerShown: false, animation: "fade" }} />
             <StatusBar hidden />
             {!deck && !error ? (
                 <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
@@ -103,10 +124,11 @@ export default function PresentScreen() {
                     </View>
                 </GestureDetector>
             )}
-            <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close presentation"
+            <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close presentation"
                 style={{ position: "absolute", top: 16, right: 16, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center", justifyContent: "center" }}>
                 <X size={22} color="#fff" />
             </Pressable>
+            {!gate.visible && <View style={[StyleSheet.absoluteFill, { backgroundColor: "#000" }]} />}
         </View>
     );
 }

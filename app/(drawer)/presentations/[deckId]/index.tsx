@@ -7,7 +7,8 @@ import { Text } from "@/components/ui/text";
 import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
-import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
+import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
+import { lockBeforeNavigating, useOrientationGate } from "@/lib/presentation/orientation";
 import { carryOver } from "@/lib/presentation/templates";
 import { getTheme, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -17,13 +18,48 @@ import {
     ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, Pencil, Play, Plus,
     RefreshCw, Share2, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
-import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, useWindowDimensions, View } from "react-native";
+import { memo, useCallback, useRef, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, PixelRatio, Pressable, StyleSheet, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
 import { toast } from "sonner-native";
 
 const PAD = 16;
 const GAP = 16;
+const LABEL_GAP = 4; // space between a thumbnail and its label
 
+function Separator() {
+    return <View style={{ height: GAP }} />;
+}
+
+// One sorter cell. Memoized: a deck change re-renders only the slides whose object changed (model updates
+// are immutable), and rotating or reloading with the same deck re-renders none.
+const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, onOpen, onMenu }: {
+    slide: Slide; index: number; theme: Theme; width: number; labelH: number;
+    onOpen: (index: number) => void; onMenu: (index: number) => void;
+}) {
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Slide ${index + 1}${slide.title ? `, ${slide.title}` : ""}${slide.hidden ? ", hidden" : ""}`}
+            onPress={() => onOpen(index)}
+            onLongPress={() => onMenu(index)}
+            style={{ width }}
+            className="active:opacity-80"
+        >
+            <View pointerEvents="none" className="rounded-lg overflow-hidden border border-border" style={{ opacity: slide.hidden ? 0.4 : 1 }}>
+                <SlideCanvas slide={slide} theme={theme} width={width - 2} thumbnail />
+            </View>
+            {/* Fixed height so every row has the same, known height (getItemLayout). */}
+            <View className="flex-row items-center gap-1" style={{ marginTop: LABEL_GAP, height: labelH }}>
+                <Text className="text-xs font-bold text-foreground">{index + 1}</Text>
+                {slide.hidden && <Icon as={EyeOff} size={12} className="text-muted-foreground" />}
+                <Text variant="muted" className="text-xs flex-1" numberOfLines={1}>{slide.title ?? ""}</Text>
+            </View>
+        </Pressable>
+    );
+});
+
+
+const keyExtractor = (s: Slide) => s.id;
 
 type NewSlideKind = "text" | "table" | "chartTable" | "photos1" | "photos2" | "photos3" | "photos4" | "section" | "blank";
 
@@ -47,8 +83,15 @@ export default function SlideSorterScreen() {
     const utils = trpc.useUtils();
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const { deck, error, loading, commit, reload, flush, undo, canUndo } = useDeck(deckId);
-    const { width: screenW } = useWindowDimensions();
-    const thumbW = Math.floor((screenW - 48) / 2);
+    const gate = useOrientationGate("portrait");
+    const { width: winW, height: winH } = useWindowDimensions();
+    // The sorter is portrait-only: size thumbnails from the short side, so the window turning landscape
+    // under the editor does not re-render every thumbnail at a new width.
+    const thumbW = Math.floor((Math.min(winW, winH) - 48) / 2);
+    const thumbH = Math.ceil(((thumbW - 2) * SLIDE_H) / SLIDE_W) + 2; // canvas + 1 px border top and bottom
+    const labelH = Math.ceil(18 * PixelRatio.getFontScale());          // one line of text-xs at the user's font scale
+    const rowH = thumbH + LABEL_GAP + labelH;
+    const [headerH, setHeaderH] = useState(0);
 
     const [menuFor, setMenuFor] = useState<number | null>(null);
     const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
@@ -72,20 +115,39 @@ export default function SlideSorterScreen() {
 
     // Coming back from the editor: pick up what it saved. The first focus is covered by the hook's own load.
     const focused = useRef(false);
+    const navigating = useRef(false);
     useFocusEffect(
         useCallback(() => {
             if (focused.current) reload();
             focused.current = true;
+            navigating.current = false;
             return () => { flush(); };
         }, [reload, flush]),
     );
 
     const theme = getTheme(deck?.themeId ?? "");
 
-    const openEditor = (index: number) => {
-        flush();
-        router.push(`/presentations/${deckId}/edit?slide=${index}` as any);
-    };
+    // The editor and presenter are landscape: lock first, then push (they appear without an animation and
+    // show a plain background until the rotation has settled). A second tap meanwhile is ignored.
+    // The presenter reads the deck from disk, so it waits for the save; the editor's own load does that.
+    const openLandscape = useCallback(async (path: string, waitForSave: boolean) => {
+        if (navigating.current) return;
+        navigating.current = true;
+        const saved = flush();
+        if (waitForSave) await saved;
+        await lockBeforeNavigating("landscape");
+        router.push(path as any);
+    }, [flush, router]);
+
+    const openEditor = useCallback((index: number) => {
+        openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
+    }, [openLandscape, deckId]);
+
+    const renderItem = useCallback(({ item, index }: ListRenderItemInfo<Slide>) => (
+        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} />
+    ), [theme, thumbW, labelH, openEditor]);
+    // With numColumns the list is laid out in rows: `index` here is the row index.
+    const getItemLayout = useCallback((_: unknown, row: number) => ({ length: rowH, offset: PAD + headerH + row * (rowH + GAP), index: row }), [rowH, headerH]);
 
     const refresh = async () => {
         const orgId = membership?.orgId;
@@ -119,6 +181,12 @@ export default function SlideSorterScreen() {
         </Pressable>
     );
 
+    if (!gate.ready) return <View className="flex-1 bg-background" />;
+
+    // Returning from a landscape screen: cover the list until the window is portrait again (it stays
+    // mounted, so the scroll position is kept).
+    const cover = gate.visible ? null : <View className="bg-background" style={StyleSheet.absoluteFill} />;
+
     if (!deck) {
         return (
             <View className="flex-1 bg-background">
@@ -126,6 +194,7 @@ export default function SlideSorterScreen() {
                 <View className="flex-1 items-center justify-center p-6">
                     {error ? <Text variant="muted" className="text-center">{error}</Text> : <ActivityIndicator />}
                 </View>
+                {cover}
             </View>
         );
     }
@@ -166,9 +235,9 @@ export default function SlideSorterScreen() {
 
     const hasVisible = deck.slides.some((s) => !s.hidden);
     const actions = (
-        <View className="gap-3 mb-4">
+        <View className="gap-3 pb-4" onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}>
             <View className="flex-row gap-3">
-                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={async () => { await flush(); router.push(`/presentations/${deckId}/present` as any); }}>
+                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={() => openLandscape(`/presentations/${deckId}/present`, true)}>
                     <View className="flex-row items-center gap-2">
                         <Icon as={Play} size={18} className="text-primary-foreground" />
                         <Text className="font-bold">Present</Text>
@@ -215,36 +284,25 @@ export default function SlideSorterScreen() {
             } />
             <FlatList
                 data={deck.slides}
-                keyExtractor={(s) => s.id}
+                keyExtractor={keyExtractor}
                 numColumns={2}
                 columnWrapperStyle={{ gap: GAP }}
                 contentContainerStyle={{ padding: PAD, paddingBottom: 40 }}
-                ItemSeparatorComponent={() => <View style={{ height: GAP }} />}
+                ItemSeparatorComponent={Separator}
                 ListHeaderComponent={actions}
                 ListEmptyComponent={<Text variant="muted" className="text-center mt-6">No slides. Add one above.</Text>}
-                renderItem={({ item, index }) => (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Slide ${index + 1}${item.title ? `, ${item.title}` : ""}${item.hidden ? ", hidden" : ""}`}
-                        onPress={() => openEditor(index)}
-                        onLongPress={() => setMenuFor(index)}
-                        style={{ width: thumbW }}
-                        className="active:opacity-80"
-                    >
-                        <View pointerEvents="none" className="rounded-lg overflow-hidden border border-border" style={{ opacity: item.hidden ? 0.4 : 1 }}>
-                            <SlideCanvas slide={item} theme={theme} width={thumbW - 2} />
-                        </View>
-                        <View className="flex-row items-center gap-1 mt-1">
-                            <Text className="text-xs font-bold text-foreground">{index + 1}</Text>
-                            {item.hidden && <Icon as={EyeOff} size={12} className="text-muted-foreground" />}
-                            <Text variant="muted" className="text-xs flex-1" numberOfLines={1}>{item.title ?? ""}</Text>
-                        </View>
-                    </Pressable>
-                )}
+                renderItem={renderItem}
+                getItemLayout={getItemLayout}
+                // Weak phones: draw few thumbnails per batch and keep a small window around the screen.
+                initialNumToRender={4}
+                maxToRenderPerBatch={4}
+                windowSize={5}
+                removeClippedSubviews
             />
 
             <ActionSheet open={menuFor != null} title={menuFor != null ? `Slide ${menuFor + 1}` : ""} actions={menuActions} onClose={() => setMenuFor(null)} />
             <ActionSheet open={addAt != null} title="Add slide" actions={addActions} onClose={() => setAddAt(null)} />
+            {cover}
         </View>
     );
 }

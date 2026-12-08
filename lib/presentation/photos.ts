@@ -1,7 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import * as ScreenOrientation from "expo-screen-orientation";
+import { lockOrientation } from "./orientation";
 import { Alert, Linking } from "react-native";
 import { expoFiles } from "./expo-files";
 import { newId } from "./model";
@@ -34,12 +34,12 @@ export async function importPhoto(source: "library" | "camera"): Promise<Importe
     // The editor is locked to landscape. On Android the system photo picker opened over a
     // landscape-locked screen never got an input window (it froze, then ANR), so pick in portrait
     // and go back to landscape afterwards.
-    await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    await lockOrientation("portrait");
     let res: ImagePicker.ImagePickerResult;
     try {
         res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     } finally {
-        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+        await lockOrientation("landscape");
     }
     if (res.canceled || !res.assets?.length) return null;
     const asset = res.assets[0];

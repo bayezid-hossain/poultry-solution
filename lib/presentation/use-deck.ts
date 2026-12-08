@@ -15,14 +15,30 @@ const UNDO_LIMIT = 50;
 // a save another screen still has pending, whatever order mount/unmount/focus events arrive in.
 const pending = new Map<string, { deck: Deck; timer: ReturnType<typeof setTimeout> }>();
 
-function scheduleSave(deck: Deck) {
+// Decks with a drag/resize/rotate in progress. A save (JSON of the whole deck + file write) runs on the JS
+// thread, so a debounced save that falls due mid-gesture waits until the gesture ends (at most
+// MAX_DEFERRALS * SAVE_DELAY, in case a gesture is never closed). Flushes (blur, background) never wait.
+const gesturing = new Set<string>();
+const MAX_DEFERRALS = 10;
+
+function scheduleSave(deck: Deck, deferrals = 0) {
     const old = pending.get(deck.id);
     if (old) clearTimeout(old.timer);
     const timer = setTimeout(() => {
+        if (gesturing.has(deck.id) && deferrals < MAX_DEFERRALS) {
+            scheduleSave(deck, deferrals + 1);
+            return;
+        }
         pending.delete(deck.id);
         deckStore.save(deck).catch((e) => console.warn("Could not save presentation", e));
     }, SAVE_DELAY);
     pending.set(deck.id, { deck, timer });
+}
+
+function markGesture(deckId: string | undefined, open: boolean) {
+    if (!deckId) return;
+    if (open) gesturing.add(deckId);
+    else gesturing.delete(deckId);
 }
 
 // Writes out a pending save now. Call it before reading the deck from disk elsewhere (e.g. the presenter).
@@ -37,6 +53,24 @@ export function flushPendingSave(deckId: string): Promise<void> {
 export async function loadDeck(deckId: string): Promise<Deck> {
     await flushPendingSave(deckId);
     return deckStore.load(deckId);
+}
+
+// A reload (e.g. the sorter coming back from the editor) parses a fresh copy of the deck. Slides that did
+// not change keep the object already on screen, so memoized thumbnails do not redraw; when nothing
+// changed the previous deck itself is kept. Comparing JSON is only an optimisation: a false "changed"
+// (e.g. a different key order) just means the fresh object is used.
+function reuseUnchanged(prev: Deck | null, next: Deck): Deck {
+    if (!prev || prev.id !== next.id) return next;
+    const old = new Map(prev.slides.map((s) => [s.id, s]));
+    let same = prev.slides.length === next.slides.length;
+    const slides = next.slides.map((s, i) => {
+        const o = old.get(s.id);
+        const keep = o && JSON.stringify(o) === JSON.stringify(s) ? o : s;
+        if (keep !== prev.slides[i]) same = false;
+        return keep;
+    });
+    if (same && JSON.stringify({ ...prev, slides: [] }) === JSON.stringify({ ...next, slides: [] })) return prev;
+    return { ...next, slides };
 }
 
 // Deck state with undo/redo.
@@ -76,6 +110,7 @@ export function useDeck(deckId: string) {
         undoRef.current = [];
         redoRef.current = [];
         gestureRef.current = null;
+        markGesture(deckId, false);
         syncStack();
         // A different deck: never show the previous one while the new one loads.
         if (loadedIdRef.current !== deckId) {
@@ -91,7 +126,7 @@ export function useDeck(deckId: string) {
             gestureRef.current = null;
             syncStack();
             setError(null);
-            set(d);
+            set(reuseUnchanged(deckRef.current, d));
         } catch (e: any) {
             if (seq.current !== mySeq) return;
             console.warn("Could not open presentation", deckId, e);
@@ -117,6 +152,7 @@ export function useDeck(deckId: string) {
         });
         return () => {
             sub.remove();
+            markGesture(deckId, false);
             flushPendingSave(deckId);
         };
     }, [deckId]);
@@ -130,7 +166,10 @@ export function useDeck(deckId: string) {
 
     const beginGesture = useCallback(() => {
         if (loadingRef.current) return;
-        if (!gestureRef.current) gestureRef.current = deckRef.current;
+        if (!gestureRef.current) {
+            gestureRef.current = deckRef.current;
+            markGesture(deckRef.current?.id, true);
+        }
     }, []);
 
     // Closes an open gesture without a new change: commits it when the deck moved since the snapshot
@@ -138,8 +177,10 @@ export function useDeck(deckId: string) {
     const endGesture = useCallback(() => {
         const before = gestureRef.current;
         if (!before) return;
-        if (before === deckRef.current) gestureRef.current = null;
-        else commitRef.current();
+        if (before === deckRef.current) {
+            gestureRef.current = null;
+            markGesture(before.id, false);
+        } else commitRef.current();
     }, []);
 
     const commit = useCallback((fn?: (d: Deck) => Deck) => {
@@ -147,6 +188,7 @@ export function useDeck(deckId: string) {
         if (!d || loadingRef.current) return;
         const before = gestureRef.current ?? d;
         gestureRef.current = null;
+        markGesture(d.id, false);
         const next = fn ? fn(d) : d;
         if (next === before) return;
         seq.current++;
@@ -166,6 +208,7 @@ export function useDeck(deckId: string) {
         const prev = undoRef.current.pop();
         if (!d || !prev) return;
         gestureRef.current = null;
+        markGesture(d.id, false);
         seq.current++;
         redoRef.current.push(d);
         set(prev);
@@ -179,6 +222,7 @@ export function useDeck(deckId: string) {
         const next = redoRef.current.pop();
         if (!d || !next) return;
         gestureRef.current = null;
+        markGesture(d.id, false);
         seq.current++;
         undoRef.current.push(d);
         set(next);
