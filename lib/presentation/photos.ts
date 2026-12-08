@@ -1,6 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
+import * as ScreenOrientation from "expo-screen-orientation";
 import { Alert, Linking } from "react-native";
 import { expoFiles } from "./expo-files";
 import { newId } from "./model";
@@ -29,10 +30,17 @@ export async function importPhoto(source: "library" | "camera"): Promise<Importe
             throw new Error("Camera permission is needed to take a photo.");
         }
     }
-    // legacy: Android's file-based picker. The newer system photo picker froze (ANR) on a Pixel while
-    // syncing Google Photos, which left officers unable to add photos at all.
-    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false, legacy: true };
-    const res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
+    // The editor is locked to landscape. On Android the system photo picker opened over a
+    // landscape-locked screen never got an input window (it froze, then ANR), so pick in portrait
+    // and go back to landscape afterwards.
+    await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    let res: ImagePicker.ImagePickerResult;
+    try {
+        res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    } finally {
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    }
     if (res.canceled || !res.assets?.length) return null;
     const asset = res.assets[0];
 
