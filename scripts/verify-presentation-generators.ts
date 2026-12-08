@@ -169,4 +169,139 @@ assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "Bhaluk
 assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "December - 2026"), "month label replaced");
 assert.ok(nextTitle.elements.every((e) => !t0.elements.some((o) => o.id === e.id)) && nextTitle.id !== t0.id, "new ids");
 
+// ---- reference template (officer's real monthly deck)
+const tx = (s: { elements: { kind: string }[] }) => s.elements.filter((e): e is { kind: "text"; text: string } => e.kind === "text").map((e) => e.text);
+const tableOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "table") as { kind: "table"; rows: string[][] } | undefined;
+const chartOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "chart") as { kind: "chart"; categories: string[]; series: { name: string; values: (number | null)[] }[] } | undefined;
+assert.deepEqual(built.slides.map((s) => s.title), [
+    "Monthly Presentation", "Contents", "Doc Placement November - 2026", "Working Area", "Area Wise Other Company Capacity",
+    "Monthly Target and Achievement", "Area Wise Volume This Month", "My Area-Based Farmer No & Capacity", "This Year Month Wise Doc Placement",
+    "Doc and Feed Stock and Running Doc Input In This Month", "Empty Farmer List", "Total Farm List and Equipment", "Own Farms Equipment",
+    "Broiler Customer List", "Broiler Contract Farming Other Companies Policy", "Month Wise Daily Avg. Farm Visit",
+    "Analysis of Production Record", "This Month Production Record", "Jan To Dec Broiler Performance", "Other Company Production Record In This Month",
+    "Monthly Feed Sale (Ton)", "Faced with problems from Jan To Dec - 2026", "Jan – Dec Addition Farm List", "Jan – Dec Cancelation Farm List",
+    "Yearly FCR record", "My Area Yearly Price Summary", "Problems and Winter Management", "Winter Management", "Problems & Solution",
+    "Target and Work Plan", "Targets November - 2026", "Work Plan", "Market Visit", "Thank You All",
+]);
+const byTitle = (d: typeof built, t: string) => d.slides.find((s) => s.title === t)!;
+assert.ok(tx(built.slides[0]).includes("Presented by:") && tx(built.slides[0]).includes("November - 2026"));
+
+// contents: 13 items, season from the deck month, all inside the slide
+const contentsItems = (d: typeof built) => tx(d.slides[1]).filter((t) => /^\d+\. /.test(t));
+assert.equal(contentsItems(built).length, 13);
+assert.equal(contentsItems(built)[3], "4. Winter Management");
+assert.equal(contentsItems(built)[12], "13. Target & Workplan");
+assert.ok(built.slides[1].elements.every((e) => e.y + e.h <= 720 && e.x + e.w <= 1280), "contents fit on the slide");
+const may = buildDeck({ month: "2026-05", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
+assert.equal(contentsItems(may)[3], "4. Summer Management");
+assert.ok(may.slides.some((s) => s.title === "Problems and Summer Management") && may.slides.some((s) => s.title === "Summer Management"));
+assert.equal(contentsItems(buildDeck({ month: "2026-08", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} }))[3], "4. Monsoon Management");
+
+// working area prefilled from the farmers' locations (grouped ignoring case/spaces, most farmers first)
+const locFarmers = { items: [
+    { id: "l1", name: "ZED POULTRY", location: "Trishal", activeCyclesCount: 0, createdAt: "2026-03-10T06:00:00Z" },
+    { id: "l2", name: "ALPHA FARM", location: " bhaluka", activeCyclesCount: 1, createdAt: "2026-03-20T06:00:00Z" },
+    { id: "l3", name: "BETA FARM", location: "Bhaluka ", activeCyclesCount: 2, createdAt: "2025-03-20T06:00:00Z" },
+    { id: "l4", name: "GAMMA FARM", location: "Bhaluka", activeCyclesCount: 0, createdAt: "2026-07-05T06:00:00Z" },
+    { id: "l5", name: "DELTA FARM", location: null, activeCyclesCount: 1, createdAt: "2026-12-05T06:00:00Z" },
+] };
+const policyFixture = [
+    { effectiveFrom: "2026-01-01T00:00:00Z", baseSellPrice: "140.00", docPricePerBird: "45.00", feedPricePerBag: "3900.00" },
+    { effectiveFrom: "2026-10-01T00:00:00Z", baseSellPrice: "151.50", docPricePerBird: "52.00", feedPricePerBag: "4050.00" },
+    { effectiveFrom: "2027-01-01T00:00:00Z", baseSellPrice: "999", docPricePerBird: "99", feedPricePerBag: "9999" },
+];
+const rich = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: locFarmers, policies: policyFixture }, targets: {} });
+const wa = byTitle(rich, "Working Area");
+assert.equal(wa.source, undefined, "working area is manual");
+assert.ok(tx(wa).includes("This year my working area was:\n1. Bhaluka\n2. Trishal"), "working area: " + JSON.stringify(tx(wa)));
+assert.ok(tx(byTitle(built, "Working Area")).includes("This year my working area was:\n1. Bhaluka"));
+const noLoc = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: { items: [] } }, targets: {} });
+assert.ok(tx(byTitle(noLoc, "Working Area")).includes("This year my working area was:\n1. \n2. \n3. "));
+
+// other company capacity: manual chart + linked table with the company list
+const cap = byTitle(rich, "Area Wise Other Company Capacity");
+assert.equal(cap.source, undefined);
+assert.deepEqual(chartOf(cap)!.categories, ["CP", "ACI", "Paragon", "Alal 71", "Suguna", "Kazi", "Mars", "Agro Get", "Biswash", "Abir", "Towa", "Other"]);
+assert.deepEqual(chartOf(cap)!.series.map((s) => s.name), ["Volume"]);
+assert.ok(chartOf(cap)!.series[0].values.every((v) => v === null));
+assert.ok(cap.elements.some((e) => e.kind === "table" && e.linkedChartId === cap.elements.find((c) => c.kind === "chart")!.id), "table linked to the chart");
+
+// farmer number per area (+ total); capacity left for the officer
+const fno = byTitle(rich, "My Area-Based Farmer No & Capacity");
+assert.equal(fno.source, undefined);
+assert.deepEqual(chartOf(fno)!.categories, ["Bhaluka", "Trishal", "Total"]);
+assert.deepEqual(chartOf(fno)!.series.map((s) => s.name), ["Farmer No", "Total Quantity"]);
+assert.deepEqual(chartOf(fno)!.series[0].values, [3, 1, 5], "counts per area, total = all farmers");
+assert.deepEqual(chartOf(fno)!.series[1].values, [null, null, null]);
+assert.deepEqual(chartOf(byTitle(noLoc, "My Area-Based Farmer No & Capacity"))!.categories, ["Area 1", "Area 2", "Total"]);
+
+// equipment table: farm names + locations prefilled, active farmers first, by name
+const eq = tableOf(byTitle(rich, "Total Farm List and Equipment"))!;
+assert.deepEqual(eq.rows[0], ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"]);
+assert.deepEqual(eq.rows.slice(1).map((r) => r[0]), ["ALPHA FARM", "BETA FARM", "DELTA FARM", "GAMMA FARM", "ZED POULTRY"]);
+assert.deepEqual(eq.rows[1], ["ALPHA FARM", "", "bhaluka", "", "", ""]);
+assert.equal(byTitle(rich, "Total Farm List and Equipment").source, undefined);
+assert.deepEqual(tableOf(byTitle(rich, "Own Farms Equipment"))!.rows, [["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"], ["", "", "", "", "", ""]]);
+assert.equal(tableOf(byTitle(rich, "Broiler Customer List"))!.rows.length, 4, "header + 3 empty rows");
+
+// other companies' policy: company names, New Hope from the policy effective in the deck month
+const pol = tableOf(byTitle(rich, "Broiler Contract Farming Other Companies Policy"))!;
+assert.deepEqual(pol.rows.map((r) => r[0]), ["Company Name", "C.P Company", "Paragon", "New Hope", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"]);
+assert.deepEqual(pol.rows.find((r) => r[0] === "New Hope"), ["New Hope", "52 BDT", "4050 BDT", "151.5 BDT"]);
+assert.deepEqual(tableOf(byTitle(built, "Broiler Contract Farming Other Companies Policy"))!.rows.find((r) => r[0] === "New Hope"), ["New Hope", "", "", ""], "no policy: blank");
+
+// farm visit chart
+const visit = byTitle(rich, "Month Wise Daily Avg. Farm Visit");
+assert.equal(chartOf(visit)!.categories.length, 12);
+assert.deepEqual(chartOf(visit)!.series.map((s) => s.name), ["Visits"]);
+assert.ok(tx(visit).includes("January To December - 2026"));
+
+// problems per month: all 12 months
+const prob = tx(byTitle(rich, "Faced with problems from Jan To Dec - 2026")).find((t) => t.startsWith("January:"))!;
+assert.equal(prob.split("\n").length, 12);
+assert.ok(prob.endsWith("December: "));
+
+// addition list: farmers by the month they were added (deck year, up to the deck month)
+const add = tableOf(byTitle(rich, "Jan – Dec Addition Farm List"))!;
+assert.deepEqual(add.rows[0], ["Month", "Name", "Capacity", "Total"]);
+assert.equal(add.rows.length, 14, "header + 12 months + Total");
+assert.deepEqual(add.rows[3], ["March", "ZED POULTRY, ALPHA FARM", "", ""]);
+assert.deepEqual(add.rows[7], ["July", "GAMMA FARM", "", ""]);
+assert.equal(add.rows[12][1], "", "December is after the November deck");
+assert.equal(add.rows[13][0], "Total");
+const cancel = tableOf(byTitle(rich, "Jan – Dec Cancelation Farm List"))!;
+assert.deepEqual(cancel.rows[0], ["Month", "Name", "Capacity"]);
+assert.equal(cancel.rows.length, 14);
+
+// standard text
+assert.ok(tx(byTitle(rich, "Targets November - 2026")).some((t) => t.startsWith("1. Keep mortality under 5%\n") && t.endsWith("7. Maintain target DOC, feed and sale properly.")));
+assert.ok(tx(byTitle(rich, "Work Plan")).some((t) => t.startsWith("1. Search and develop new farmers to expand the business.\n") && t.endsWith("7. Fulfil my target every month.")));
+
+// market visit: subtitle + 4 cards, each with a caption; everything on the slide
+const mv = byTitle(rich, "Market Visit");
+assert.ok(tx(mv).includes("New farm & old farm visit pictures"));
+assert.equal(mv.elements.filter((e) => e.kind === "shape").length, 4);
+assert.equal(tx(mv).filter((t) => t === "Name:\nCapacity:  Pcs\nLocation:").length, 4);
+assert.ok(mv.elements.every((e) => e.x >= 0 && e.y >= 0 && e.x + e.w <= 1280 && e.y + e.h <= 720), "market visit fits");
+assert.equal(byTitle(rich, "Winter Management").elements.filter((e) => e.kind === "shape").length, 2);
+// every element of every slide stays on the slide
+for (const s of rich.slides) assert.ok(s.elements.every((e) => e.x + e.w <= 1280 && e.y + e.h <= 720), "fits: " + s.title);
+
+// carry over: season words follow the month
+const seasonTitles = (d: typeof built) => [d.slides.find((s) => s.type === "section" && /Management$/.test(s.title ?? ""))!.title, d.slides.find((s) => s.type === "photos" && /Management$/.test(s.title ?? ""))!.title, contentsItems(d)[3]];
+const dec = carryOver(rich, { month: "2026-12", auto, targets: {} });
+assert.deepEqual(seasonTitles(dec), ["Problems and Winter Management", "Winter Management", "4. Winter Management"]);
+const feb = buildDeck({ month: "2026-02", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
+const mar = carryOver(feb, { month: "2026-03", auto, targets: {} });
+assert.deepEqual(seasonTitles(mar), ["Problems and Summer Management", "Summer Management", "4. Summer Management"]);
+assert.ok(mar.slides.find((s) => s.title === "Summer Management")!.elements.some((e) => e.kind === "text" && e.text === "Summer Management"), "photos header text too");
+assert.ok(!mar.slides.some((s) => /Winter/.test(s.title ?? "") || tx(s).some((t) => /Winter/.test(t))), "no Winter left");
+// carried manual prefilled slides keep the officer's edits
+assert.deepEqual(chartOf(dec.slides.find((s) => s.title === "My Area-Based Farmer No & Capacity")!)!.series[0].values, [3, 1, 5]);
+// new year: year-wide titles move to the new year without breaking the month label
+const jan = carryOver(dec, { month: "2027-01", auto, targets: {} });
+assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2027"));
+assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December - 2027"));
+assert.ok(jan.slides.some((s) => s.title === "Doc Placement January - 2027"));
+
 console.log("presentation generators: all assertions passed");

@@ -86,7 +86,7 @@ export function runningStock(active: Active, theme: Theme): Slide[] {
         rows.push([first ? c.farmerName : "", fmt(c.doc), fmt(c.age), first ? fmt(Number(c.farmerMainStock ?? 0), 2) : "", first ? ddmmyyyy(c.mainStockUpdatedAt) : ""]);
         last = c.farmerId;
     }
-    return tableSlides({ title: "Doc and Feed Stock and Running Doc Input", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock" }, theme);
+    return tableSlides({ title: "Doc and Feed Stock and Running Doc Input In This Month", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock" }, theme);
 }
 
 type Farmers = { items: { id: string; name: string; location?: string | null; activeCyclesCount: number }[] };

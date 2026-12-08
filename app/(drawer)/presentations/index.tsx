@@ -9,7 +9,7 @@ import { expoFiles } from "@/lib/presentation/expo-files";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { createDeckStore, type DeckSummary } from "@/lib/presentation/storage";
 import { newId } from "@/lib/presentation/model";
-import { buildDeck, carryOver } from "@/lib/presentation/templates";
+import { buildDeck, carryOver, DEPARTMENT } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
 import { CopyPlus, FilePlus2, Presentation } from "lucide-react-native";
@@ -103,7 +103,7 @@ export default function PresentationsScreen() {
                 deck = buildDeck({
                     month,
                     officerName: session?.user?.name ?? "",
-                    department: session?.user?.branchName ?? "",
+                    department: session?.user?.branchName ? `${DEPARTMENT}, ${session.user.branchName} Branch` : DEPARTMENT,
                     themeId: "newhope",
                     auto,
                     targets: { ...storedTargets, ...typed },
