@@ -29,7 +29,9 @@ export async function importPhoto(source: "library" | "camera"): Promise<Importe
             throw new Error("Camera permission is needed to take a photo.");
         }
     }
-    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
+    // legacy: Android's file-based picker. The newer system photo picker froze (ANR) on a Pixel while
+    // syncing Google Photos, which left officers unable to add photos at all.
+    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false, legacy: true };
     const res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     if (res.canceled || !res.assets?.length) return null;
     const asset = res.assets[0];

@@ -140,7 +140,8 @@ export default function SlideEditorScreen() {
             select(img.id);
         } catch (e: any) {
             console.warn("Could not add photo", e);
-            toast.error(e?.message ?? "Could not add the photo.");
+            const msg = String(e?.message ?? "");
+            toast.error(msg.startsWith("Camera permission") ? msg : "Could not add the photo. Try again.");
         } finally {
             setBusy(false);
         }
@@ -217,7 +218,8 @@ export default function SlideEditorScreen() {
                     <View className="flex-row items-center justify-center gap-2">
                         <Text variant="muted" className="text-xs mr-2">Add</Text>
                         <ToolButton label="Text" icon={Type} onPress={addText} />
-                        <ToolButton label="Image" icon={ImageIcon} disabled={busy} onPress={() => setSheet("image")} />
+                        {/* Not disabled while busy: if a picker dies without answering, the button must still work. */}
+                        <ToolButton label="Image" icon={ImageIcon} onPress={() => setSheet("image")} />
                         <ToolButton label="Table" icon={Table2} onPress={addTable} />
                         <ToolButton label="Shape" icon={Shapes} onPress={addShape} />
                     </View>
