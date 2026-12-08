@@ -4,6 +4,7 @@ import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { exportDeck } from "@/lib/presentation/export";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
@@ -23,10 +24,6 @@ import { toast } from "sonner-native";
 const PAD = 16;
 const GAP = 16;
 
-// Export is wired up in the next step (lib/presentation/export.ts); swap this body for the real call.
-const onExport = (_deck: Deck) => {
-    toast("Export is coming in the next step");
-};
 
 type NewSlideKind = "text" | "table" | "chartTable" | "photos1" | "photos2" | "photos3" | "photos4" | "section" | "blank";
 
@@ -56,6 +53,22 @@ export default function SlideSorterScreen() {
     const [menuFor, setMenuFor] = useState<number | null>(null);
     const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
     const [refreshing, setRefreshing] = useState(false);
+    const [exporting, setExporting] = useState(false);
+
+    const onExport = async (d: Deck) => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            await flush();
+            const { skippedImages } = await exportDeck(d);
+            if (skippedImages > 0) toast.warning(`${skippedImages} photo(s) could not be found and were left out`);
+        } catch (e: any) {
+            console.warn("Export failed", e);
+            toast.error("Could not create the PowerPoint file. Try again.");
+        } finally {
+            setExporting(false);
+        }
+    };
 
     // Coming back from the editor: pick up what it saved. The first focus is covered by the hook's own load.
     const focused = useRef(false);
@@ -158,9 +171,9 @@ export default function SlideSorterScreen() {
                         <Text className="font-bold">Present</Text>
                     </View>
                 </Button>
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" onPress={() => onExport(deck)}>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={exporting || deck.slides.length === 0} onPress={() => onExport(deck)}>
                     <View className="flex-row items-center gap-2">
-                        <Icon as={Share2} size={18} className="text-foreground" />
+                        {exporting ? <ActivityIndicator size="small" /> : <Icon as={Share2} size={18} className="text-foreground" />}
                         <Text className="font-bold">Export</Text>
                     </View>
                 </Button>

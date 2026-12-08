@@ -1,8 +1,7 @@
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
-import { expoFiles } from "@/lib/presentation/expo-files";
 import type { Deck } from "@/lib/presentation/model";
-import { createDeckStore } from "@/lib/presentation/storage";
 import { getTheme } from "@/lib/presentation/themes";
+import { loadDeck } from "@/lib/presentation/use-deck";
 import { useKeepAwake } from "expo-keep-awake";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
@@ -12,7 +11,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
-const store = createDeckStore(expoFiles);
 const SWIPE_DISTANCE = 50;
 
 export default function PresentScreen() {
@@ -26,7 +24,7 @@ export default function PresentScreen() {
     useEffect(() => {
         let alive = true;
         if (!deckId) return;
-        store.load(deckId).then((d) => alive && setDeck(d), (e) => alive && setError(String(e?.message ?? e)));
+        loadDeck(deckId).then((d) => alive && setDeck(d), (e) => alive && setError(String(e?.message ?? e)));
         return () => { alive = false; };
     }, [deckId]);
 
