@@ -1,4 +1,4 @@
-import type { ChartElement } from "@/lib/presentation/model";
+import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
 import type { Theme } from "@/lib/presentation/themes";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
@@ -11,7 +11,14 @@ export function formatChartValue(v: number): string {
     return String(Number(v.toFixed(2)));
 }
 
-export function ChartView({ el, theme, width, height, fontScale }: { el: ChartElement; theme: Theme; width: number; height: number; fontScale: number }) {
+// Text size follows el.style.fontSize (points, default 10), drawn like all slide text:
+// px = pt * (720 / 540) * scale (see "Coordinate and unit rules" in the phase-1 plan).
+const DEFAULT_CHART_PT = 10;
+
+export function ChartView({ el, theme, width, height, scale }: { el: ChartElement; theme: Theme; width: number; height: number; scale: number }) {
+    const fs = (el.style.fontSize ?? DEFAULT_CHART_PT) * (SLIDE_H / 540) * scale;
+    // Padding, offsets and stroke widths stay proportional to the text size (9 px of text per unit).
+    const fontScale = fs / 9;
     const padL = 40 * fontScale, padB = 24 * fontScale, padT = 18 * fontScale, padR = 8 * fontScale;
     const plotW = Math.max(1, width - padL - padR), plotH = Math.max(1, height - padT - padB);
     const all = el.series.flatMap((s) => s.values.filter((v): v is number => v != null && Number.isFinite(v)));
@@ -22,7 +29,6 @@ export function ChartView({ el, theme, width, height, fontScale }: { el: ChartEl
     const slot = plotW / n;
     const y = (v: number) => padT + plotH - ((v - bottom) / range) * plotH;
     const y0 = y(0);
-    const fs = 9 * fontScale;
     const color = (i: number) => theme.chartColors[i % theme.chartColors.length];
 
     const bars = el.chartType === "line" ? [] : el.chartType === "barTarget" ? el.series.slice(0, 1) : el.series;

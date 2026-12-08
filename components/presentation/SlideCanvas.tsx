@@ -9,30 +9,43 @@ import { Pressable, Text, View } from "react-native";
 const LOGO = require("@/assets/presentation/new-hope-logo.png");
 const PT_TO_UNITS = SLIDE_H / 540; // 540 pt per slide height
 
-export function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay }: {
+// `pad` (px, default 0) surrounds the slide with that much empty space inside the outer container
+// (outer size = slide + 2 * pad, slide at (pad, pad)). Android hit-tests a touch against every ancestor's
+// bounds, so handles and the rotate knob drawn outside the slide only receive touches when the overlay's
+// parent is this padded area. The overlay layer therefore covers the whole padded container, and
+// renderOverlay gets `origin` (= pad): the overlay must draw at origin + slide px (ElementHandles' `origin`).
+// The editor should pass pad ~= 48 (the rotate knob sits 40 px above the box); thumbnails keep 0.
+export function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay, pad = 0 }: {
     slide: Slide;
     theme: Theme;
     width: number;
     selectedId?: string | null;
     onSelect?: (id: string | null) => void;
-    renderOverlay?: (el: SlideElement, scale: number) => ReactNode;
+    renderOverlay?: (el: SlideElement, scale: number, origin: number) => ReactNode;
+    pad?: number;
 }) {
     const scale = width / SLIDE_W;
     const height = SLIDE_H * scale;
     const bg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
     const selected = selectedId && renderOverlay ? slide.elements.find((e) => e.id === selectedId) : undefined;
     return (
-        // The overlay sits outside the clipped slide so handles on the slide edge are not cut off.
-        <View style={{ width, height }}>
-            <Pressable disabled={!onSelect} onPress={() => onSelect?.(null)} style={{ width, height, backgroundColor: bg, overflow: "hidden" }}>
-                {[...slide.elements].sort((a, b) => a.z - b.z).map((el) => (
-                    <Pressable key={el.id} disabled={!onSelect || el.locked} onPress={() => onSelect?.(el.id)}
-                        style={{ position: "absolute", left: el.x * scale, top: el.y * scale, width: el.w * scale, height: el.h * scale, transform: [{ rotate: `${el.rotation}deg` }] }}>
-                        <ElementBody el={el} theme={theme} scale={scale} />
-                    </Pressable>
-                ))}
-            </Pressable>
-            {selected && renderOverlay?.(selected, scale)}
+        <View style={{ width: width + 2 * pad, height: height + 2 * pad, padding: pad }}>
+            <View style={{ width, height }}>
+                <Pressable disabled={!onSelect} onPress={() => onSelect?.(null)} style={{ width, height, backgroundColor: bg, overflow: "hidden" }}>
+                    {[...slide.elements].sort((a, b) => a.z - b.z).map((el) => (
+                        <Pressable key={el.id} disabled={!onSelect || el.locked} onPress={() => onSelect?.(el.id)}
+                            style={{ position: "absolute", left: el.x * scale, top: el.y * scale, width: el.w * scale, height: el.h * scale, transform: [{ rotate: `${el.rotation}deg` }] }}>
+                            <ElementBody el={el} theme={theme} scale={scale} />
+                        </Pressable>
+                    ))}
+                </Pressable>
+            </View>
+            {/* The overlay sits outside the clipped slide so handles on the slide edge are not cut off. */}
+            {selected && (
+                <View pointerEvents="box-none" style={{ position: "absolute", left: 0, top: 0, width: width + 2 * pad, height: height + 2 * pad }}>
+                    {renderOverlay?.(selected, scale, pad)}
+                </View>
+            )}
         </View>
     );
 }
@@ -89,6 +102,6 @@ function ElementBody({ el, theme, scale }: { el: SlideElement; theme: Theme; sca
                 </View>
             );
         case "chart":
-            return <ChartView el={el} theme={theme} width={el.w * scale} height={el.h * scale} fontScale={scale * 1.6} />;
+            return <ChartView el={el} theme={theme} width={el.w * scale} height={el.h * scale} scale={scale} />;
     }
 }

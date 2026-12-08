@@ -67,7 +67,6 @@ const managementReportItems: NavItem[] = [
     { label: "Yearly Performance", icon: TrendingUp, route: "/(drawer)/performance", isPro: true },
     { label: "Monthly Production", icon: BarChart3, route: "/(drawer)/production", isPro: true },
     { label: "Download Reports", icon: Download, route: "/(drawer)/reports", isPro: true },
-    { label: "Presentations", icon: Presentation, route: "/(drawer)/presentations", isPro: true },
 ];
 
 export function CustomDrawerContent(props: any) {
