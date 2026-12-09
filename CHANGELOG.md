@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Presentations: entrance animations (appear, fade, fly in, zoom) and slide transitions (fade, push) in the presenter and the exported PowerPoint, Dark / Light Minimal / Corporate Blue themes with a theme picker, and two more layouts for title, section, text, chart and photo slides
 - Presentations: table from photo. Take or choose a photo of a register or list and AI reads it into a table: fill an existing table (its header is kept, extra rows go to continued slides) or add a new table slide from Add slide or the slide's AI menu; always a preview you can correct first (10 photos a day)
 - Presentations: Import PowerPoint (.pptx) from the deck list. Slides keep their text, pictures, shapes, tables and charts; recognised report slides can be rebuilt from your data for the new month, and slides with content that could not be brought over are marked partly imported.
 - Monthly Presentations (officers, Pro): build your monthly review deck on the phone. Report slides (DOC placement, targets, area volume, running stock, empty farmers, production record, Jan-Dec performance, feed, FCR, prices, seasonal management) are filled from your data; the rest come with the standard text ready to edit

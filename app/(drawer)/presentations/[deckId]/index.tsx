@@ -3,6 +3,7 @@ import { deckJob, photoTableJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
+import { ThemeSheet } from "@/components/presentation/ThemePicker";
 import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -15,13 +16,13 @@ import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { carryOver } from "@/lib/presentation/templates";
-import { getTheme, type Theme } from "@/lib/presentation/themes";
+import { getTheme, restyleDeck, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
     ArrowDown, ArrowLeft, ArrowUp, BarChart3, Camera, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
-    RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
+    Palette, RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
 import { ActivityIndicator, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
@@ -108,6 +109,7 @@ export default function SlideSorterScreen() {
     const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
     const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [themeOpen, setThemeOpen] = useState(false);
     const [exporting, setExporting] = useState(false);
     const ai = useAiFlow("portrait");
 
@@ -304,10 +306,17 @@ export default function SlideSorterScreen() {
     return (
         <View className="flex-1 bg-background">
             <ScreenHeader title={deck.title} leftElement={back} rightElement={
+                <View className="flex-row items-center">
+                <Pressable accessibilityLabel="Theme" accessibilityHint="Choose the look of every slide" accessibilityRole="button" disabled={loading} onPress={() => setThemeOpen(true)}
+                    className="h-10 px-2 flex-row items-center gap-1 rounded-lg active:bg-accent">
+                    <Icon as={Palette} size={20} className="text-foreground" />
+                    <Text className="text-xs font-bold text-foreground">Theme</Text>
+                </Pressable>
                 <Pressable accessibilityLabel="Undo" accessibilityRole="button" accessibilityState={{ disabled: !canUndo }} disabled={!canUndo} onPress={undo}
                     className={`w-10 h-10 items-center justify-center rounded-lg active:bg-accent ${canUndo ? "" : "opacity-30"}`}>
                     <Icon as={Undo2} size={20} className="text-foreground" />
                 </Pressable>
+                </View>
             } />
             <SortableGrid
                 data={deck.slides}
@@ -356,6 +365,11 @@ export default function SlideSorterScreen() {
                 onCancel={() => setConfirm(null)}
                 onConfirm={() => { setConfirm(null); refresh(); }}
             />
+            <ThemeSheet open={themeOpen} current={deck.themeId} width={Math.min(winW, winH)} onClose={() => setThemeOpen(false)}
+                onPick={(id) => {
+                    commit((d) => restyleDeck(d, id));
+                    toast(`Theme: ${getTheme(id).name}. Undo to go back.`);
+                }} />
             {ai.sheets}
             {cover}
         </View>

@@ -13,13 +13,15 @@ import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateEl
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
-import { getTheme, type Theme } from "@/lib/presentation/themes";
+import { applyTransitionToAll, setTransition, TRANSITION_NAMES, TRANSITIONS } from "@/lib/presentation/animation";
+import { currentLayout, layoutVariants, nextLayout } from "@/lib/presentation/layout-variants";
+import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, Eye, EyeOff, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -163,7 +165,7 @@ export default function SlideEditorScreen() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
     const [area, setArea] = useState({ w: 0, h: 0 });
-    const [sheet, setSheet] = useState<null | "more" | "image">(null);
+    const [sheet, setSheet] = useState<null | "more" | "image" | "transition">(null);
     const [busy, setBusy] = useState(false);
 
     // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
@@ -491,15 +493,15 @@ export default function SlideEditorScreen() {
     };
     const addText = () => add({
         id: newId(), kind: "text", text: "New text", x: 440, y: 310, w: 400, h: 80, rotation: 0, z: topZ,
-        style: { fontSize: 20, color: onDark ? "#FFFFFF" : theme.bodyColor },
+        style: { fontSize: 20, ...themed(theme, { color: onDark ? "onTitle" : "bodyColor" }) },
     });
     const addTable = () => add({
         id: newId(), kind: "table", rows: [["Column 1", "Column 2", "Column 3"], ["", "", ""], ["", "", ""]], headerRow: true,
-        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, color: theme.bodyColor },
+        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, ...themed(theme, { color: "bodyColor" }) },
     });
     const addShape = () => add({
         id: newId(), kind: "shape", shape: "roundRect", x: 540, y: 260, w: 200, h: 200, rotation: 0, z: topZ,
-        style: { fill: theme.accent, radius: 16 },
+        style: { radius: 16, ...themed(theme, { fill: "accent" }) },
     });
 
     // With a photo card (rounded rectangle) selected the photo takes the card's exact place, cropped to
@@ -511,7 +513,8 @@ export default function SlideEditorScreen() {
             const p = await importPhoto(source);
             if (!p) return;
             const img = card
-                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card) }
+                // the photo takes the card's place in the layout too (slot), so layout changes move it
+                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card), ...(card.slot ? { slot: card.slot } : {}), ...(card.animation ? { animation: card.animation } : {}) }
                 : newImageElement(p, fitRect(p.naturalW, p.naturalH, { x: 240, y: 140, w: 800, h: 480 }), topZ);
             commit((d) => {
                 const base = card ? removeElement(d, slide.id, card.id) : d;
@@ -528,6 +531,9 @@ export default function SlideEditorScreen() {
     };
 
     const lockedCount = slide.elements.filter((e) => e.locked).length;
+    const layouts = layoutVariants(slide);
+    const layout = currentLayout(slide);
+    const nextLayoutName = layouts.length > 1 && layout ? layouts[(layouts.findIndex((l) => l.id === layout.id) + 1) % layouts.length].name : null;
 
     return (
         <View className="flex-1 bg-background">
@@ -557,6 +563,7 @@ export default function SlideEditorScreen() {
                                         selectedId={selectedId}
                                         onSelect={select}
                                         renderOverlay={renderOverlay}
+                                        showAnimationOrder
                                     />
                                 </View>
                             </Animated.View>
@@ -613,6 +620,28 @@ export default function SlideEditorScreen() {
                 { label: "Take a photo", icon: Camera, onPress: () => addImage("camera") },
             ]} />
             <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={closeSheet} actions={[
+                ...(layout && nextLayoutName ? [{
+                    label: `Layout: ${layout.name}`,
+                    description: `Tap to switch to ${nextLayoutName} (${layouts.map((l) => l.name).join(", ")}). Undo goes back.`,
+                    icon: LayoutTemplate,
+                    onPress: () => {
+                        commit((d) => {
+                            const s = d.slides.find((x) => x.id === slide.id);
+                            if (!s) return d;
+                            const n = nextLayout(s, theme);
+                            return updateSlide(d, slide.id, { elements: n.elements, layoutId: n.layoutId });
+                        });
+                        select(null);
+                        toast(`Layout: ${nextLayoutName}`);
+                    },
+                }] : []),
+                {
+                    label: `Transition: ${TRANSITION_NAMES[slide.transition ?? "none"]}`,
+                    description: "How this slide appears when presenting and in PowerPoint",
+                    icon: Film,
+                    // The More sheet closes first; the transition sheet opens after it.
+                    onPress: () => setTimeout(() => setSheet("transition"), 250),
+                },
                 {
                     label: lockedCount ? `Unlock all (${lockedCount})` : "Unlock all (nothing is locked)",
                     icon: Unlock,
@@ -626,6 +655,23 @@ export default function SlideEditorScreen() {
                     label: slide.hidden ? "Show slide" : "Hide slide",
                     icon: slide.hidden ? Eye : EyeOff,
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
+                },
+            ]} />
+            <ActionSheet open={sheet === "transition"} title="Slide transition" subtitle={`Slide ${i + 1}: ${TRANSITION_NAMES[slide.transition ?? "none"]}`} onClose={closeSheet} actions={[
+                ...TRANSITIONS.map((t) => ({
+                    label: TRANSITION_NAMES[t] + (t === (slide.transition ?? "none") ? " (current)" : ""),
+                    description: t === "none" ? "The slide just appears" : t === "fade" ? "The slide fades in over the previous one" : "The slide pushes the previous one out to the left",
+                    icon: Film,
+                    onPress: () => commit((d) => setTransition(d, slide.id, t)),
+                })),
+                {
+                    label: "Apply transition to all slides",
+                    description: `Every slide gets ${TRANSITION_NAMES[slide.transition ?? "none"]}`,
+                    icon: CopyCheck,
+                    onPress: () => {
+                        commit((d) => applyTransitionToAll(d, slide.transition ?? "none"));
+                        toast(`${TRANSITION_NAMES[slide.transition ?? "none"]} on every slide`);
+                    },
                 },
             ]} />
             {aiSheets}

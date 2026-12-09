@@ -1,3 +1,4 @@
+import { AnimatedReveal, type RevealState } from "@/components/presentation/AnimatedReveal";
 import { ChartView } from "@/components/presentation/ChartView";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
@@ -19,6 +20,8 @@ type SlideCanvasProps = {
     renderOverlay?: (el: SlideElement, scale: number, origin: number) => ReactNode;
     pad?: number;
     thumbnail?: boolean;
+    showAnimationOrder?: boolean;                  // editor: a small click-number badge on animated elements
+    reveal?: { groups: Map<string, number>; played: number; animate: boolean };   // presenter: entrance animations
 };
 
 // `pad` (px, default 0) surrounds the slide with that much empty space inside the outer container
@@ -32,7 +35,9 @@ type SlideCanvasProps = {
 // Memoized with a shallow prop comparison: model updates are immutable, so an unchanged slide keeps its
 // identity. Callers must pass stable onSelect / renderOverlay callbacks (useCallback) for this to help.
 // Each element is memoized on its own object too, so moving one element re-renders only that element.
-export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay, pad = 0, thumbnail = false }: SlideCanvasProps) {
+// `reveal` (presenter): elements in click group g (reveal.groups) show once `played` > g; the group just played
+// (g = played - 1) animates in when `animate` is set (a forward click), otherwise everything snaps.
+export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay, pad = 0, thumbnail = false, showAnimationOrder, reveal }: SlideCanvasProps) {
     const scale = width / SLIDE_W;
     const height = SLIDE_H * scale;
     const bg = slideBackground(slide, theme);
@@ -42,9 +47,12 @@ export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, sele
         <View style={{ width: width + 2 * pad, height: height + 2 * pad, padding: pad }}>
             <View style={{ width, height }}>
                 <Pressable disabled={!onSelect} onPress={() => onSelect?.(null)} style={{ width, height, backgroundColor: bg, overflow: "hidden" }}>
-                    {sorted.map((el) => (
-                        <ElementItem key={el.id} el={el} theme={theme} scale={scale} onSelect={onSelect} thumbnail={thumbnail} />
-                    ))}
+                    {sorted.map((el) => {
+                        const g = reveal?.groups.get(el.id);
+                        const state: RevealState | undefined = g == null || !reveal ? undefined
+                            : g >= reveal.played ? "hidden" : reveal.animate && g === reveal.played - 1 ? "enter" : "shown";
+                        return <ElementItem key={el.id} el={el} theme={theme} scale={scale} onSelect={onSelect} thumbnail={thumbnail} badge={showAnimationOrder} reveal={state} />;
+                    })}
                 </Pressable>
             </View>
             {/* The overlay sits outside the clipped slide so handles on the slide edge are not cut off. */}
@@ -57,13 +65,25 @@ export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, sele
     );
 });
 
-const ElementItem = memo(function ElementItem({ el, theme, scale, onSelect, thumbnail }: {
-    el: SlideElement; theme: Theme; scale: number; onSelect?: (id: string | null) => void; thumbnail: boolean;
+const ElementItem = memo(function ElementItem({ el, theme, scale, onSelect, thumbnail, badge, reveal }: {
+    el: SlideElement; theme: Theme; scale: number; onSelect?: (id: string | null) => void; thumbnail: boolean; badge?: boolean; reveal?: RevealState;
 }) {
+    const body = <ElementBody el={el} theme={theme} scale={scale} thumbnail={thumbnail} />;
+    // fly in starts just off the slide on the chosen side
+    const from = el.animation?.effect === "flyIn" ? {
+        x: el.animation.direction === "left" ? -(el.x + el.w) * scale : el.animation.direction === "right" ? (SLIDE_W - el.x) * scale : 0,
+        y: el.animation.direction === "up" ? -(el.y + el.h) * scale : el.animation.direction === "down" || !el.animation.direction ? (SLIDE_H - el.y) * scale : 0,
+    } : { x: 0, y: 0 };
     return (
         <Pressable disabled={!onSelect || el.locked} onPress={() => onSelect?.(el.id)}
             style={{ position: "absolute", left: el.x * scale, top: el.y * scale, width: el.w * scale, height: el.h * scale, transform: [{ rotate: `${el.rotation}deg` }] }}>
-            <ElementBody el={el} theme={theme} scale={scale} thumbnail={thumbnail} />
+            {reveal && el.animation ? <AnimatedReveal state={reveal} animation={el.animation} from={from}>{body}</AnimatedReveal> : body}
+            {badge && el.animation && (
+                <View pointerEvents="none" accessibilityLabel={`Animation, click ${el.animation.order}`}
+                    style={{ position: "absolute", left: -2, top: -2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: "#F59E0B", borderWidth: 1, borderColor: "#FFFFFF", alignItems: "center", justifyContent: "center" }}>
+                    <Text style={{ color: "#111827", fontSize: 11, fontWeight: "700", lineHeight: 13 }}>{el.animation.order}</Text>
+                </View>
+            )}
         </Pressable>
     );
 });
@@ -136,11 +156,11 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
                     {el.rows.map((r, i) => {
                         const header = i === 0 && el.headerRow;
                         return (
-                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : "#FFFFFF" }}>
+                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : theme.tableRow }}>
                                 {r.map((c, j) => (
                                     <Text key={j} numberOfLines={2}
                                         style={{ flex: 1, textAlign: "center", textAlignVertical: "center", fontSize: px(el.style.fontSize ?? 12), fontWeight: header ? "700" : "400",
-                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: "#D7E0D9", paddingHorizontal: 2 * scale }}>
+                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: theme.tableBorder, paddingHorizontal: 2 * scale }}>
                                         {c}
                                     </Text>
                                 ))}

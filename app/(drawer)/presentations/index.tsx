@@ -1,5 +1,6 @@
 import { ActionSheet, ConfirmSheet, PromptSheet } from "@/components/presentation/EditModals";
 import { ImportReview } from "@/components/presentation/ImportReview";
+import { ThemeRow } from "@/components/presentation/ThemePicker";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { discardImportedMedia, pickPptx, saveImportedMedia } from "@/lib/present
 import { ImportError, importErrorCode, importPptx, type ImportResult } from "@/lib/presentation/pptx-import";
 import { createDeckStore, type DeckSummary } from "@/lib/presentation/storage";
 import { newId } from "@/lib/presentation/model";
+import { restyleDeck } from "@/lib/presentation/themes";
 import { buildDeck, carryOver, departmentLine, EMPTY_AUTO, type AutoData } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -55,6 +57,9 @@ export default function PresentationsScreen() {
     const creating = useRef(false);
     // DOC targets stored in the newest deck; used to pre-fill the target and to seed a fresh deck.
     const [storedTargets, setStoredTargets] = useState<Record<string, number>>({});
+    // Starting theme: the newest deck's until the officer picks one.
+    const [themeId, setThemeId] = useState("newhope");
+    const themePicked = useRef(false);
     // Long-press: the menu sheet, then the rename prompt or the delete confirmation for that deck.
     const [sheet, setSheet] = useState<{ deck: DeckSummary; mode: "menu" | "rename" | "delete" } | null>(null);
     const closeSheet = useCallback(() => setSheet(null), []);
@@ -66,6 +71,7 @@ export default function PresentationsScreen() {
                 setDecks(list);
                 const newest = list[0] ? await store.load(list[0].id).catch(() => null) : null;
                 setStoredTargets(newest?.targets ?? {});
+                if (newest?.themeId && !themePicked.current) setThemeId(newest.themeId);
             })
             .catch(() => toast.error("Could not load presentations"));
     }, []);
@@ -109,12 +115,13 @@ export default function PresentationsScreen() {
                 // The newest deck for an earlier month, or the most recently edited deck.
                 const prev = [...decks].filter((d) => d.month < month).sort((a, b) => b.month.localeCompare(a.month))[0] ?? decks[0];
                 deck = carryOver(await store.load(prev.id), { month, auto, targets: typed });
+                if (deck.themeId !== themeId) deck = restyleDeck(deck, themeId);
             } else {
                 deck = buildDeck({
                     month,
                     officerName: session?.user?.name ?? "",
                     department: departmentLine(membership?.orgName, session?.user?.branchName),
-                    themeId: "newhope",
+                    themeId,
                     auto,
                     targets: { ...storedTargets, ...typed },
                 });
@@ -286,6 +293,11 @@ export default function PresentationsScreen() {
                     </View>
                 </View>
                 {!monthOk && <Text className="text-xs text-destructive -mt-2">Use the format YYYY-MM, for example 2026-12.</Text>}
+
+                <View className="gap-1">
+                    <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Theme</Text>
+                    <ThemeRow selected={themeId} disabled={!!busy} onPick={(id) => { themePicked.current = true; setThemeId(id); }} />
+                </View>
 
                 <View className="flex-row gap-3">
                     <Button className="flex-1 h-12 rounded-xl" disabled={!!busy || !monthOk} onPress={() => create(false)}>

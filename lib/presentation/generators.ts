@@ -1,6 +1,6 @@
 import { chartTableSlide, contentsSlide, tableSlides, textSlide } from "./layouts";
 import { newId, type Slide } from "./model";
-import type { Theme } from "./themes";
+import { themed, type Theme } from "./themes";
 
 export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const KG_PER_BAG = 50;
@@ -45,7 +45,7 @@ export function docPlacementByMonth(a: Annual, targets: Record<string, number>, 
 
 export function targetVsAchievement(p: { placed: number; target: number }, theme: Theme): Slide {
     const s = chartTableSlide({ title: "Monthly Target and Achievement", chartType: "bar", categories: ["DOC Target", "DOC IN"], series: [{ name: "DOC", values: [p.target || null, p.placed] }], source: "targetVsAchievement" }, theme);
-    s.elements.push({ id: newId(), kind: "text", text: `Target Achieved: ${pct(p.placed, p.target)}`, x: 880, y: 140, w: 336, h: 60, rotation: 0, z: 3, style: { fontSize: 20, bold: true, color: theme.titleColor, align: "right" } });
+    s.elements.push({ id: newId(), kind: "text", text: `Target Achieved: ${pct(p.placed, p.target)}`, x: 880, y: 140, w: 336, h: 60, rotation: 0, z: 3, style: { fontSize: 20, bold: true, align: "right", ...themed(theme, { color: "titleColor" }) }, slot: "kpi" });
     return s;
 }
 

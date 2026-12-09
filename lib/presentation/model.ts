@@ -17,13 +17,27 @@ export type ElementStyle = {
     font?: "title" | "body";
     radius?: number;            // units
     borderColor?: string;
+    // Theme roles of the colours above (see themes.ts restyleDeck): "bodyColor", "accent@40" (token + alpha byte).
+    // A colour with a role follows the deck's theme; one without (the officer's own pick) stays.
+    // Missing `roles` (decks made before themes could be switched): colours are matched against the theme.
+    roles?: { color?: string; fill?: string; borderColor?: string };
 };
 
-type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyle; locked?: boolean };
+export type AnimationEffect = "appear" | "fade" | "flyIn" | "zoom";
+// The edge a "fly in" element comes from: up = from the top, down = from the bottom.
+export type AnimationDirection = "left" | "right" | "up" | "down";
+// Entrance effect. Elements with the same order play together on one click; orders are 1..n (animation.ts).
+export type Animation = { effect: AnimationEffect; order: number; direction?: AnimationDirection };
+export type Transition = "none" | "fade" | "push";
+
+// slot: the element's place in its slide's layout ("title", "chart", "photo", "deco:band", ...), used by
+// layout-variants.ts to move it when the layout changes. Missing on older slides (found by heuristics).
+type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyle; locked?: boolean; slot?: string; animation?: Animation };
 
 // One piece of a text element with its own formatting on top of the element's style (see rich-text.ts).
 // b/i/u: bold/italic/underline on (true) or off (false); c: colour "#RRGGBB". A missing key = the element's style.
-export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: string };
+// cr: theme role of `c` (see ElementStyle.roles); dropped whenever `c` changes.
+export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: string; cr?: string };
 // `text` is always the plain text. `runs` (optional) splits it into formatted pieces: their `t` joined === text.
 // aiRole "insights": the AI "Key insights" panel (ai-apply.ts); re-running insights replaces only this element.
 export type TextElement = Base & { kind: "text"; text: string; runs?: TextRun[]; aiRole?: "insights" };
@@ -44,7 +58,7 @@ export type Slide = {
     layoutId: string;
     source?: string;            // generator key for automatic slides
     title?: string;             // used by the contents slide
-    transition: "none" | "fade" | "push";
+    transition: Transition;
     elements: SlideElement[];
     hidden?: boolean;
     background?: string;        // "#RRGGBB" slide colour (imported slides); missing = the theme's colour for the type
