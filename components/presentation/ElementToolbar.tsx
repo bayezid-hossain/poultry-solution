@@ -4,8 +4,9 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
     addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, updateElement, updateSlide,
-    type ChartElement, type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
+    type ChartElement, type ChartType, type Deck, type ElementPatch, type ImageElement, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
+import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
 import { importPhoto } from "@/lib/presentation/photos";
 import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
 import { themeSwatches, type Theme } from "@/lib/presentation/themes";
@@ -19,33 +20,10 @@ import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { toast } from "sonner-native";
 
-const NO_CROP: Crop = { l: 0, t: 0, r: 0, b: 0 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-// Crop that fills `box` with the photo without stretching it (centred, like "cover").
-export function coverCrop(naturalW: number, naturalH: number, box: { w: number; h: number }): Crop {
-    const img = naturalW / naturalH, target = box.w / box.h;
-    if (!Number.isFinite(img) || !Number.isFinite(target) || img <= 0 || target <= 0) return NO_CROP;
-    if (img > target) {
-        const cut = (1 - target / img) / 2;
-        return { l: cut, r: cut, t: 0, b: 0 };
-    }
-    const cut = (1 - img / target) / 2;
-    return { l: 0, r: 0, t: cut, b: cut };
-}
-
-// Largest rect with the photo's ratio that fits inside `box`, centred.
-export function fitRect(naturalW: number, naturalH: number, box: Rect): Rect {
-    const ratio = naturalH / naturalW;
-    if (!Number.isFinite(ratio) || ratio <= 0) return box;
-    let w = box.w, h = w * ratio;
-    if (h > box.h) { h = box.h; w = h / ratio; }
-    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
-}
-
-export function newImageElement(p: { uri: string; naturalW: number; naturalH: number }, rect: Rect, z: number): ImageElement {
-    return { id: newId(), kind: "image", uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: NO_CROP, flipH: false, flipV: false, ...rect, rotation: 0, z, style: {} };
-}
+// Photo geometry lives in lib/presentation/images.ts; re-exported for existing imports.
+export { coverCrop, fitRect, newImageElement };
 
 // Moves one element a step up or down in the drawing order and renumbers z 0..n-1.
 function reorder(slide: Slide, id: string, dir: 1 | -1): SlideElement[] {

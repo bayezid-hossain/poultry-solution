@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { draftPayload, insightSlides, rewriteInput, stripPhoneColumns } from "../lib/presentation/ai-facts";
+import { applyDraft, applyImageToCard, applyInsights, applyRewriteRows, INSIGHTS_HEADING } from "../lib/presentation/ai-apply";
+import { coverCrop } from "../lib/presentation/images";
+import { tableSlides } from "../lib/presentation/layouts";
+import { SLIDE_H, SLIDE_W, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
+import { buildDeck } from "../lib/presentation/templates";
+import { getTheme } from "../lib/presentation/themes";
+
+const theme = getTheme("newhope");
+
+// ---- fixture deck (same shape as the pptx fixture), with 20 production rows so that table spills onto a
+// "(continued)" slide (13 rows per slide)
+const row = (monthNumber: number, chicksIn: number, feedConsumption: number, fcr: number, averagePrice: number, survivalRate = 93.5) =>
+    ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption, survivalRate, epi: 333, fcr, averagePrice, totalRevenue: 0 });
+const annual = { monthlyData: [row(0, 37300, 2000, 1.56, 130.6, 94.1), row(1, 38000, 1394, 1.66, 138.4, 81.6), row(2, 41200, 1800, 1.52, 141), row(10, 1200, 300, 1.5, 132)] };
+const names = Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, name: `FARMER ${i + 1}`, location: i % 2 ? "Bhaluka" : "Trishal" }));
+const farmers = { items: names.map((n, i) => ({ ...n, activeCyclesCount: i < 4 ? 1 : 0, mainStock: 100 })) };
+const active = { items: names.slice(0, 4).map((n, i) => ({ farmerId: n.id, farmerName: n.name, farmerLocation: n.location, doc: 1000 + i * 50, age: 5 + i, farmerMainStock: 100, mainStockUpdatedAt: "2026-11-29" })) };
+const production = (n: number) => Array.from({ length: n }, (_, i) => ({ farmerName: `Farm ${i + 1}`, doc: 1000 + i, survivalRate: 95, averageWeight: 1.9, fcr: 1.5, epi: 350, age: 32 }));
+const build = (prodRows: number): Deck => buildDeck({
+    month: "2026-11", officerName: "Test Officer", department: "CBF Department", themeId: "newhope",
+    targets: { "2026-01": 40000, "2026-02": 40000, "2026-11": 40000 },
+    auto: { annual, production: production(prodRows), placements: { farmers: active.items.map((a) => ({ farmerId: a.farmerId, totalDoc: a.doc })) }, active, farmers, policies: [{ effectiveFrom: "2026-01-01", baseSellPrice: "135" }], placedThisMonth: 1200 },
+});
+const deck = build(20);
+const bySource = (d: Deck, src: string) => d.slides.filter((s) => s.source === src);
+const chartOf = (s: Slide) => s.elements.find((e): e is ChartElement => e.kind === "chart")!;
+const tableOf = (s: Slide) => s.elements.find((e): e is TableElement => e.kind === "table")!;
+const insideSlide = (e: SlideElement) => e.x >= 0 && e.y >= 0 && e.x + e.w <= SLIDE_W && e.y + e.h <= SLIDE_H;
+const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.kind === "text" && e.aiRole === "insights");
+
+// ---- insightSlides
+{
+    const payload = insightSlides(deck);
+    const ids = new Set(payload.map((p) => p.slideId));
+    for (const src of ["docByMonth", "targetVsAchievement", "areaVolume", "productionRecord", "annualPerformance", "feedByMonth", "fcrByMonth", "priceSummary"]) {
+        assert.ok(ids.has(bySource(deck, src)[0].id), `payload for ${src}`);
+    }
+    // slides with a chart but no source (manual chart slides) are data slides too
+    const farmVisit = deck.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!;
+    assert.ok(ids.has(farmVisit.id), "manual chart slide included");
+    // narrative and photo slides are not
+    for (const t of ["Work Plan", "Market Visit", "Problems & Solution"]) assert.ok(!ids.has(deck.slides.find((s) => s.title === t)!.id), `${t} not a data slide`);
+    assert.ok(payload.length <= 20, "at most 20 slides");
+
+    const doc = payload.find((p) => p.slideId === bySource(deck, "docByMonth")[0].id)!;
+    assert.equal(doc.kind, "chart");
+    assert.equal(doc.title, "This Year Month Wise Doc Placement");
+    assert.deepEqual(doc.categories?.slice(0, 3), ["Jan", "Feb", "Mar"]);
+    assert.deepEqual(doc.series?.map((s) => s.name), ["Actual", "Target"]);
+    assert.deepEqual(doc.series?.[0].values.slice(0, 3), [37300, 38000, 41200]);
+    assert.equal(doc.rows, undefined, "chart payload has no rows");
+
+    // continuation slides of one source become one payload (rows concatenated, header once)
+    const prodSlides = bySource(deck, "productionRecord");
+    assert.equal(prodSlides.length, 2, "fixture spills onto a continued slide");
+    const prod = payload.filter((p) => prodSlides.some((s) => s.id === p.slideId));
+    assert.equal(prod.length, 1, "one payload for the production record");
+    assert.equal(prod[0].slideId, prodSlides[0].id);
+    assert.equal(prod[0].kind, "table");
+    assert.equal(prod[0].title, "This Month Production Record", "no (continued) in the title");
+    assert.equal(prod[0].rows!.length, 21, "header + 20 rows");
+    assert.equal(prod[0].rows![0][0], "Farmer");
+    assert.equal(prod[0].rows![20][0], "Farm 20");
+    assert.equal(prod[0].rows!.filter((r) => r[0] === "Farmer").length, 1, "header once");
+
+    // table-only payloads are capped to 31 rows (header + 30)
+    const big = insightSlides(build(45)).find((p) => p.title === "This Month Production Record")!;
+    assert.equal(big.rows!.length, 31);
+
+    // the text-only area volume slide is sent as label/value rows
+    const area = payload.find((p) => p.slideId === bySource(deck, "areaVolume")[0].id)!;
+    assert.equal(area.kind, "table");
+    assert.ok(area.rows!.some((r) => r[0] === "Doc Input" && r[1] === "1200 Pcs"), JSON.stringify(area.rows));
+
+    // hidden slides are skipped
+    const hidden: Deck = { ...deck, slides: deck.slides.map((s) => (s.source === "fcrByMonth" ? { ...s, hidden: true } : s)) };
+    assert.ok(!insightSlides(hidden).some((p) => p.slideId === bySource(deck, "fcrByMonth")[0].id), "hidden slide skipped");
+
+    // caps match the backend: cells <= 120 chars, <= 12 columns, title <= 200
+    const wide: Deck = { ...deck, slides: deck.slides.map((s) => s.source !== "annualPerformance" ? s : {
+        ...s, title: "T".repeat(300),
+        elements: s.elements.map((e) => (e.kind === "table" ? { ...e, rows: [Array.from({ length: 15 }, (_, i) => `H${i}`), Array.from({ length: 15 }, () => "x".repeat(200))] } : e)),
+    }) };
+    const w = insightSlides(wide).find((p) => p.slideId === bySource(deck, "annualPerformance")[0].id)!;
+    assert.equal(w.title.length, 200);
+    assert.equal(w.rows![0].length, 12);
+    assert.equal(w.rows![1][0].length, 120);
+}
+
+// ---- phone columns are removed before sending
+{
+    assert.deepEqual(stripPhoneColumns([["Name", "Mobile", "Area", "Phone No", "ফোন"], ["A", "01711111111", "X", "01822222222", "0193"]]), [["Name", "Area"], ["A", "X"]]);
+    assert.deepEqual(stripPhoneColumns([["Name", "Qty"], ["A", "1"]]), [["Name", "Qty"], ["A", "1"]], "no phone column: unchanged");
+    const withPhone: Deck = { ...deck, slides: deck.slides.map((s) => s.source !== "annualPerformance" ? s : {
+        ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, rows: e.rows.map((r, i) => [...r.slice(0, 2), i === 0 ? "Mobile" : "01711223344", ...r.slice(2)]) } : e)),
+    }) };
+    const p = insightSlides(withPhone).find((x) => x.slideId === bySource(deck, "annualPerformance")[0].id)!;
+    assert.ok(!p.rows![0].includes("Mobile"), "Mobile column removed");
+    assert.ok(!JSON.stringify(p).includes("01711223344"), "no phone number in the payload");
+}
+
+// ---- draftPayload
+{
+    const { facts, slides } = draftPayload(deck);
+    const find = (t: (s: Slide) => boolean) => deck.slides.find(t)!.id;
+    const kinds = Object.fromEntries(slides.map((s) => [s.kind, s]));
+    assert.equal(kinds.targets?.slideId, find((s) => (s.title ?? "").startsWith("Targets")));
+    assert.equal(kinds.workPlan?.slideId, find((s) => s.title === "Work Plan"));
+    assert.equal(kinds.problemsByMonth?.slideId, find((s) => (s.title ?? "").startsWith("Faced with problems")));
+    assert.equal(kinds.problemsSolution?.slideId, find((s) => s.title === "Problems & Solution"));
+    assert.ok(kinds.targets.text?.startsWith("1. Keep mortality under 5%"), "targets body text, not the title");
+    assert.ok(kinds.problemsByMonth.text?.startsWith("January: "));
+    assert.equal(kinds.problemsSolution.text, undefined);
+    assert.deepEqual(kinds.problemsSolution.rows?.[0], ["Problems", "Solution"]);
+    assert.ok(slides.length <= 6);
+    for (const s of slides) if (s.rows) assert.ok(s.rows.length <= 30 && s.rows.every((r) => r.length <= 4));
+
+    assert.deepEqual(facts.month, "2026-11");
+    assert.deepEqual(facts.docVsTarget?.Jan, { actual: 37300, target: 40000 });
+    assert.deepEqual(facts.docVsTarget?.Mar, { actual: 41200, target: null });
+    assert.equal(facts.docVsTarget?.Apr, undefined, "months without data are left out");
+    assert.equal(facts.fcrByMonth?.Feb, 1.66);
+    assert.equal(facts.survivalByMonth?.January, "94.10");
+    assert.equal(facts.survivalByMonth?.February, "81.60");
+    assert.equal(facts.avgPriceByMonth?.Jan, 130.6);
+    assert.equal(facts.ourPriceByMonth?.Nov, 135);
+    assert.deepEqual(facts.thisMonth, { docTarget: 40000, docIn: 1200 });
+    assert.ok(JSON.stringify(facts).length <= 8000, "facts fit the backend cap");
+}
+
+// ---- rewriteInput: phone columns kept out, the rest maps back
+{
+    const t = tableSlides({ title: "Broiler Customer List", rows: [["Farmer Name", "Quantity", "Mobile"], ["rahim", "200", "01711111111"]], headerRow: true }, theme)[0];
+    const table = tableOf(t);
+    const input = rewriteInput(table);
+    assert.ok("rows" in input);
+    if ("rows" in input) {
+        assert.deepEqual(input.rows, [["Farmer Name", "Quantity"], ["rahim", "200"]]);
+        const merged = applyRewriteRows(table, input.cols, [["Farmer Name", "Quantity"], ["Rahim", "200"]]);
+        assert.deepEqual(merged, [["Farmer Name", "Quantity", "Mobile"], ["Rahim", "200", "01711111111"]], "phone column comes back untouched");
+    }
+    const txt = deck.slides.find((s) => s.title === "Work Plan")!.elements.find((e): e is TextElement => e.kind === "text" && e.text.startsWith("1."))!;
+    assert.deepEqual(rewriteInput(txt), { text: txt.text });
+}
+
+// ---- applyInsights: chart + table slide
+{
+    const s = bySource(deck, "docByMonth")[0];
+    const chart = chartOf(s), table = tableOf(s);
+    const out = applyInsights(s, [{ text: "DOC rose from 37300 in Jan to 41200 in Mar" }, "Feb survival dropped to 81.6%"], theme);
+    const c2 = chartOf(out), t2 = tableOf(out);
+    assert.ok(Math.abs(c2.w - 760) <= 10, `chart narrowed to about 760 (got ${c2.w})`);
+    assert.equal(c2.x, chart.x);
+    assert.deepEqual({ ...t2 }, { ...table }, "linked table unchanged");
+    const panel = insightsEls(out);
+    assert.equal(panel.length, 1);
+    const p = panel[0];
+    assert.ok(p.x >= 840, `panel at the right (x=${p.x})`);
+    assert.ok(p.x >= c2.x + c2.w, "panel does not overlap the chart");
+    assert.ok(insideSlide(p), "panel inside 1280x720");
+    assert.ok(p.y >= chart.y && p.y + p.h <= table.y, "panel beside the chart, above the table");
+    assert.equal(p.text, `${INSIGHTS_HEADING}\n• DOC rose from 37300 in Jan to 41200 in Mar\n• Feb survival dropped to 81.6%`);
+    assert.equal(INSIGHTS_HEADING, "Key insights");
+    assert.equal(p.runs?.[0].t, "Key insights");
+    assert.equal(p.runs?.[0].b, true, "heading is a bold run");
+    assert.equal(p.runs!.map((r) => r.t).join(""), p.text, "runs match the text");
+    assert.ok(p.style.fill, "light fill");
+
+    // running again replaces the same element; other text untouched
+    const again = applyInsights(out, ["Only one bullet now"], theme);
+    const panel2 = insightsEls(again);
+    assert.equal(panel2.length, 1, "still one insights element");
+    assert.equal(panel2[0].id, p.id, "same element replaced");
+    assert.equal(panel2[0].text, "Key insights\n• Only one bullet now");
+    assert.equal(again.elements.length, out.elements.length);
+    const others = (x: Slide) => x.elements.filter((e) => e.kind === "text" && e.aiRole !== "insights");
+    assert.deepEqual(others(again), others(s), "officer's text untouched");
+    assert.ok(Math.abs(chartOf(again).w - 760) <= 10, "chart not narrowed twice");
+    assert.ok(applyInsights(s, ["a", "b", "c", "d", "e"], theme).elements.some((e) => e.kind === "text" && e.aiRole === "insights" && e.text.split("\n").length === 4), "at most 3 bullets");
+
+    // the target slide's own "Target Achieved" text stays visible: the panel goes under it
+    const tva = bySource(deck, "targetVsAchievement")[0];
+    const own = tva.elements.find((e): e is TextElement => e.kind === "text" && e.text.startsWith("Target Achieved"))!;
+    const tp = insightsEls(applyInsights(tva, ["DOC in 1200 against 40000 target"], theme))[0];
+    assert.ok(tp.y >= own.y + own.h || tp.x >= own.x + own.w || tp.x + tp.w <= own.x, "panel does not cover the officer's text");
+    assert.ok(insideSlide(tp));
+}
+
+// ---- applyInsights: table-only slide gets a strip under the table
+{
+    const s = bySource(deck, "annualPerformance")[0];
+    const table = tableOf(s);
+    const out = applyInsights(s, ["Survival was best in Jan at 94.10", "FCR was lowest in Nov at 1.50"], theme);
+    const p = insightsEls(out)[0];
+    assert.ok(p, "strip added");
+    assert.ok(p.y >= table.y + table.h, "strip under the table");
+    assert.ok(insideSlide(p), "strip inside the slide");
+    assert.ok(p.w >= 900, "strip spans the table width");
+    assert.deepEqual(tableOf(out), table, "short table unchanged");
+
+    // a full table is shortened so the strip still fits
+    const full = tableSlides({ title: "Long", rows: Array.from({ length: 15 }, (_, i) => [`r${i}`, "1"]), headerRow: true }, theme)[0];
+    const ft = tableOf(full);
+    assert.ok(ft.y + ft.h > SLIDE_H - 100, "fixture table fills the slide");
+    const fo = applyInsights(full, ["One", "Two"], theme);
+    const fp = insightsEls(fo)[0], ft2 = tableOf(fo);
+    assert.ok(ft2.h < ft.h, "table shortened");
+    assert.ok(fp.y >= ft2.y + ft2.h && insideSlide(fp), "strip under the shortened table, inside the slide");
+    // re-run on the strip keeps one element and does not shrink the table again
+    const fo2 = applyInsights(fo, ["Three"], theme);
+    assert.equal(insightsEls(fo2).length, 1);
+    assert.equal(tableOf(fo2).h, ft2.h);
+}
+
+// ---- applyDraft
+{
+    const targets = deck.slides.find((s) => (s.title ?? "").startsWith("Targets"))!;
+    const title = targets.elements.find((e): e is TextElement => e.kind === "text" && e.text === targets.title)!;
+    const out = applyDraft(targets, { text: "1. Achieve FCR under 1.55\n2. Keep mortality under 4%" });
+    assert.ok(out.elements.some((e) => e.id === title.id && e.kind === "text" && e.text === targets.title), "title kept");
+    const body = out.elements.filter((e): e is TextElement => e.kind === "text" && e.id !== title.id);
+    assert.equal(body.length, 1);
+    assert.equal(body[0].text, "1. Achieve FCR under 1.55\n2. Keep mortality under 4%");
+
+    // formatting kept where the words survive
+    const fmt: Slide = { ...targets, elements: targets.elements.map((e) => (e.kind === "text" && e.id !== title.id ? { ...e, runs: [{ t: "1.", b: true }, { t: e.text.slice(2) }] } : e)) };
+    const fo = applyDraft(fmt, { text: "1. New line" });
+    const fb = fo.elements.find((e): e is TextElement => e.kind === "text" && e.id !== title.id)!;
+    assert.equal(fb.text, "1. New line");
+    assert.equal(fb.runs?.[0].b, true, "bold number kept");
+    assert.equal(fb.runs!.map((r) => r.t).join(""), fb.text);
+
+    // table slide: rows below the header replaced, header kept
+    const ps = deck.slides.find((s) => s.title === "Problems & Solution")!;
+    const t = tableOf(ps);
+    const to = applyDraft(ps, { rows: [["Bill is late", "Pay within 3 days"], ["Feed delay", "Plan depot transfer early", "extra"]] });
+    const t2 = tableOf(to);
+    assert.deepEqual(t2.rows, [["Problems", "Solution"], ["Bill is late", "Pay within 3 days"], ["Feed delay", "Plan depot transfer early"]]);
+    assert.equal(t2.id, t.id);
+    assert.ok(insideSlide(t2));
+    // a result that repeats the header does not duplicate it
+    assert.deepEqual(tableOf(applyDraft(ps, { rows: [["Problems", "Solution"], ["A", "B"]] })).rows, [["Problems", "Solution"], ["A", "B"]]);
+    // nothing to apply: unchanged
+    assert.equal(applyDraft(ps, {}), ps);
+}
+
+// ---- applyImageToCard
+{
+    const mv = deck.slides.find((s) => s.title === "Market Visit")!;
+    const card = mv.elements.find((e) => e.kind === "shape" && e.shape === "roundRect")!;
+    const photo = { uri: "file:///photos/abc.jpg", naturalW: 1024, naturalH: 1024 };
+    const out = applyImageToCard(deck, mv.id, card.id, photo);
+    const s2 = out.slides.find((s) => s.id === mv.id)!;
+    assert.ok(!s2.elements.some((e) => e.id === card.id), "card replaced");
+    assert.equal(s2.elements.length, mv.elements.length);
+    const img = s2.elements.find((e): e is ImageElement => e.kind === "image" && e.uri === photo.uri)!;
+    assert.deepEqual({ x: img.x, y: img.y, w: img.w, h: img.h, z: img.z }, { x: card.x, y: card.y, w: card.w, h: card.h, z: card.z });
+    assert.deepEqual(img.crop, coverCrop(1024, 1024, card), "cover crop");
+    assert.ok(img.crop.t > 0 && img.crop.l === 0, "square photo in a wide card is cut top and bottom");
+    // unknown card: deck unchanged
+    assert.equal(applyImageToCard(deck, mv.id, "nope", photo), deck);
+}
+
+console.log("presentation AI checks passed");
