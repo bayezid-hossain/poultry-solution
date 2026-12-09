@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { draftPayload, insightSlides, rewriteInput, stripPhoneColumns } from "../lib/presentation/ai-facts";
-import { applyDraft, applyImageToCard, applyInsights, applyRewriteRows, INSIGHTS_HEADING } from "../lib/presentation/ai-apply";
+import { textHeight, applyDraft, applyImageToCard, applyInsights, applyRewriteRows, INSIGHTS_HEADING } from "../lib/presentation/ai-apply";
 import { coverCrop } from "../lib/presentation/images";
 import { tableSlides } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
@@ -60,14 +60,14 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
     assert.equal(prod[0].slideId, prodSlides[0].id);
     assert.equal(prod[0].kind, "table");
     assert.equal(prod[0].title, "This Month Production Record", "no (continued) in the title");
-    assert.equal(prod[0].rows!.length, 21, "header + 20 rows");
+    assert.equal(prod[0].rows!.length, 16, "header + 15 rows (capped)");
     assert.equal(prod[0].rows![0][0], "Farmer");
-    assert.equal(prod[0].rows![20][0], "Farm 20");
+    assert.equal(prod[0].rows![15][0], "Farm 15");
     assert.equal(prod[0].rows!.filter((r) => r[0] === "Farmer").length, 1, "header once");
 
-    // table-only payloads are capped to 31 rows (header + 30)
+    // table-only payloads are capped to 16 rows (header + 15)
     const big = insightSlides(build(45)).find((p) => p.title === "This Month Production Record")!;
-    assert.equal(big.rows!.length, 31);
+    assert.equal(big.rows!.length, 16);
 
     // the text-only area volume slide is sent as label/value rows
     const area = payload.find((p) => p.slideId === bySource(deck, "areaVolume")[0].id)!;
@@ -261,6 +261,48 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
     assert.ok(img.crop.t > 0 && img.crop.l === 0, "square photo in a wide card is cut top and bottom");
     // unknown card: deck unchanged
     assert.equal(applyImageToCard(deck, mv.id, "nope", photo), deck);
+}
+
+// ---- review fixes
+{
+    // text-only area volume: body shrinks to its text, strip under it, no overlap, inside the slide
+    const av = bySource(deck, "areaVolume")[0];
+    const ao = applyInsights(av, ["Bhaluka leads with the most DOC", "Other areas are small"], theme);
+    const ap = insightsEls(ao)[0];
+    const abody = ao.elements.find((e): e is TextElement => e.kind === "text" && !e.aiRole && e.text !== av.title)!;
+    assert.ok(abody.h < 540 && abody.h >= 120, `body shrunk (h=${abody.h})`);
+    assert.ok(ap.y >= abody.y + abody.h, `strip under the body (${ap.y} vs ${abody.y + abody.h})`);
+    assert.ok(insideSlide(ap) && insideSlide(abody));
+    assert.ok(textHeight(abody.text.split("\n"), abody.w, abody.style.fontSize ?? 18) <= abody.h, "body text still fits");
+
+    // long bullets: cut at 160, box inside the slide and tall enough for the text (panel and strip)
+    const long = ["a".repeat(300), "b".repeat(300), "c".repeat(300)];
+    for (const slide of [bySource(deck, "docByMonth")[0], bySource(deck, "annualPerformance")[0]]) {
+        const lp = insightsEls(applyInsights(slide, long, theme))[0];
+        assert.ok(lp.text.split("\n").slice(1).every((l) => l.length <= 2 + 160), "bullets cut to 160");
+        assert.ok(lp.text.includes("…"));
+        assert.ok(insideSlide(lp), "long panel inside the slide");
+        assert.ok(textHeight(lp.text.split("\n"), lp.w, lp.style.fontSize ?? 12) <= lp.h, "estimated text fits the box");
+        assert.ok((lp.style.fontSize ?? 12) >= 10);
+    }
+
+    // draft rows on a wide table with a Mobile column in the middle
+    const wideRows = [["Name", "Mobile", "Area", "Qty", "Price", "Note"], ["A", "01711", "X", "1", "10", "n1"], ["B", "01822", "Y", "2", "20", "n2"]];
+    const wideSlide: Slide = { ...deck.slides.find((s) => s.title === "Problems & Solution")!, elements: [{ ...tableOf(deck.slides.find((s) => s.title === "Problems & Solution")!), rows: wideRows }] };
+    const sent = draftPayload({ ...deck, slides: [{ ...wideSlide, title: "Problems & Solution" }] }).slides[0].rows!;
+    assert.deepEqual(sent[0], ["Name", "Area", "Qty", "Price"], "draft sends 4 columns, no phone");
+    const wo = tableOf(applyDraft(wideSlide, { rows: [["A2", "X2", "5", "50"], ["B2", "Y2", "6", "60"], ["C2", "Z2", "7", "70"]] })).rows;
+    assert.deepEqual(wo, [wideRows[0], ["A2", "01711", "X2", "5", "50", "n1"], ["B2", "01822", "Y2", "6", "60", "n2"], ["C2", "", "Z2", "7", "70", ""]]);
+    assert.deepEqual(tableOf(applyDraft(wideSlide, { rows: [sent[0], ["A3", "X3", "1", "1"]] })).rows[1], ["A3", "01711", "X3", "1", "1", "n1"], "repeated header not duplicated");
+
+    // duplicated insights panels collapse into one
+    const withPanel = applyInsights(bySource(deck, "docByMonth")[0], ["One"], theme);
+    const dup: Slide = { ...withPanel, elements: [...withPanel.elements, { ...insightsEls(withPanel)[0], id: "dup-panel", y: 10 }] };
+    assert.equal(insightsEls(dup).length, 2);
+    const fixed = applyInsights(dup, ["Two"], theme);
+    assert.equal(insightsEls(fixed).length, 1, "one insights panel left");
+    assert.equal(insightsEls(fixed)[0].text, "Key insights\n• Two");
+    assert.equal(insightsEls(applyInsights(dup, [], theme)).length, 0, "no bullets removes all panels");
 }
 
 console.log("presentation AI checks passed");

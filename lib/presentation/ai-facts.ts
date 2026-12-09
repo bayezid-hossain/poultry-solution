@@ -35,7 +35,7 @@ export const DATA_SOURCES = ["docByMonth", "targetVsAchievement", "areaVolume", 
 // Backend caps (trpc/routers/ai-presentation.ts)
 const CAP = {
     slides: 20, title: 200, categories: 40, category: 40, series: 8, seriesName: 60, values: 40,
-    rows: 31, cols: 12, cell: 120,
+    rows: 16, cols: 12, cell: 120,
     draftText: 3000, draftRows: 30, draftCols: 4, draftCell: 300,
     rewriteText: 3000, rewriteRows: 31, rewriteCols: 12, rewriteCell: 200,
     facts: 8000,
@@ -52,6 +52,9 @@ function keptColumns(rows: string[][]): number[] {
     const head = rows[0] ?? [];
     return Array.from({ length: width }, (_, i) => i).filter((i) => !PHONE_HEADER.test(head[i] ?? ""));
 }
+
+// Columns of a draft table that are sent (and mapped back by applyDraft): phone columns dropped, first 4.
+export const draftColumns = (rows: string[][]): number[] => keptColumns(rows).slice(0, CAP.draftCols);
 
 // Removes columns whose header looks like a phone number column (Mobile, Phone, ফোন).
 export function stripPhoneColumns(rows: string[][]): string[][] {
