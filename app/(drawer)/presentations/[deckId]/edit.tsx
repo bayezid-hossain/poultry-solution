@@ -4,6 +4,7 @@ import { ElementHandles } from "@/components/presentation/ElementHandles";
 import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
+import { clampPan, clampZoom, FIT_MS, zoomAbout } from "@/components/presentation/zoom";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ElementPatch, type Slide, type SlideElement } from "@/lib/presentation/model";
@@ -16,10 +17,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, Eye, EyeOff, Image as ImageIcon, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { Camera, Check, Eye, EyeOff, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
@@ -268,6 +271,126 @@ export default function SlideEditorScreen() {
         });
     }, [canvasFade]);
 
+    // Slide width at zoom 1: fit the canvas area (minus the handle padding) at 16:9.
+    const slideW = Math.max(120, Math.floor(Math.min(area.w - 2 * PAD, ((area.h - 2 * PAD) * 16) / 9)));
+    const slideH = (slideW * SLIDE_H) / SLIDE_W;
+
+    // Pinch zoom. zoom / tx / ty (UI thread) place the canvas: drawn at `zoom` times its fit size, its centre
+    // moved by (tx, ty) from the area's centre. A pinch changes only these (a transform, no re-render).
+    // When the fingers lift the zoom is committed: the canvas is laid out at slideW * zoom (sharp text, and
+    // ElementHandles' `scale` includes the zoom) inside a view scaled by 1 / zoom, which cancels the outer
+    // scale exactly, so at rest only the translation is left. The new layout width and its 1 / zoom arrive in
+    // the same React commit, so committing never moves anything on screen, however late it lands.
+    const zoom = useSharedValue(1);
+    const tx = useSharedValue(0);
+    const ty = useSharedValue(0);
+    const pinching = useSharedValue(false);
+    const panning = useSharedValue(false);
+    const lastScale = useSharedValue(1);
+    const lastX = useSharedValue(0);
+    const lastY = useSharedValue(0);
+    const zoomStyle = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: zoom.value }] }));
+
+    // The committed zoom belongs to one slide at one canvas size: another slide, a rotation or the sidebar
+    // folding shows the slide at fit again.
+    const viewKey = `${slideId}:${area.w}x${area.h}`;
+    const [committedZoom, setCommittedZoom] = useState({ key: viewKey, z: 1 });
+    const zc = committedZoom.key === viewKey ? committedZoom.z : 1;
+    useLayoutEffect(() => {
+        zoom.set(1);
+        tx.set(0);
+        ty.set(0);
+    }, [viewKey, zoom, tx, ty]);
+    const commitZoom = useCallback((z: number) => setCommittedZoom({ key: viewKey, z }), [viewKey]);
+
+    const toFit = useCallback(() => {
+        "worklet";
+        zoom.value = withTiming(1, { duration: FIT_MS }, (finished) => {
+            if (finished) scheduleOnRN(commitZoom, 1);
+        });
+        tx.value = withTiming(0, { duration: FIT_MS });
+        ty.value = withTiming(0, { duration: FIT_MS });
+    }, [zoom, tx, ty, commitZoom]);
+    const fit = useCallback(() => scheduleOnUI(toFit), [toFit]);
+
+    // Pinch and two-finger pan have both ended: commit the zoom (or settle back to fit when nearly there).
+    const settle = useCallback(() => {
+        "worklet";
+        if (pinching.value || panning.value) return;
+        if (zoom.value < 1.03) toFit();
+        else scheduleOnRN(commitZoom, zoom.value);
+    }, [pinching, panning, zoom, toFit, commitZoom]);
+
+    // Read by the double tap (a JS callback) without rebuilding the gestures on every edit.
+    const slideRef = useRef(slide);
+    useEffect(() => { slideRef.current = slide; });
+
+    const { viewGesture, zoomGestures } = useMemo(() => {
+        const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
+        const pinch = Gesture.Pinch()
+            .onStart((e) => {
+                pinching.value = true;
+                lastScale.value = e.scale;
+            })
+            .onUpdate((e) => {
+                const z0 = zoom.value, z1 = clampZoom(z0 * (e.scale / lastScale.value));
+                lastScale.value = e.scale;
+                const ratio = z1 / z0;
+                zoom.value = z1;
+                tx.value = clampPan(zoomAbout(tx.value, e.focalX - cx, ratio), z1, slideW, extra, area.w);
+                ty.value = clampPan(zoomAbout(ty.value, e.focalY - cy, ratio), z1, slideH, extra, area.h);
+            })
+            .onFinalize(() => {
+                if (!pinching.value) return;
+                pinching.value = false;
+                settle();
+            });
+        // Two fingers moving together (the centroid) pan the view; the pinch alone only zooms about its focal point.
+        const pan = Gesture.Pan()
+            .minPointers(2)
+            .averageTouches(true)
+            .onStart((e) => {
+                panning.value = true;
+                lastX.value = e.translationX;
+                lastY.value = e.translationY;
+            })
+            .onUpdate((e) => {
+                const z = zoom.value;
+                tx.value = clampPan(tx.value + e.translationX - lastX.value, z, slideW, extra, area.w);
+                ty.value = clampPan(ty.value + e.translationY - lastY.value, z, slideH, extra, area.h);
+                lastX.value = e.translationX;
+                lastY.value = e.translationY;
+            })
+            .onFinalize(() => {
+                if (!panning.value) return;
+                panning.value = false;
+                settle();
+            });
+
+        // Is (x, y) in the canvas area over an element that can be selected? Rotation-aware.
+        const hitsElement = (x: number, y: number) => {
+            const s = slideRef.current;
+            if (!s) return false;
+            const k = (slideW / SLIDE_W) * zoom.get();
+            const ux = SLIDE_W / 2 + (x - cx - tx.get()) / k, uy = SLIDE_H / 2 + (y - cy - ty.get()) / k;
+            return s.elements.some((el) => {
+                if (el.locked) return false;
+                const a = (-el.rotation * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+                const dx = ux - (el.x + el.w / 2), dy = uy - (el.y + el.h / 2);
+                return Math.abs(dx * cos - dy * sin) <= el.w / 2 && Math.abs(dx * sin + dy * cos) <= el.h / 2;
+            });
+        };
+        // Double tap on empty space (not on an element) goes back to fit.
+        const doubleTap = Gesture.Tap()
+            .runOnJS(true)
+            .numberOfTaps(2)
+            .maxDistance(20)
+            .onEnd((e, success) => {
+                if (success && !hitsElement(e.x, e.y)) fit();
+            });
+        return { viewGesture: Gesture.Race(Gesture.Simultaneous(pinch, pan), doubleTap), zoomGestures: [pinch, pan] };
+    }, [area.w, area.h, slideW, slideH, zoom, tx, ty, pinching, panning, lastScale, lastX, lastY, settle, fit]);
+
     // Portrait is requested before going back, so the sorter appears with the rotation already under way
     // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
     const scheme = useColorScheme();
@@ -295,11 +418,12 @@ export default function SlideEditorScreen() {
             el={el}
             scale={scale}
             origin={origin}
+            blocks={zoomGestures}
             cropMode={cropMode && el.kind === "image"}
             onChange={(p) => { if (slideId) queueMove(slideId, el.id, p); }}
             onCommit={() => { flushMove(); commit(); }}
         />
-    ), [cropMode, slideId, queueMove, flushMove, commit]);
+    ), [cropMode, slideId, queueMove, flushMove, commit, zoomGestures]);
 
     if (!gate.ready) return <Blank />;
 
@@ -318,8 +442,6 @@ export default function SlideEditorScreen() {
         );
     }
 
-    // Slide width: fit the canvas area (minus the handle padding) at 16:9.
-    const slideW = Math.max(120, Math.floor(Math.min(area.w - 2 * PAD, ((area.h - 2 * PAD) * 16) / 9)));
     const topZ = Math.max(0, ...slide.elements.map((e) => e.z)) + 1;
     const onDark = slide.type === "title" || slide.type === "section";
 
@@ -378,22 +500,41 @@ export default function SlideEditorScreen() {
                 {/* Slide sidebar */}
                 {!collapsed && committed && <SlideSidebar slides={committed.slides} current={i} theme={theme} onGo={go} onMove={onMoveSlide} />}
 
-                {/* Canvas */}
-                <Animated.View style={[{ flex: 1, alignItems: "center", justifyContent: "center" }, canvasStyle]} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-                    {area.w > 0 && (
-                        <SlideCanvas
-                            slide={slide}
-                            theme={theme}
-                            width={slideW}
-                            pad={PAD}
-                            selectedId={selectedId}
-                            onSelect={select}
-                            renderOverlay={renderOverlay}
-                        />
-                    )}
-                    {slide.hidden && <Text className="absolute top-2 text-xs text-muted-foreground">Hidden slide (skipped when presenting)</Text>}
-                    {busy && <ActivityIndicator style={{ position: "absolute", top: Math.max(insets.top, 8) + 4, right: 12 }} />}
-                </Animated.View>
+                {/* Canvas: two fingers zoom and pan it; the zoomed slide is clipped to this area. */}
+                <GestureDetector gesture={viewGesture}>
+                    <Animated.View style={[{ flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" }, canvasStyle]}
+                        onLayout={(e) => {
+                            const { width: w, height: h } = e.nativeEvent.layout;
+                            setArea((a) => (a.w === w && a.h === h ? a : { w, h }));
+                        }}>
+                        {area.w > 0 && (
+                            <Animated.View collapsable={false} style={zoomStyle}>
+                                <View collapsable={false} style={zc !== 1 ? { transform: [{ scale: 1 / zc }] } : undefined}>
+                                    <SlideCanvas
+                                        slide={slide}
+                                        theme={theme}
+                                        width={slideW * zc}
+                                        pad={PAD}
+                                        selectedId={selectedId}
+                                        onSelect={select}
+                                        renderOverlay={renderOverlay}
+                                    />
+                                </View>
+                            </Animated.View>
+                        )}
+                        {slide.hidden && <Text className="absolute top-2 text-xs text-muted-foreground">Hidden slide (skipped when presenting)</Text>}
+                        {busy && <ActivityIndicator style={{ position: "absolute", top: Math.max(insets.top, 8) + 4, right: 12 }} />}
+                        {zc !== 1 && (
+                            <View style={{ position: "absolute", right: 8, bottom: 8 }} className="flex-row items-center rounded-full border border-border bg-background/90 pl-3">
+                                <Text accessibilityLabel={`Zoom ${Math.round(zc * 100)} percent`} className="text-xs font-bold text-muted-foreground">{Math.round(zc * 100)}%</Text>
+                                <Pressable accessibilityLabel="Fit slide" accessibilityRole="button" onPress={fit} hitSlop={6}
+                                    className="w-9 h-9 items-center justify-center rounded-full active:bg-accent">
+                                    <Icon as={Maximize} size={18} className="text-foreground" />
+                                </Pressable>
+                            </View>
+                        )}
+                    </Animated.View>
+                </GestureDetector>
             </View>
 
             {/* Bottom: tools for the selection, or the add row */}

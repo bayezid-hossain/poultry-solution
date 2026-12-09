@@ -1,7 +1,7 @@
 import { applyCrop, MIN_SIZE, panCrop, resizeRect, rotateTo, type Crop, type ElementPatch, type Handle, type Rect, type SlideElement } from "@/lib/presentation/model";
 import { useMemo, useRef } from "react";
 import { View } from "react-native";
-import { Gesture, GestureDetector, type GestureUpdateEvent, type PanGestureHandlerEventPayload } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, type GestureType, type GestureUpdateEvent, type PanGestureHandlerEventPayload } from "react-native-gesture-handler";
 
 const HANDLES: Handle[] = ["tl", "t", "tr", "r", "br", "b", "bl", "l"];
 const POS: Record<Handle, [number, number]> = { tl: [0, 0], t: [0.5, 0], tr: [1, 0], r: [1, 0.5], br: [1, 1], b: [0.5, 1], bl: [0, 1], l: [0, 0.5] };
@@ -63,13 +63,19 @@ type Rot = {
     pointers: number;
 };
 
-export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin = 0 }: {
+const NO_GESTURES: GestureType[] = [];
+
+// `scale` is canvas px per slide unit as laid out, including the editor's committed zoom (the editor
+// re-renders the canvas at the zoomed width and leaves only a translation on screen), so finger deltas
+// divided by it are slide units at any zoom.
+export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin = 0, blocks = NO_GESTURES }: {
     el: SlideElement;
     scale: number;
     cropMode: boolean;
     onChange: (patch: ElementPatch) => void; // live preview
     onCommit: () => void;                    // gesture ended: push undo snapshot + save
     origin?: number;                         // px offset of the slide inside the overlay layer (SlideCanvas `pad`)
+    blocks?: GestureType[];                  // outer gestures (the editor's pinch zoom) that must wait while the rotate knob is held
 }) {
     const start = useRef<Start>({ rect: { x: el.x, y: el.y, w: el.w, h: el.h }, rotation: el.rotation });
     const centreRef = useRef<View>(null);
@@ -111,9 +117,12 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
         const imageCrop = cropMode && el.kind === "image";
 
         // All callbacks run on the JS thread (.runOnJS(true)) so they can use refs and plain closures.
+        // Move and resize are one-finger gestures: a second finger cancels them (the preview so far is
+        // committed) and leaves the two fingers to the editor's pinch zoom.
         const moveT = track();
         const move = Gesture.Pan()
             .runOnJS(true)
+            .maxPointers(1)
             .onBegin(() => { moveT.start(); begin(); })
             .onUpdate((e: GestureUpdateEvent<PanGestureHandlerEventPayload>) => {
                 const s = start.current;
@@ -140,6 +149,7 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
             return Gesture.Pan()
                 .runOnJS(true)
                 .hitSlop(14)
+                .maxPointers(1)
                 .onBegin(() => { t.start(); begin(); })
                 .onUpdate((e: GestureUpdateEvent<PanGestureHandlerEventPayload>) => {
                     const s = start.current;
@@ -160,12 +170,16 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
         // Absolute angle of the finger about the element centre. One finger snaps to 15 degrees; with a second
         // finger down the rotation is free. Pan reports the centroid of all pointers, so whenever the pointer
         // count changes we re-base (angle0 = current angle, base = rotation on screen) to avoid a jump.
+        // While the knob is held the editor's pinch waits (blocks), so the second finger rotates instead of zooming.
+        // The centre is measured in window coordinates; at rest the zoomed canvas carries only a translation
+        // (the zoom is committed into the layout), and measureInWindow includes transforms, so it stays exact.
         const rotT = track();
         const rotate = Gesture.Pan()
             .runOnJS(true)
             .hitSlop(14)
             .minPointers(1)
             .maxPointers(2)
+            .blocksExternalGesture(...blocks)
             .onBegin((e) => {
                 rotT.start();
                 begin();
@@ -197,7 +211,7 @@ export function ElementHandles({ el, scale, cropMode, onChange, onCommit, origin
         return { move, handles, rotate };
         // el.kind and el.id stand in for "a different element"; live values come from elRef/start.current.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [scale, cropMode, el.kind, flipH, flipV, el.id]);
+    }, [scale, cropMode, el.kind, flipH, flipV, el.id, blocks]);
 
     const W = el.w * scale, H = el.h * scale;
     const left = origin + el.x * scale, top = origin + el.y * scale;
