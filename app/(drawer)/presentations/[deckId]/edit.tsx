@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
 const PAD = 48;      // room around the slide for handles and the rotate knob (SlideCanvas `pad`)
-const RAIL = 72;     // left rail with the top-bar controls
+const RAIL = 72;     // right rail with the top-bar controls
 
 // Slide sidebar (PowerPoint-style list of all slides between the rail and the canvas).
 const SIDEBAR_W = 168;
@@ -58,12 +58,12 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
 }
 
 // The rails do not depend on the element being dragged, so they skip the re-render of every move.
-const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onMore, onToggleSlides }: {
-    top: number; canUndo: boolean; canRedo: boolean; collapsed: boolean;
+const ActionRail = memo(function ActionRail({ top, left, right, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onMore, onToggleSlides }: {
+    top: number; left: number; right: number; canUndo: boolean; canRedo: boolean; collapsed: boolean;
     onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void; onToggleSlides: () => void;
 }) {
     return (
-        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
+        <View style={{ width: RAIL + left + right, paddingTop: top, paddingLeft: left, paddingRight: right }} className="items-center gap-2 border-l border-border">
             <RailButton label="Done" icon={Check} onPress={onDone} />
             <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
             <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
@@ -490,13 +490,12 @@ export default function SlideEditorScreen() {
     const lockedCount = slide.elements.filter((e) => e.locked).length;
 
     return (
-        <View className="flex-1 bg-background" style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
+        <View className="flex-1 bg-background">
             <StatusBar hidden />
             <View className="flex-1 flex-row">
-                {/* Left rail: done, undo, redo, more */}
-                <LeftRail top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} collapsed={collapsed}
-                    onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} onToggleSlides={toggleSlides} />
-
+            {/* Sidebar + canvas + bottom toolbar; the action rail takes the right edge. */}
+            <View className="flex-1" style={{ paddingLeft: insets.left }}>
+            <View className="flex-1 flex-row">
                 {/* Slide sidebar */}
                 {!collapsed && committed && <SlideSidebar slides={committed.slides} current={i} theme={theme} onGo={go} onMove={onMoveSlide} />}
 
@@ -561,6 +560,12 @@ export default function SlideEditorScreen() {
                         <ToolButton label="Shape" icon={Shapes} onPress={addShape} />
                     </View>
                 )}
+            </View>
+            </View>
+
+            {/* Right rail: done, undo, redo, more, slides toggle */}
+            <ActionRail left={0} right={insets.right} top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} collapsed={collapsed}
+                onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} onToggleSlides={toggleSlides} />
             </View>
 
             <ActionSheet open={sheet === "image"} title="Add photo" onClose={closeSheet} actions={[
