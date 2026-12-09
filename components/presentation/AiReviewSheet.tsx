@@ -1,17 +1,24 @@
 // What AI suggests, before anything changes: one card per suggestion with a checkbox (on by default) and the
 // text to edit, a small table (read-only, or tap a cell to fix it for a table read from a photo), or the
-// generated image. Apply changes the slides (one undo step);
-// Discard changes nothing.
+// generated image, or a slide preview (infographic). A voice answer starts with what was heard: it can be corrected
+// and structured again. Apply changes the slides (one undo step); Discard changes nothing.
 import { Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { Square, SquareCheck } from "lucide-react-native";
+import { SlideCanvas } from "@/components/presentation/SlideCanvas";
+import type { Slide } from "@/lib/presentation/model";
+import type { Theme } from "@/lib/presentation/themes";
+import { RefreshCw, Square, SquareCheck } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from "react-native";
 
 // editableRows: cells can be corrected before applying (one text field at a time, for weak phones).
 // note: a short warning under the title.
-export type ReviewItem = { id: string; title: string; text?: string; rows?: string[][]; imageUri?: string; editableRows?: boolean; note?: string };
+// slide + theme: a preview of a new slide. choice: a small either/or for how to apply (e.g. replace or add).
+export type ReviewItem = {
+    id: string; title: string; text?: string; rows?: string[][]; imageUri?: string; editableRows?: boolean; note?: string;
+    slide?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
+};
 
 const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the rest is counted
 const MAX_EDIT_ROWS = 40;   // a table read from a photo: more rows to check
@@ -54,17 +61,21 @@ function RowsPreview({ rows, onEdit }: { rows: string[][]; onEdit?: (r: number, 
     );
 }
 
-export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadingLabel = "Writing…", title = "AI suggestions", items, onApply, onClose }: {
+export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadingLabel = "Writing…", title = "AI suggestions", items, transcript, onRestructure, onApply, onClose }: {
     open: boolean; loading: boolean; loadingLabel?: string; title?: string; items: ReviewItem[];
+    transcript?: string; onRestructure?: (text: string) => void;
     onApply: (selected: ReviewItem[]) => void; onClose: () => void;
 }) {
     const [edited, setEdited] = useState<ReviewItem[]>(items);
     const [off, setOff] = useState<Set<string>>(() => new Set());
+    const [heard, setHeard] = useState(transcript ?? "");
+    const [previewW, setPreviewW] = useState(0);
     useEffect(() => {
         if (!open) return;
         setEdited(items);
         setOff(new Set());
     }, [open, items]);
+    useEffect(() => { if (open) setHeard(transcript ?? ""); }, [open, transcript]);
 
     const toggle = (id: string) => setOff((s) => {
         const n = new Set(s);
@@ -75,6 +86,7 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
     const setText = (id: string, text: string) => setEdited((list) => list.map((it) => (it.id === id ? { ...it, text } : it)));
     const setCell = (id: string, r: number, c: number, text: string) => setEdited((list) => list.map((it) => (it.id !== id || !it.rows ? it
         : { ...it, rows: it.rows.map((row, i) => (i !== r ? row : row.map((v, j) => (j === c ? text : v)))) })));
+    const setChoice = (id: string, value: string) => setEdited((list) => list.map((it) => (it.id === id && it.choice ? { ...it, choice: { ...it.choice, value } } : it)));
     const selected = edited.filter((it) => !off.has(it.id) && (it.text == null || it.text.trim() !== ""));
 
     return (
@@ -86,6 +98,20 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                 </View>
             ) : (
                 <ScrollView className="flex-1" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, gap: 10, paddingBottom: 12 }}>
+                    {transcript != null && (
+                        <View className="rounded-2xl border border-border/50 bg-muted/30 p-3 gap-2">
+                            <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">What you said</Text>
+                            <TextInput value={heard} onChangeText={setHeard} multiline textAlignVertical="top" accessibilityLabel="What you said"
+                                className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
+                            {onRestructure ? (
+                                <Pressable accessibilityRole="button" disabled={!heard.trim() || heard.trim() === transcript.trim()} onPress={() => onRestructure(heard)}
+                                    className={`flex-row items-center justify-center gap-2 h-10 rounded-xl border border-primary/40 active:opacity-80 ${!heard.trim() || heard.trim() === transcript.trim() ? "opacity-40" : ""}`}>
+                                    <Icon as={RefreshCw} size={16} className="text-primary" />
+                                    <Text className="text-xs font-bold text-primary uppercase tracking-wider">Structure again</Text>
+                                </Pressable>
+                            ) : null}
+                        </View>
+                    )}
                     {edited.map((it) => {
                         const on = !off.has(it.id);
                         return (
@@ -105,7 +131,26 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                         className={`rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground ${on ? "" : "opacity-50"}`}
                                     />
                                 )}
+                                {it.choice && (
+                                    <View className="flex-row gap-2">
+                                        {it.choice.options.map((o) => {
+                                            const active = it.choice!.value === o.key;
+                                            return (
+                                                <Pressable key={o.key} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => setChoice(it.id, o.key)}
+                                                    className={`px-3 h-8 rounded-full items-center justify-center border ${active ? "bg-primary border-primary" : "bg-background border-border"} active:opacity-80`}>
+                                                    <Text className={`text-xs font-semibold ${active ? "text-primary-foreground" : "text-foreground"}`}>{o.label}</Text>
+                                                </Pressable>
+                                            );
+                                        })}
+                                    </View>
+                                )}
                                 {it.note ? <Text className="text-xs text-muted-foreground">{it.note}</Text> : null}
+                                {it.slide && it.theme && (
+                                    <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }}
+                                        className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel="Slide preview">
+                                        {previewW > 0 ? <SlideCanvas slide={it.slide} theme={it.theme} width={previewW - 2} thumbnail /> : <View style={{ aspectRatio: 16 / 9 }} />}
+                                    </View>
+                                )}
                                 {it.rows && <View className={on ? "" : "opacity-50"}>
                                     <RowsPreview rows={it.rows} onEdit={it.editableRows && on ? (r, c, t) => setCell(it.id, r, c, t) : undefined} />
                                 </View>}

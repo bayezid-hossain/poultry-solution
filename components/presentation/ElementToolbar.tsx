@@ -128,6 +128,10 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         </>
     );
 
+    // An infographic icon is coloured by its line colour (style.color), not a fill.
+    const isIcon = el.kind === "shape" && el.shape === "icon";
+    const colourProp: "color" | "fill" = el.kind === "shape" && !isIcon ? "fill" : "color";
+
     let tools: React.ReactNode = null;
     if (el.kind === "text") {
         const size = el.style.fontSize ?? 18;
@@ -188,7 +192,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         tools = (
             <>
                 {el.shape === "roundRect" && onAddPhoto && <ToolButton label="Photo" icon={ImageIcon} onPress={onAddPhoto} />}
-                <ToolButton label="Fill" icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
+                <ToolButton label={isIcon ? "Colour" : "Fill"} icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
             </>
         );
     } else if (el.kind === "chart") {
@@ -242,9 +246,9 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             {(el.kind === "text" || el.kind === "shape") && colours && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 10, paddingVertical: 6 }}>
                     {swatches.map((c) => {
-                        const current = ((el.kind === "shape" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
+                        const current = ((colourProp === "fill" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
                         return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(el.kind === "shape" ? "fill" : "color", c)}
+                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(colourProp, c)}
                                 style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
                         );
                     })}

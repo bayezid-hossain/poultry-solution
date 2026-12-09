@@ -6,6 +6,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import type { trpc } from "../trpc";
 import type { DraftPayload, InsightSlide } from "./ai-facts";
+import type { Infographic, InfographicLayout } from "./infographic-layouts";
 import { expoFiles } from "./expo-files";
 import { newId } from "./model";
 import type { ImportedPhoto } from "./photos";
@@ -20,11 +21,15 @@ export type RewriteRequest = { mode: RewriteMode; instruction?: string; text?: s
 // Results, typed here: the app's typecheck cannot resolve the backend's own imports (its "@/" alias points at
 // this app), so parts of the router's inferred outputs come through as `any`. Inputs are checked by the router type.
 // `vision` is missing on a server without "table from photo" (older backend): treated as not limited here.
-export type AiQuota = { text: { used: number; limit: number }; image: { used: number; limit: number }; vision?: { used: number; limit: number } };
+// `voice` is missing on a server without voice to slide.
+export type AiQuota = { text: { used: number; limit: number }; image: { used: number; limit: number }; vision?: { used: number; limit: number }; voice?: { used: number; limit: number } };
 export type InsightsResult = { slides: { slideId: string; bullets: { text: string; numbers: string[] }[] }[] };
 export type DraftResult = { slides: { slideId: string; text?: string; rows?: string[][] }[] };
 export type RewriteResult = { text?: string; rows?: string[][] };
 export type PhotoTableResult = { rows: string[][] };
+export type VoiceLang = AiLang | "auto";
+// bullets -> { text } ("• " lines); rows -> { rows } (header first, exactly the given headers when sent); pairs -> { rows } ([problem, solution], no header).
+export type VoiceResult = { text?: string; rows?: string[][] };
 
 export const AI_MESSAGES = {
     network: "AI needs internet.",
@@ -32,17 +37,26 @@ export const AI_MESSAGES = {
     busy: "AI is busy right now. Try again later.",
     badImage: "This photo can't be read. Try a clearer JPEG or PNG.",
     tooLarge: "This photo is too large.",
+    sharedLimit: "Today's shared AI limit is used up. Try again tomorrow.",
+    badAudio: "This recording can't be read. Try again.",
+    audioTooLarge: "This recording is too long. Keep it under a minute.",
+    nothingHeard: "Nothing was heard. Speak close to the phone and try again.",
 } as const;
 
 // TRPCClientError: a server error carries `data` (or `shape`) with the tRPC code; a failed fetch has neither
 // and its message / cause is the fetch error ("Network request failed" on React Native).
-// `kind` "vision": a photo was sent, so AI_TOO_LARGE is about the photo (text requests keep the busy message).
-export function aiErrorMessage(e: unknown, kind?: "text" | "image" | "vision"): string {
+// `kind` "vision" / "voice": a photo / recording was sent, so AI_TOO_LARGE is about it (text requests keep the busy message).
+// AI_SHARED_LIMIT: the shared daily cap of the AI provider (all officers), not this officer's own uses.
+export function aiErrorMessage(e: unknown, kind?: "text" | "image" | "vision" | "voice"): string {
     const err = e as { message?: unknown; data?: { code?: string } | null; shape?: { data?: { code?: string } } | null; cause?: unknown; name?: string } | null;
     const message = String(err?.message ?? "");
     const code = err?.data?.code ?? err?.shape?.data?.code;
+    if (message === "AI_SHARED_LIMIT") return AI_MESSAGES.sharedLimit;
     if (message === "AI_LIMIT" || code === "TOO_MANY_REQUESTS") return AI_MESSAGES.limit;
     if (message === "AI_BAD_IMAGE") return AI_MESSAGES.badImage;
+    if (message === "AI_BAD_AUDIO") return AI_MESSAGES.badAudio;
+    if (message === "AI_NOTHING_HEARD") return AI_MESSAGES.nothingHeard;
+    if ((message === "AI_TOO_LARGE" || message === "VOICE_TOO_LARGE") && kind === "voice") return AI_MESSAGES.audioTooLarge;
     if (message === "AI_TOO_LARGE" && kind === "vision") return AI_MESSAGES.tooLarge;
     if (!err?.data && !err?.shape) {
         const cause = String((err?.cause as { message?: unknown } | undefined)?.message ?? "");
@@ -90,6 +104,20 @@ export const runRewrite = (utils: AiUtils, input: RewriteRequest, l: AiLang): Pr
 export function runTableFromPhoto(utils: AiUtils, imageBase64: string, l: AiLang, headers?: string[]): Promise<PhotoTableResult> {
     const h = headers?.slice(0, 12).map((x) => x.trim().slice(0, 60));
     return api(utils).tableFromPhoto.mutate({ imageBase64, lang: l, hint: h?.length && h.some(Boolean) ? { headers: h } : undefined }) as Promise<PhotoTableResult>;
+}
+
+// Voice to slide, step 1: an m4a recording (base64, at most VOICE_MAX_CHARS) to text.
+export const runTranscribe = (utils: AiUtils, audioBase64: string, l: VoiceLang, durationMs?: number): Promise<{ text: string }> =>
+    api(utils).transcribe.mutate({ audioBase64, mime: "audio/mp4", lang: l, durationMs: durationMs != null ? Math.round(durationMs) : undefined }) as Promise<{ text: string }>;
+
+// Voice to slide, step 2: the (edited) transcript to bullets, table rows (with the table's headers) or pairs.
+export function runVoiceToContent(utils: AiUtils, transcript: string, target: "bullets" | "rows" | "pairs", l: VoiceLang, headers?: string[]): Promise<VoiceResult> {
+    return api(utils).voiceToContent.mutate({ transcript: transcript.slice(0, 4000), target, lang: l, headers: target === "rows" && headers?.length ? headers : undefined }) as Promise<VoiceResult>;
+}
+
+// An infographic slide's content (see infographic-layouts.ts). No layout: the model picks one.
+export function runInfographic(utils: AiUtils, topic: string, l: AiLang, layout?: InfographicLayout, context?: string): Promise<Infographic> {
+    return api(utils).infographic.mutate({ topic: topic.trim().slice(0, 200), lang: l, layout, context: context?.trim() ? context.trim().slice(0, 1500) : undefined }) as Promise<Infographic>;
 }
 
 // The use was taken on the server: refresh the "N left today" line next time a sheet opens.

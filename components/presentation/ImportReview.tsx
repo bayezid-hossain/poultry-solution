@@ -6,10 +6,11 @@ import { AppModal } from "@/components/ui/app-modal";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
-import { monthLabel } from "@/lib/presentation/model";
+import { LOGO_URI } from "@/lib/presentation/layouts";
+import { monthLabel, SLIDE_H, SLIDE_W } from "@/lib/presentation/model";
 import type { ImportResult } from "@/lib/presentation/pptx-import";
 import { getTheme } from "@/lib/presentation/themes";
-import { AlertTriangle, RefreshCw, X } from "lucide-react-native";
+import { AlertTriangle, RefreshCw, Table2, X } from "lucide-react-native";
 import { memo, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -116,6 +117,10 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
     );
 }
 
+// A picture big enough to hold a table (not a logo or an icon): at least 8% of the slide.
+const hasPictures = (slide: ImportResult["deck"]["slides"][number]) =>
+    slide.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI && e.w * e.h >= 0.08 * SLIDE_W * SLIDE_H);
+
 const Separator = () => <View className="h-3" />;
 
 const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, recognised, on, onToggle, disabled }: {
@@ -143,6 +148,12 @@ const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, r
                     </View>
                     <Switch value={on} onValueChange={() => onToggle(index)} disabled={disabled} trackColor={{ false: "#9CA3AF", true: PRIMARY }} thumbColor="#FFFFFF" />
                 </Pressable>
+            )}
+            {(!recognised || !on) && hasPictures(slide) && (
+                <View className="flex-row gap-2 rounded-xl bg-muted/40 px-3 py-2">
+                    <Icon as={Table2} size={14} className="text-muted-foreground mt-0.5" />
+                    <Text variant="muted" className="flex-1 text-[11px] leading-4">Has pictures — select one in the editor and use AI → Convert to table if it shows a table.</Text>
+                </View>
             )}
             {skipped.length > 0 && (
                 <View className="flex-row gap-2 rounded-xl bg-amber-500/10 px-3 py-2">

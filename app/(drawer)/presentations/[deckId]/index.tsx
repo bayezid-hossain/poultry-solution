@@ -1,5 +1,5 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
-import { deckJob, photoTableJob } from "@/components/presentation/ai-jobs";
+import { deckJob, infographicJob, photoTableJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
@@ -21,7 +21,7 @@ import { useDeck } from "@/lib/presentation/use-deck";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
-    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Camera, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
+    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Camera, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, LayoutDashboard, MoreHorizontal, Pencil, Play, Plus,
     Palette, RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
@@ -248,6 +248,10 @@ export default function SlideSorterScreen() {
         { label: "Table from photo", description: "AI reads a photo of a register or list", icon: Camera, onPress: () => {
             const at = addAt ?? deck.slides.length;
             ai.start(photoTableJob({ utils: ai.utils, theme, commit, at }));
+        } },
+        { label: "Make an infographic", description: "AI designs a one-slide infographic on a topic", icon: LayoutDashboard, onPress: () => {
+            const at = addAt ?? deck.slides.length;
+            ai.start(infographicJob({ utils: ai.utils, deck, theme, commit, at }));
         } },
         { label: "Chart + table", icon: BarChart3, onPress: () => insert("chartTable") },
         { label: "Photos: 1", icon: ImageIcon, onPress: () => insert("photos1") },
