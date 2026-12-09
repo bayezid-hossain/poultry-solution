@@ -174,7 +174,9 @@ const chartClassic: Variant["build"] = (i) => {
 const chartLeft: Variant["build"] = (i) => {
     const t = i.one("table"), kpi = i.one("kpi"), ins = i.one("insights");
     const cw = 680, cx = LEFT + cw + GAP, colW = RIGHT - cx;
-    let y = TOP;
+    // the column is centred on the chart when it is short (no insights panel to fill it)
+    const colH = (kpi ? 80 : 0) + (t ? Math.min(BOTTOM - TOP - (kpi ? 80 : 0), 44 * rowsOf(t)) : 0);
+    let y = ins ? TOP : Math.max(TOP, Math.round(TOP + (BOTTOM - TOP - colH) / 2));
     const kpiR = kpi ? R(cx, y, colW, 64) : undefined;
     if (kpiR) y += kpiR.h + 16;
     const tr = t ? R(cx, y, colW, Math.min(BOTTOM - y - (ins ? 140 : 0), 44 * rowsOf(t))) : undefined;
@@ -317,7 +319,7 @@ const VARIANTS: Record<string, Variant> = {
     },
 
     section: { name: "Classic", build: sectionVariant({ logo: R(90, 64, 100, 110), dot: R(90, 222, 24, 24), title: R(90, 260, 740, 200), panel: R(850, 150, 360, 420), align: "left" }) },
-    sectionCentered: { name: "Centred", build: sectionVariant({ logo: R(590, 64, 100, 110), dot: R(628, 222, 24, 24), title: R(190, 280, 900, 180), panel: R(140, 250, 1000, 240), align: "center" }) },
+    sectionCentered: { name: "Centred", build: sectionVariant({ logo: R(590, 64, 100, 110), dot: R(628, 210, 24, 24), title: R(190, 290, 900, 110), panel: R(140, 256, 1000, 180), align: "center" }) },
     sectionBand: { name: "Band", build: sectionVariant({ logo: R(64, 56, 100, 110), dot: R(540, 222, 24, 24), title: R(540, 260, 680, 200), panel: R(0, 0, 480, SLIDE_H), align: "left" }) },
 
     text: { name: "Classic", build: textVariant({ title: HEADER, titleSize: 30, body: R(64, 140, 1152, 540) }) },
