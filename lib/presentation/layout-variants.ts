@@ -114,7 +114,6 @@ function plan(i: Info, entries: [string, Place | undefined][], decos: SlideEleme
     }
     return { places, decos };
 }
-const left = { align: "left" as const }, center = { align: "center" as const };
 
 // ---- title slide (title background)
 
