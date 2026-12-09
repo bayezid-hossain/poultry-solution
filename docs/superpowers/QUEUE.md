@@ -2,12 +2,11 @@
 
 Updated 2026-12-09. Never merge, deploy, release or touch the production DB without asking the user.
 
-## In progress (agents started 2026-12-09)
-1. **Review of AI tasks 1-4** (backend PR #129 `feat/presentation-ai` in feed-reminder-up; app commit 957f89f on `feat/presentation-ai`). Fix findings after it reports.
-2. **AI tasks 5-6** (app UI: ai-client, AiSheet, AiReviewSheet, ✨ entry points). If not committed, re-dispatch from plan `docs/superpowers/plans/2026-12-09-presentation-ai-text-images.md`.
+## Done
+- AI sub-project 1 (text + images): app PR #17 (stacked on #16), backend PR new-hope#129 (+ #128). Deployed to the DEMO project only from branch demo/presentation-ai (= #129 + #128). Tested on the Pixel 2026-12-09.
 
 ## Next, in order
-3. **AI task 7:** deploy PR #129 to the demo server only (ask first), test on the Pixel, changelog, app PR. Production: backup then `scripts/ddl-ai-usage.js` (ask first).
+3. **Before releasing AI to production (ask first):** backup prod DB, create `ai_usage` table (`scripts/ddl-ai-usage.js`), add GROQ/CLOUDFLARE env vars to the production Vercel project (other account), merge #128/#129.
 4. **Import PowerPoint:** spec `docs/superpowers/specs/2026-12-09-presentation-pptx-import-design.md` → write plan → implement (needs expo-document-picker + new dev build).
 5. **AI infographics** (sub-project 2): brainstorm → spec → plan → build.
 6. **Voice to slide** (Whisper, sub-project 3).
