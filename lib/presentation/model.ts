@@ -47,7 +47,12 @@ export type Slide = {
     transition: "none" | "fade" | "push";
     elements: SlideElement[];
     hidden?: boolean;
+    background?: string;        // "#RRGGBB" slide colour (imported slides); missing = the theme's colour for the type
 };
+
+// The slide's background colour: its own (imported slides) or the theme's for its type.
+export const slideBackground = (s: Pick<Slide, "type" | "background">, theme: { background: string; titleBackground: string }) =>
+    s.background ?? (s.type === "title" || s.type === "section" ? theme.titleBackground : theme.background);
 
 export type Deck = {
     id: string;
