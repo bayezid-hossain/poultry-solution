@@ -1,5 +1,7 @@
 import { AnimatedReveal, type RevealState } from "@/components/presentation/AnimatedReveal";
 import { ChartView } from "@/components/presentation/ChartView";
+import { ICON_PATHS } from "@/lib/presentation/infographic-icons";
+import { isIconName } from "@/lib/presentation/infographic-layouts";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
 import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
@@ -7,6 +9,7 @@ import type { Theme } from "@/lib/presentation/themes";
 import { Image } from "expo-image";
 import { memo, useMemo, type ReactNode } from "react";
 import { Pressable, Text, View, type TextStyle } from "react-native";
+import Svg, { Path } from "react-native-svg";
 
 const LOGO = require("@/assets/presentation/new-hope-logo.png");
 const PT_TO_UNITS = SLIDE_H / 540; // 540 pt per slide height
@@ -113,12 +116,23 @@ export function runStyle(r: TextRun): TextStyle {
     return s;
 }
 
+// An infographic icon: lucide's stroked paths on a 24 x 24 grid, scaled to the box (the export draws the same paths).
+function IconGlyph({ name, color }: { name?: string; color: string }) {
+    const paths = ICON_PATHS[isIconName(name) ? name : "lightbulb"];
+    return (
+        <Svg width="100%" height="100%" viewBox="0 0 24 24" preserveAspectRatio="none">
+            {paths.map((d, i) => <Path key={i} d={d} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />)}
+        </Svg>
+    );
+}
+
 const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: { el: SlideElement; theme: Theme; scale: number; thumbnail: boolean }) {
     const px = (pt?: number) => (pt ?? 18) * PT_TO_UNITS * scale;
     switch (el.kind) {
         case "text":
             return (
-                <View style={{ flex: 1, backgroundColor: el.style.fill, borderRadius: (el.style.radius ?? 0) * scale, padding: 6 * scale }}>
+                // Filled text (cards, pills) is centred vertically, as in PowerPoint.
+                <View style={{ flex: 1, backgroundColor: el.style.fill, borderRadius: (el.style.radius ?? 0) * scale, padding: 6 * scale, justifyContent: el.style.fill ? "center" : "flex-start" }}>
                     <Text style={{ fontSize: px(el.style.fontSize), fontWeight: el.style.bold ? "700" : "400", fontStyle: el.style.italic ? "italic" : "normal", color: el.style.color ?? theme.bodyColor, textAlign: el.style.align ?? "left" }}>
                         {el.runs?.length ? <RichRuns el={el} /> : el.style.bullets ? el.text.split("\n").map((l) => `• ${l}`).join("\n") : el.text}
                     </Text>
@@ -142,6 +156,7 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
             );
         }
         case "shape":
+            if (el.shape === "icon") return <IconGlyph name={el.icon} color={el.style.color ?? theme.accent} />;
             if (el.shape === "line") {
                 const color = el.style.borderColor ?? el.style.fill ?? theme.accent;
                 return <View style={{ flex: 1, justifyContent: "center" }}><View style={{ height: Math.max(1, 2 * scale), backgroundColor: color }} /></View>;

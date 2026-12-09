@@ -48,7 +48,8 @@ export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
 export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
-export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" };
+// shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
+export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
 
 export type SlideType = "title" | "contents" | "section" | "text" | "table" | "chart" | "chartTable" | "photos" | "image" | "custom";

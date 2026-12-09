@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { applyInsights } from "../lib/presentation/ai-apply";
+import { infographicSlide } from "../lib/presentation/infographic-layouts";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { buildDeck } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
+import { SAMPLE_INFOGRAPHICS } from "./infographic-samples";
 
 const row = (monthNumber: number, chicksIn: number, feedConsumption: number, fcr: number, averagePrice: number) =>
     ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption, survivalRate: 93.5, epi: 333, fcr, averagePrice, totalRevenue: 0 });
@@ -48,6 +50,10 @@ const deck = buildDeck({
         "Nov placed only 1200 Pcs against a 40000 target",
     ], getTheme("newhope"));
     console.log("insights panel on slide", di + 1);
+
+    // an AI infographic (cycle: shapes, icons as custom geometry, card text) after the insights slide
+    deck.slides.splice(di + 1, 0, infographicSlide(SAMPLE_INFOGRAPHICS[0], getTheme("newhope")));
+    console.log("infographic on slide", di + 2);
 
     const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);
