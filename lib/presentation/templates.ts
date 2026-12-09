@@ -240,6 +240,28 @@ export function buildDeck(p: { month: string; officerName: string; department: s
     return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme), p.auto) };
 }
 
+// The report a slide shows: its generator, or the report an imported slide was recognised as.
+export const reportSourceOf = (s: Slide): string | undefined => s.source ?? s.reportSource;
+
+// "Update from my data" on one slide: every slide of that report (e.g. a table and its "(continued)" slides,
+// or a copy the officer made) is replaced by ONE fresh set built from `auto` for the deck's own month and DOC
+// targets, placed where the first of them was. Same rule as carryOver: the first one's `hidden` flag applies
+// to the whole set. Fresh slides use the deck's current theme. Other slides are untouched.
+// Returns the deck unchanged when the source is not a report.
+export function refreshSource(deck: Deck, source: string, auto: AutoData): Deck {
+    const fresh = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId))[source];
+    if (!fresh || !deck.slides.some((s) => reportSourceOf(s) === source)) return deck;
+    const slides: Slide[] = [];
+    let placed = false;
+    for (const s of deck.slides) {
+        if (reportSourceOf(s) !== source) { slides.push(s); continue; }
+        if (placed) continue;
+        slides.push(...fresh.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+        placed = true;
+    }
+    return { ...deck, slides, updatedAt: new Date().toISOString() };
+}
+
 // New month from an existing deck: automatic slides are regenerated in place (same order),
 // manual slides (no `source`) are copied with new ids and last month's label ("November - 2026")
 // replaced by the new one; the title slide is copied the same way so the officer's edits survive.

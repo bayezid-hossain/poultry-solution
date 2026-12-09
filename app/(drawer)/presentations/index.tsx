@@ -170,18 +170,26 @@ export default function PresentationsScreen() {
         setReview(null);
     };
 
-    const createFromImport = async ({ month: m, update }: { month: string; update: Set<number> }) => {
+    const createFromImport = async ({ month: m, updateReports: wantUpdate }: { month: string; updateReports: boolean }) => {
         if (!review || importCreating) return;
         setImportCreating(true);
         try {
-            // Report data only when a slide is rebuilt from it.
+            // Report data only when report slides are rebuilt from it.
             let auto: AutoData = EMPTY_AUTO;
-            if (update.size) {
+            let updateReports = wantUpdate;
+            if (updateReports) {
                 const orgId = membership?.orgId;
-                if (!orgId) {
+                if (!orgId && (membership?.status === "NO_ORG" || membership?.status === "PENDING" || membership?.status === "REJECTED")) {
+                    // No organization: the import still works, report slides stay as imported.
+                    updateReports = false;
+                    toast(noOrgMessage(membership));
+                } else if (!orgId) {
                     toast.error(noOrgMessage(membership));
                     return;
                 }
+            }
+            if (updateReports) {
+                const orgId = membership!.orgId!;
                 try {
                     auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName };
                 } catch (e) {
@@ -190,7 +198,7 @@ export default function PresentationsScreen() {
                     return;
                 }
             }
-            const deck = applyImportChoices(review.result, { month: m, update, auto });
+            const deck = applyImportChoices(review.result, { month: m, updateReports, auto });
             await store.save(deck);
             // Pictures of slides that were rebuilt from data are not used by the new deck.
             const used = new Set(deck.slides.flatMap((s) => s.elements.map((e) => (e.kind === "image" ? e.uri : ""))));

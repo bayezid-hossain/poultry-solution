@@ -58,6 +58,7 @@ export type Slide = {
     type: SlideType;
     layoutId: string;
     source?: string;            // generator key for automatic slides
+    reportSource?: string;      // an imported slide recognised as this report but kept as imported ("Update from my data" rebuilds it)
     title?: string;             // used by the contents slide
     transition: Transition;
     elements: SlideElement[];

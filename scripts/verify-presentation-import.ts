@@ -8,7 +8,7 @@ import { applyImportChoices, defaultImportMonth, nextMonth } from "../lib/presen
 import type { ChartElement, Deck, ImageElement, TableElement, TextElement } from "../lib/presentation/model";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { decodeBase64, detectMonth, imageSize, importErrorCode, importPptx, recogniseSource, type SaveMedia } from "../lib/presentation/pptx-import";
-import { buildDeck, type AutoData } from "../lib/presentation/templates";
+import { buildDeck, refreshSource, reportSourceOf, type AutoData } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
 
 const REFERENCE = "Nafi-Ul-Habib_Nov_2026.pptx";
@@ -109,18 +109,47 @@ const autoFor = (jan: number): AutoData => ({
     assert.equal(r.report.every((x) => x.skipped.length === 0), true, `nothing skipped in our own file: ${JSON.stringify(r.report.filter((x) => x.skipped.length))}`);
 
     // ---- 4. apply choices
-    const update = new Set(r.report.filter((x) => x.recognisedSource).map((x) => x.slideIndex));
-    const next = applyImportChoices(r, { month: "2026-12", update, auto: autoFor(11111) });
+    const next = applyImportChoices(r, { month: "2026-12", updateReports: true, auto: autoFor(11111) });
     assert.equal(next.month, "2026-12");
     const nd = next.slides.find((s) => s.source === "docByMonth")!;
     assert.equal(nd.elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 11111, "regenerated from the new data");
     assert.ok(next.slides.some((s) => s.title === "Targets December - 2026"), "manual slides relabelled to the new month");
     assert.equal(next.slides.filter((s) => s.source === "runningStock").length, deck.slides.filter((s) => s.source === "runningStock").length);
-    const kept = applyImportChoices(r, { month: "2026-12", update: new Set() });
+    const kept = applyImportChoices(r, { month: "2026-12", updateReports: false });
     assert.equal(kept.slides.length, r.deck.slides.length);
-    assert.ok(kept.slides.every((s) => !s.source), "switches off: slides stay as imported");
+    assert.ok(kept.slides.every((s) => !s.source), "switch off: slides stay as imported");
     assert.equal(kept.slides[di].elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 37300);
     assert.equal(kept.slides[0].background, theme.titleBackground, "background survives the copy");
+    kept.slides.forEach((s, i) => assert.equal(s.reportSource, r.report[i].recognisedSource, `kept slide ${i + 1} remembers its report`));
+    assert.ok(next.slides.every((s) => !s.reportSource), "switch on: rebuilt slides are plain report slides");
+
+    // ---- 4b. "Update from my data" on one slide (refreshSource)
+    const kd = { ...kept, slides: kept.slides.map((s) => (s.reportSource === "runningStock" ? { ...s, hidden: true } : s)) };
+    const one = refreshSource(kd, "docByMonth", autoFor(22222));
+    const oneDoc = one.slides.filter((s) => reportSourceOf(s) === "docByMonth");
+    assert.equal(oneDoc.length, 1);
+    assert.equal(oneDoc[0].source, "docByMonth", "rebuilt slide is a report slide");
+    assert.equal(oneDoc[0].elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 22222, "rebuilt from the new data");
+    assert.equal(one.slides.findIndex((s) => reportSourceOf(s) === "docByMonth"), di, "same position");
+    kd.slides.forEach((s, i) => { if (reportSourceOf(s) !== "docByMonth") assert.equal(one.slides[i], s, `slide ${i + 1} untouched`); });
+    assert.equal(one.slides.length, kd.slides.length);
+    // a report spread over continuation slides: all of them replaced by one fresh set, hidden flag kept
+    const rsFirst = kd.slides.findIndex((s) => s.reportSource === "runningStock");
+    const rs = refreshSource(kd, "runningStock", autoFor(22222));
+    const rsSlides = rs.slides.filter((s) => reportSourceOf(s) === "runningStock");
+    assert.ok(rsSlides.length >= 1 && rsSlides.every((s) => s.source === "runningStock" && s.hidden), "fresh set, hidden like the first");
+    assert.equal(rs.slides.findIndex((s) => reportSourceOf(s) === "runningStock"), rsFirst);
+    assert.deepEqual(rs.slides.slice(0, rsFirst), kd.slides.slice(0, rsFirst), "slides before untouched");
+    // not a report, or no slide of it: unchanged
+    assert.equal(refreshSource(kd, "nope", autoFor(1)), kd);
+    assert.equal(refreshSource({ ...kd, slides: kd.slides.filter((s) => reportSourceOf(s) !== "fcrByMonth") }, "fcrByMonth", autoFor(1)).slides.length, kd.slides.length - kd.slides.filter((s) => reportSourceOf(s) === "fcrByMonth").length);
+    // a generated deck (slides with `source`) updates the same way, with the deck's own DOC targets
+    const gen = buildDeck({ month: "2026-11", officerName: "T", department: "D", themeId: "corporate", targets: { "2026-01": 40000 }, auto: autoFor(37300) });
+    const g2 = refreshSource(gen, "docByMonth", autoFor(30000));
+    const gChart = g2.slides.find((s) => s.source === "docByMonth")!.elements.find((e): e is ChartElement => e.kind === "chart")!;
+    assert.equal(gChart.series[0].values[0], 30000);
+    assert.equal(gChart.series[1].values[0], 40000, "deck's DOC target kept");
+    assert.equal(g2.slides.length, gen.slides.length);
 
     // ---- 5. reference deck
     if (!existsSync(REFERENCE)) {
@@ -146,7 +175,7 @@ const autoFor = (jan: number): AutoData => ({
         assert.ok(cropped && Math.abs(cropped.crop.t - 0.125) < 1e-9 && Math.abs(cropped.crop.b - 0.125) < 1e-9, "srcRect -> crop");
         const title = rr.deck.slides[0].elements.find((e): e is TextElement => e.kind === "text" && e.text.includes("November - 2026"))!;
         assert.equal(title.style.fontSize, 54);
-        const next2 = applyImportChoices(rr, { month: "2026-12", update: new Set() });
+        const next2 = applyImportChoices(rr, { month: "2026-12", updateReports: false });
         assert.ok(next2.slides[0].elements.some((e) => e.kind === "text" && e.text.includes("December - 2026")), "title slide relabelled");
 
         // Round trip for scripts/check-pptx.ps1: our exporter with the imported pictures (crop is not baked here).

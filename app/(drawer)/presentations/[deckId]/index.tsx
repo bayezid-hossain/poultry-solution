@@ -10,15 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
-import { fetchAutoData, noOrgMessage } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
-import { carryOver } from "@/lib/presentation/templates";
+import { carryOver, refreshSource, reportSourceOf } from "@/lib/presentation/templates";
+import { useReportData } from "@/components/presentation/use-report-data";
 import { getTheme, restyleDeck, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
-import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
     ArrowDown, ArrowLeft, ArrowUp, BarChart3, Camera, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, LayoutDashboard, MoreHorizontal, Pencil, Play, Plus,
@@ -35,8 +34,8 @@ const LABEL_GAP = 4; // space between a thumbnail and its label
 // One sorter cell. Memoized: a deck change re-renders only the slides whose object changed (model updates
 // are immutable), and rotating or reloading with the same deck re-renders none.
 // Tap opens the slide, press and hold drags it (SortableGrid), the "..." button opens the slide menu.
-const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, onOpen, onMenu, onDrag }: {
-    slide: Slide; index: number; theme: Theme; width: number; labelH: number;
+const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, busy, onOpen, onMenu, onDrag }: {
+    slide: Slide; index: number; theme: Theme; width: number; labelH: number; busy?: boolean;
     onOpen: (index: number) => void; onMenu: (index: number) => void; onDrag: (index: number) => void;
 }) {
     return (
@@ -52,6 +51,7 @@ const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, 
         >
             <View pointerEvents="none" className="rounded-lg overflow-hidden border border-border" style={{ opacity: slide.hidden ? 0.4 : 1 }}>
                 <SlideCanvas slide={slide} theme={theme} width={width - 2} thumbnail />
+                {busy && <View className="absolute inset-0 items-center justify-center bg-background/60"><ActivityIndicator /></View>}
             </View>
             <Pressable
                 accessibilityRole="button"
@@ -92,8 +92,7 @@ function buildSlide(kind: NewSlideKind, theme: Theme): Slide {
 export default function SlideSorterScreen() {
     const { deckId } = useLocalSearchParams<{ deckId: string }>();
     const router = useRouter();
-    const utils = trpc.useUtils();
-    const { data: membership } = trpc.auth.getMyMembership.useQuery();
+    const reportData = useReportData();
     const { deck, error, loading, commit, reload, flush, undo, canUndo } = useDeck(deckId);
     const gate = useOrientationGate("portrait");
     const { width: winW, height: winH } = useWindowDimensions();
@@ -166,22 +165,20 @@ export default function SlideSorterScreen() {
         openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
     }, [openLandscape, deckId]);
 
+    // "Update from my data" on one report slide: the slide whose data is being fetched shows a spinner.
+    const [updating, setUpdating] = useState<string | null>(null);
     const renderItem = useCallback((item: Slide, index: number, drag: (index: number) => void) => (
-        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} onDrag={drag} />
-    ), [theme, thumbW, labelH, openEditor]);
+        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} busy={updating === item.id} onOpen={openEditor} onMenu={setMenuFor} onDrag={drag} />
+    ), [theme, thumbW, labelH, openEditor, updating]);
     // Dropping a dragged slide: one undo step.
     const onMove = useCallback((from: number, to: number) => commit((d) => moveSlide(d, from, to)), [commit]);
 
     const refresh = async () => {
-        const orgId = membership?.orgId;
-        if (!deck || loading) return;
-        if (!orgId) {
-            toast.error(noOrgMessage(membership));
-            return;
-        }
+        if (!deck || loading || refreshing) return;
         setRefreshing(true);
         try {
-            const auto = { ...(await fetchAutoData(utils, orgId, deck.month)), orgName: membership?.orgName };
+            const auto = await reportData(deck.month);
+            if (!auto) return;
             commit((d) => {
                 // Same month, so manual slides are only re-id'd; automatic slides are rebuilt in place
                 // with the deck's own DOC targets. id, title and createdAt stay.
@@ -189,11 +186,23 @@ export default function SlideSorterScreen() {
                 return { ...d, slides: fresh.slides, targets: fresh.targets, updatedAt: fresh.updatedAt };
             });
             toast.success("Slides updated from your reports");
-        } catch (e: any) {
-            console.warn("Could not refresh presentation data", e);
-            toast.error("Could not refresh the data. Check your connection and try again.");
         } finally {
             setRefreshing(false);
+        }
+    };
+
+    // One report slide (and its "(continued)" slides) rebuilt from the officer's data: one undo step.
+    const updateFromData = async (slide: Slide) => {
+        const source = reportSourceOf(slide);
+        if (!deck || !source || updating || refreshing) return;
+        setUpdating(slide.id);
+        try {
+            const auto = await reportData(deck.month);
+            if (!auto) return;
+            commit((d) => refreshSource(d, source, auto));
+            toast.success("Slide updated from your reports");
+        } finally {
+            setUpdating(null);
         }
     };
 
@@ -237,6 +246,7 @@ export default function SlideSorterScreen() {
     const menuSlide = menuFor != null ? deck.slides[menuFor] : undefined;
     const menuActions: SheetAction[] = menuSlide && menuFor != null ? [
         { label: "Edit", icon: Pencil, onPress: () => openEditor(menuFor) },
+        ...(reportSourceOf(menuSlide) ? [{ label: "Update from my data", description: "Rebuild this report slide from your reports for this month", icon: RefreshCw, onPress: () => updateFromData(menuSlide) }] : []),
         { label: "Duplicate", icon: Copy, onPress: () => commit((d) => duplicateSlide(d, menuSlide.id)) },
         { label: menuSlide.hidden ? "Show slide" : "Hide slide", icon: menuSlide.hidden ? Eye : EyeOff, onPress: () => commit((d) => updateSlide(d, menuSlide.id, { hidden: !menuSlide.hidden })) },
         ...(menuFor > 0 ? [{ label: "Move up", icon: ArrowUp, onPress: () => commit((d) => moveSlide(d, menuFor, menuFor - 1)) }] : []),

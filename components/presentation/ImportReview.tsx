@@ -1,5 +1,6 @@
-// Review of an imported PowerPoint file before it becomes a deck: month, slide thumbnails, "Update from my data"
-// switches on recognised report slides and notes on what could not be brought over.
+// Review of an imported PowerPoint file before it becomes a deck: month, ONE "Update report slides from my data"
+// switch for every recognised report slide (each marked "Report slide"), slide thumbnails and notes on what could
+// not be brought over. Kept slides can be updated one by one later ("Update from my data" on the slide).
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { Button } from "@/components/ui/button";
 import { AppModal } from "@/components/ui/app-modal";
@@ -10,8 +11,8 @@ import { LOGO_URI } from "@/lib/presentation/layouts";
 import { monthLabel, SLIDE_H, SLIDE_W } from "@/lib/presentation/model";
 import type { ImportResult } from "@/lib/presentation/pptx-import";
 import { getTheme } from "@/lib/presentation/themes";
-import { AlertTriangle, RefreshCw, Table2, X } from "lucide-react-native";
-import { memo, useCallback, useMemo, useState } from "react";
+import { AlertTriangle, BarChart3, RefreshCw, Table2, X } from "lucide-react-native";
+import { memo, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -26,20 +27,18 @@ type Props = {
     initialMonth: string;
     busy: boolean;
     onCancel: () => void;
-    onCreate: (p: { month: string; update: Set<number> }) => void;
+    onCreate: (p: { month: string; updateReports: boolean }) => void;
 };
 
 export function ImportReview({ result, fileName, initialMonth, busy, onCancel, onCreate }: Props) {
     const insets = useSafeAreaInsets();
     const [month, setMonth] = useState(initialMonth);
-    // Recognised slides update by default; the officer switches off the ones to keep as imported.
-    const [off, setOff] = useState<Set<number>>(() => new Set());
+    // Recognised report slides are rebuilt from the officer's data by default; off, all of them stay as imported.
+    const [updateReports, setUpdateReports] = useState(true);
     const theme = useMemo(() => getTheme(result?.deck.themeId ?? "newhope"), [result]);
-    const toggle = useCallback((i: number) => setOff((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; }), []);
     if (!result) return null;
     const monthOk = isValidMonth(month);
     const recognised = result.report.filter((r) => r.recognisedSource);
-    const update = new Set(recognised.map((r) => r.slideIndex).filter((i) => !off.has(i)));
     const s = result.stats;
     const fileMonth = result.fileMonth ? monthLabel(result.fileMonth) : null;
 
@@ -58,10 +57,24 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
                     keyboardType="numbers-and-punctuation" maxLength={7} editable={!busy} className={`h-11 rounded-xl ${monthOk ? "" : "border-destructive"}`} />
                 {!monthOk && <Text className="text-xs text-destructive">Use the format YYYY-MM, for example 2026-12.</Text>}
             </View>
+            {recognised.length > 0 && (
+                <Pressable onPress={() => setUpdateReports((v) => !v)} disabled={busy} accessibilityRole="switch" accessibilityState={{ checked: updateReports }}
+                    accessibilityLabel="Update report slides from my data"
+                    className="flex-row items-center gap-3 rounded-2xl border border-border/50 bg-card px-4 py-3 active:opacity-80">
+                    <Icon as={RefreshCw} size={18} className="text-primary" />
+                    <View className="flex-1">
+                        <Text className="text-sm font-semibold text-foreground">Update report slides from my data</Text>
+                        <Text variant="muted" className="text-[11px] leading-4">
+                            {updateReports
+                                ? `${recognised.length} report slide${recognised.length === 1 ? " is" : "s are"} rebuilt from your reports for this month.`
+                                : `${recognised.length} report slide${recognised.length === 1 ? " stays" : "s stay"} as imported. You can update one later from its menu.`}
+                        </Text>
+                    </View>
+                    <Switch value={updateReports} onValueChange={setUpdateReports} disabled={busy} trackColor={{ false: "#9CA3AF", true: PRIMARY }} thumbColor="#FFFFFF" />
+                </Pressable>
+            )}
             <Text variant="muted" className="text-xs leading-4">
-                {recognised.length
-                    ? `${recognised.length} report slide${recognised.length === 1 ? " was" : "s were"} recognised. With "Update from my data" on, the slide is rebuilt from your reports for this month; off, it stays as imported.`
-                    : "No report slides were recognised. Every slide is kept as imported."}
+                {recognised.length ? "Slides marked \"Report slide\" are the ones this switch affects." : "No report slides were recognised. Every slide is kept as imported."}
                 {fileMonth && monthOk ? ` "${fileMonth}" in the slides becomes "${monthLabel(month)}".` : ""}
             </Text>
         </View>
@@ -98,9 +111,7 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
                             title={item.title}
                             skipped={item.skipped}
                             recognised={!!item.recognisedSource}
-                            on={!off.has(item.slideIndex)}
-                            onToggle={toggle}
-                            disabled={busy}
+                            updating={updateReports}
                         />
                     )}
                 />
@@ -108,7 +119,7 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
                     <Pressable accessibilityRole="button" onPress={onCancel} disabled={busy} className="flex-1 h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
                         <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">Cancel</Text>
                     </Pressable>
-                    <Button onPress={() => onCreate({ month, update })} disabled={busy || !monthOk} className="flex-1 h-12 rounded-2xl">
+                    <Button onPress={() => onCreate({ month, updateReports: updateReports && recognised.length > 0 })} disabled={busy || !monthOk} className="flex-1 h-12 rounded-2xl">
                         {busy ? <ActivityIndicator color="#fff" /> : <Text className="font-bold uppercase tracking-wider text-xs">Create deck</Text>}
                     </Button>
                 </View>
@@ -123,10 +134,11 @@ const hasPictures = (slide: ImportResult["deck"]["slides"][number]) =>
 
 const Separator = () => <View className="h-3" />;
 
-const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, recognised, on, onToggle, disabled }: {
+const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, recognised, updating }: {
     index: number; slide: ImportResult["deck"]["slides"][number]; theme: ReturnType<typeof getTheme>; title: string; skipped: string[];
-    recognised: boolean; on: boolean; onToggle: (i: number) => void; disabled: boolean;
+    recognised: boolean; updating: boolean;
 }) {
+    const on = recognised && updating;
     return (
         <View className="rounded-2xl border border-border/50 bg-card p-3 gap-3">
             <View className="flex-row gap-3">
@@ -136,19 +148,14 @@ const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, r
                 <View className="flex-1 gap-1">
                     <Text className="text-[10px] font-black text-primary uppercase tracking-widest">Slide {index + 1}{slide.hidden ? " · hidden" : ""}</Text>
                     <Text className="text-sm font-bold text-foreground" numberOfLines={3}>{title || "Untitled slide"}</Text>
+                    {recognised && (
+                        <View className="flex-row items-center gap-1 self-start rounded-full bg-primary/10 px-2 py-0.5">
+                            <Icon as={BarChart3} size={11} className="text-primary" />
+                            <Text className="text-[10px] font-bold text-primary">Report slide{on ? " · updated from my data" : " · kept as imported"}</Text>
+                        </View>
+                    )}
                 </View>
             </View>
-            {recognised && (
-                <Pressable onPress={() => onToggle(index)} disabled={disabled} accessibilityRole="switch" accessibilityState={{ checked: on }}
-                    className="flex-row items-center gap-3 rounded-xl bg-muted/40 px-3 py-2 active:opacity-80">
-                    <Icon as={RefreshCw} size={16} className="text-primary" />
-                    <View className="flex-1">
-                        <Text className="text-sm font-semibold text-foreground">Update from my data</Text>
-                        <Text variant="muted" className="text-[11px] leading-4">{on ? "Rebuilt from your reports" : "Kept as imported"}</Text>
-                    </View>
-                    <Switch value={on} onValueChange={() => onToggle(index)} disabled={disabled} trackColor={{ false: "#9CA3AF", true: PRIMARY }} thumbColor="#FFFFFF" />
-                </Pressable>
-            )}
             {(!recognised || !on) && hasPictures(slide) && (
                 <View className="flex-row gap-2 rounded-xl bg-muted/40 px-3 py-2">
                     <Icon as={Table2} size={14} className="text-muted-foreground mt-0.5" />
