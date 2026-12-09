@@ -1,6 +1,7 @@
 // Applying AI results to slides. Pure functions; the caller commits the result as one undo step.
 import { bodyTextOf, draftColumns } from "./ai-facts";
 import { coverCrop, newImageElement } from "./images";
+import { tableSlides } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import { setPlainText } from "./rich-text";
 import type { Theme } from "./themes";
@@ -169,4 +170,73 @@ export function applyImageToCard(deck: Deck, slideId: string, cardId: string, ph
         ? { ...card, uri: photo.uri, naturalW: photo.naturalW, naturalH: photo.naturalH, crop, flipH: false, flipV: false }
         : { ...newImageElement(photo, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop };
     return updateSlide(deck, slideId, { elements: slide.elements.map((e) => (e.id === cardId ? next : e)) });
+}
+
+// ---- table from a photo
+
+export const PHOTO_MAX_COLS = 12;
+const PHOTO_MAX_ROWS = 200;      // a register page is far below this; keeps a bad answer from building 50 slides
+const PHOTO_PER_SLIDE = 14;      // body rows per continuation slide (as tableSlides)
+const PHOTO_ROW_MIN = 26, PHOTO_ROW_MAX = 40;
+
+// Rows read from a photo, cleaned: cells are single-line trimmed text, empty rows dropped, every row `width`
+// columns (padded or cut; default the widest row, at most 12).
+export function normalizePhotoRows(rows: unknown[][], width?: number): string[][] {
+    const clean = rows.slice(0, PHOTO_MAX_ROWS + 1)
+        .map((r) => (Array.isArray(r) ? r : []).map((c) => String(c ?? "").replace(/\s+/g, " ").trim()))
+        .filter((r) => r.some((c) => c !== ""));
+    const w = Math.max(1, width ?? Math.min(PHOTO_MAX_COLS, Math.max(1, ...clean.map((r) => r.length))));
+    return clean.map((r) => Array.from({ length: w }, (_, k) => r[k] ?? ""));
+}
+
+const sameRow = (a: string[], b: string[]) => a.length === b.length && a.every((c, k) => c.trim().toLowerCase() === (b[k] ?? "").trim().toLowerCase());
+
+// The whole table after "Fill from photo": the table's own header row is kept and the photo's rows replace
+// the body, at the table's column count. `hinted`: the header was sent as hint.headers, so the answer's first
+// row is that header and is dropped; otherwise it is dropped only when it repeats the header. A table without
+// a header row takes every row read (the photo's own header included).
+export function photoRowsForTable(table: Pick<TableElement, "rows" | "headerRow">, photoRows: unknown[][], hinted: boolean): string[][] {
+    const width = Math.max(1, ...table.rows.map((r) => r.length));
+    const rows = normalizePhotoRows(photoRows, width);
+    if (!table.headerRow) return rows;
+    const header = Array.from({ length: width }, (_, k) => table.rows[0]?.[k] ?? "");
+    const body = rows.length && (hinted || sameRow(rows[0], header)) ? rows.slice(1) : rows;
+    return [header, ...body];
+}
+
+// Puts `rows` (header first when the table has one) into the table: as many body rows as fit under the table
+// stay on this slide (row height kept between 26 and 40 units, at most 14 rows), the rest go to "(continued)"
+// table slides (layouts.tableSlides, 14 rows each) for the caller to insert after this slide.
+export function applyPhotoRows(slide: Slide, tableId: string, rows: string[][], theme: Theme): { slide: Slide; extra: Slide[] } {
+    const table = slide.elements.find((e): e is TableElement => e.id === tableId && e.kind === "table");
+    if (!table || !rows.length) return { slide, extra: [] };
+    const head = table.headerRow ? rows.slice(0, 1) : [];
+    const body = table.headerRow ? rows.slice(1) : rows;
+    const rowH = Math.min(PHOTO_ROW_MAX, Math.max(PHOTO_ROW_MIN, table.h / Math.max(1, table.rows.length)));
+    const room = Math.max(rowH, BOTTOM - table.y);
+    const fit = Math.max(1, Math.min(PHOTO_PER_SLIDE, Math.floor(room / rowH) - head.length));
+    const here = [...head, ...body.slice(0, fit)];
+    const h = Math.max(rowH, Math.min(room, rowH * here.length));
+    const next = { ...slide, elements: slide.elements.map((e) => (e.id === table.id ? { ...table, rows: here, h } : e)) };
+    const rest = body.slice(fit);
+    const title = (slide.title ?? "").trim() || "Table";
+    const extra: Slide[] = [];
+    for (let i = 0; i < rest.length; i += PHOTO_PER_SLIDE) {
+        extra.push(...tableSlides({ title: `${title} (continued)`, rows: [...head, ...rest.slice(i, i + PHOTO_PER_SLIDE)], headerRow: table.headerRow }, theme));
+    }
+    return { slide: next, extra };
+}
+
+// New table slides from a photo (title "Table", the first row read as the header), continued every 14 rows.
+export const photoTableSlides = (photoRows: unknown[][], theme: Theme): Slide[] => {
+    const rows = normalizePhotoRows(photoRows);
+    return rows.length ? tableSlides({ title: "Table", rows, headerRow: true, rowsPerSlide: PHOTO_PER_SLIDE }, theme) : [];
+};
+
+// Inserts slides after `afterId` (or at the end when it is gone).
+export function insertSlidesAfter(deck: Deck, afterId: string, slides: Slide[]): Deck {
+    if (!slides.length) return deck;
+    const i = deck.slides.findIndex((s) => s.id === afterId);
+    const at = i < 0 ? deck.slides.length : i + 1;
+    return { ...deck, slides: [...deck.slides.slice(0, at), ...slides, ...deck.slides.slice(at)], updatedAt: new Date().toISOString() };
 }

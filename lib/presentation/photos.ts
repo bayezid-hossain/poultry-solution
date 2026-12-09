@@ -1,7 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import { lockOrientation } from "./orientation";
+import { lockOrientation, type Orientation } from "./orientation";
 import { Alert, Linking } from "react-native";
 import { expoFiles } from "./expo-files";
 import { newId } from "./model";
@@ -17,32 +17,8 @@ export type ImportedPhoto = { uri: string; naturalW: number; naturalH: number };
 // The gallery uses the system photo picker, which needs no permission, so none is requested for it.
 // When camera permission was permanently denied, an alert offers to open the app settings (returns null).
 export async function importPhoto(source: "library" | "camera"): Promise<ImportedPhoto | null> {
-    if (source === "camera") {
-        const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (!perm.granted) {
-            if (!perm.canAskAgain) {
-                Alert.alert("Camera access is off", "To take photos, allow camera access for this app in your phone settings.", [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Open settings", onPress: () => { Linking.openSettings().catch(() => {}); } },
-                ]);
-                return null;
-            }
-            throw new Error("Camera permission is needed to take a photo.");
-        }
-    }
-    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
-    // The editor is locked to landscape. On Android the system photo picker opened over a
-    // landscape-locked screen never got an input window (it froze, then ANR), so pick in portrait
-    // and go back to landscape afterwards.
-    await lockOrientation("portrait");
-    let res: ImagePicker.ImagePickerResult;
-    try {
-        res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
-    } finally {
-        await lockOrientation("landscape");
-    }
-    if (res.canceled || !res.assets?.length) return null;
-    const asset = res.assets[0];
+    const asset = await pickAsset(source, "landscape");
+    if (!asset) return null;
 
     const ctx = ImageManipulator.manipulate(asset.uri);
     const longest = Math.max(asset.width || 0, asset.height || 0);
@@ -59,4 +35,81 @@ export async function importPhoto(source: "library" | "camera"): Promise<Importe
     await FileSystem.copyAsync({ from: out.uri, to: uri });
     await FileSystem.deleteAsync(out.uri, { idempotent: true }).catch(() => {});
     return { uri, naturalW: out.width, naturalH: out.height };
+}
+
+// Camera permission (see importPhoto), then the camera or the system photo picker. `screen`: the orientation
+// the calling screen is locked to, restored after picking.
+async function pickAsset(source: "library" | "camera", screen: Orientation): Promise<ImagePicker.ImagePickerAsset | null> {
+    if (source === "camera") {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+            if (!perm.canAskAgain) {
+                Alert.alert("Camera access is off", "To take photos, allow camera access for this app in your phone settings.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Open settings", onPress: () => { Linking.openSettings().catch(() => {}); } },
+                ]);
+                return null;
+            }
+            throw new Error("Camera permission is needed to take a photo.");
+        }
+    }
+    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: false, quality: 1, exif: false };
+    // The editor is locked to landscape. On Android the system photo picker opened over a
+    // landscape-locked screen never got an input window (it froze, then ANR), so pick in portrait
+    // and go back to the screen's orientation afterwards.
+    await lockOrientation("portrait");
+    let res: ImagePicker.ImagePickerResult;
+    try {
+        res = source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    } finally {
+        if (screen !== "portrait") await lockOrientation(screen);
+    }
+    if (res.canceled || !res.assets?.length) return null;
+    return res.assets[0];
+}
+
+// ---- a photo of a table, sent to AI (never kept in the deck)
+
+const TABLE_SIDE = 1600;
+const TABLE_MAX_CHARS = 1_450_000;   // the server takes up to 1.5M base64 characters
+
+export type TablePhoto = { base64: string; discard: () => void };
+
+async function jpegBase64(uri: string, w: number, h: number, side: number, compress: number): Promise<{ base64: string; uri: string }> {
+    const ctx = ImageManipulator.manipulate(uri);
+    if (Math.max(w, h) > side) {
+        if (w >= h) ctx.resize({ width: side });
+        else ctx.resize({ height: side });
+    }
+    const ref = await ctx.renderAsync();
+    const out = await ref.saveAsync({ compress, format: SaveFormat.JPEG });
+    const base64 = await FileSystem.readAsStringAsync(out.uri, { encoding: FileSystem.EncodingType.Base64 });
+    return { base64, uri: out.uri };
+}
+
+const removeFile = (uri: string) => FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+
+// Camera or gallery, downscaled to at most 1600 px on the longest side, JPEG 0.7, as base64 (a second, smaller
+// try when that is still over the server's limit). The temporary files are deleted by `discard` (the picker's
+// cache copy too); nothing goes into the photos folder. null: cancelled.
+export async function pickTablePhoto(source: "library" | "camera", screen: Orientation): Promise<TablePhoto | null> {
+    const asset = await pickAsset(source, screen);
+    if (!asset) return null;
+    const files: string[] = [];
+    const cache = FileSystem.cacheDirectory;
+    if (cache && asset.uri.startsWith(cache)) files.push(asset.uri);
+    const discard = () => { for (const f of files) removeFile(f); };
+    try {
+        const w = asset.width || 0, h = asset.height || 0;
+        let out = await jpegBase64(asset.uri, w, h, TABLE_SIDE, 0.7);
+        files.push(out.uri);
+        if (out.base64.length > TABLE_MAX_CHARS) {
+            out = await jpegBase64(asset.uri, w, h, 1200, 0.6);
+            files.push(out.uri);
+        }
+        return { base64: out.base64, discard };
+    } catch (e) {
+        discard();
+        throw e;
+    }
 }

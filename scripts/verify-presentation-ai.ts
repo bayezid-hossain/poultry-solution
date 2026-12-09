@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { draftPayload, insightSlides, rewriteInput, stripPhoneColumns } from "../lib/presentation/ai-facts";
-import { textHeight, applyDraft, applyImageToCard, applyInsights, applyRewriteRows, INSIGHTS_HEADING } from "../lib/presentation/ai-apply";
+import { textHeight, applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, INSIGHTS_HEADING, normalizePhotoRows, photoRowsForTable, photoTableSlides } from "../lib/presentation/ai-apply";
 import { coverCrop } from "../lib/presentation/images";
 import { tableSlides } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
@@ -303,6 +303,69 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
     assert.equal(insightsEls(fixed).length, 1, "one insights panel left");
     assert.equal(insightsEls(fixed)[0].text, "Key insights\n• Two");
     assert.equal(insightsEls(applyInsights(dup, [], theme)).length, 0, "no bullets removes all panels");
+}
+
+// ---- table from a photo
+{
+    // normalisation: trimmed single-line cells, empty rows dropped, one column count (widest row, at most 12)
+    assert.deepEqual(normalizePhotoRows([[" Name ", "Mobile"], ["A\n B", "017", "extra"], ["", " "], [null as unknown as string]]),
+        [["Name", "Mobile", ""], ["A B", "017", "extra"]]);
+    assert.equal(normalizePhotoRows([Array.from({ length: 20 }, (_, k) => `c${k}`)])[0].length, 12, "at most 12 columns");
+    assert.deepEqual(normalizePhotoRows([["a", "b", "c"]], 2), [["a", "b"]], "cut to the given width");
+    assert.deepEqual(normalizePhotoRows([]), []);
+
+    const base = tableSlides({ title: "Farmers", rows: [["Name", "Mobile", "Area"], ["old", "", ""]], headerRow: true }, theme)[0];
+    const t0 = tableOf(base);
+
+    // hinted: the answer's first row is the header and is dropped; the table's own header is kept; columns padded / cut
+    const read = [["Name", "Mobile", "Area"], ["Rahim", "01711", "Trishal", "x"], ["Karim", "01822"]];
+    const full = photoRowsForTable(t0, read, true);
+    assert.deepEqual(full, [["Name", "Mobile", "Area"], ["Rahim", "01711", "Trishal"], ["Karim", "01822", ""]], "header kept, column count normalised");
+    // not hinted: a repeated header is dropped, otherwise every row is body
+    assert.equal(photoRowsForTable(t0, [["name", "MOBILE", "area"], ["A", "1", "x"]], false).length, 2);
+    assert.equal(photoRowsForTable(t0, [["A", "1", "x"], ["B", "2", "y"]], false).length, 3);
+    // a table without a header row takes every row read
+    assert.deepEqual(photoRowsForTable({ rows: [["a", "b"]], headerRow: false }, [["H1", "H2"], ["1", "2"]], false), [["H1", "H2"], ["1", "2"]]);
+
+    // few rows: all on this slide, nothing continued, table height follows the rows and stays on the slide
+    const few = applyPhotoRows(base, t0.id, full, theme);
+    assert.equal(few.extra.length, 0);
+    const tf = tableOf(few.slide);
+    assert.deepEqual(tf.rows, full);
+    assert.ok(tf.h >= 26 * 3 && insideSlide(tf), "height fits the rows");
+    assert.equal(few.slide.elements.length, base.elements.length, "other elements untouched");
+
+    // many rows: header on every page, the rest spills onto "(continued)" slides of at most 14 body rows
+    const many = [["Name", "Mobile", "Area"], ...Array.from({ length: 40 }, (_, k) => [`F${k + 1}`, `01${k}`, "X"])];
+    const big = applyPhotoRows(base, t0.id, many, theme);
+    const first = tableOf(big.slide);
+    assert.deepEqual(first.rows[0], many[0], "header kept on this slide");
+    assert.ok(first.rows.length - 1 <= 14 && insideSlide(first), "this slide holds what fits");
+    assert.ok(big.extra.length >= 2);
+    for (const s of big.extra) {
+        assert.equal(s.title, "Farmers (continued)");
+        const t = tableOf(s);
+        assert.deepEqual(t.rows[0], many[0], "continued slides repeat the header");
+        assert.ok(t.rows.length - 1 <= 14 && t.headerRow && insideSlide(t));
+    }
+    const bodies = [first, ...big.extra.map(tableOf)].flatMap((t) => t.rows.slice(1));
+    assert.deepEqual(bodies, many.slice(1), "every row placed once, in order");
+
+    // continued slides go right after the slide (one deck change)
+    const d0 = build(3);
+    const at = 2;
+    const d1 = insertSlidesAfter(d0, d0.slides[at].id, big.extra);
+    assert.equal(d1.slides.length, d0.slides.length + big.extra.length);
+    assert.equal(d1.slides[at + 1].id, big.extra[0].id);
+    assert.equal(d1.slides[at + 1 + big.extra.length].id, d0.slides[at + 1].id);
+
+    // new slides from a photo: title "Table", first row as header, 14 body rows per slide
+    const ns = photoTableSlides(many, theme);
+    assert.equal(ns.length, 3);
+    assert.equal(ns[0].title, "Table");
+    assert.equal(ns[1].title, "Table (continued)");
+    assert.ok(ns.every((s) => tableOf(s).headerRow && tableOf(s).rows[0][0] === "Name" && tableOf(s).rows.length <= 15));
+    assert.deepEqual(photoTableSlides([["", ""]], theme), [], "no table read: no slides");
 }
 
 console.log("presentation AI checks passed");
