@@ -1,10 +1,11 @@
 import { ChartView } from "@/components/presentation/ChartView";
 import { LOGO_URI } from "@/lib/presentation/layouts";
-import { SLIDE_H, SLIDE_W, type Slide, type SlideElement } from "@/lib/presentation/model";
+import { SLIDE_H, SLIDE_W, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
+import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
 import { Image } from "expo-image";
 import { memo, useMemo, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type TextStyle } from "react-native";
 
 const LOGO = require("@/assets/presentation/new-hope-logo.png");
 const PT_TO_UNITS = SLIDE_H / 540; // 540 pt per slide height
@@ -67,6 +68,31 @@ const ElementItem = memo(function ElementItem({ el, theme, scale, onSelect, thum
     );
 });
 
+// Formatted words as nested Text: the parent Text carries the element style, each run only its overrides.
+// Lines are split at line breaks so bullets can start each one.
+function RichRuns({ el }: { el: TextElement }) {
+    const lines = splitRunLines(runsOf(el));
+    const nodes: ReactNode[] = [];
+    lines.forEach((line, li) => {
+        if (li > 0) nodes.push("\n");
+        if (el.style.bullets) nodes.push("• ");
+        line.forEach((r, k) => {
+            if (r.b === undefined && r.i === undefined && r.u === undefined && r.c === undefined) nodes.push(r.t);
+            else nodes.push(<Text key={`${li}-${k}`} style={runStyle(r)}>{r.t}</Text>);
+        });
+    });
+    return <>{nodes}</>;
+}
+
+export function runStyle(r: TextRun): TextStyle {
+    const s: TextStyle = {};
+    if (r.b !== undefined) s.fontWeight = r.b ? "700" : "400";
+    if (r.i !== undefined) s.fontStyle = r.i ? "italic" : "normal";
+    if (r.u) s.textDecorationLine = "underline";
+    if (r.c) s.color = r.c;
+    return s;
+}
+
 const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: { el: SlideElement; theme: Theme; scale: number; thumbnail: boolean }) {
     const px = (pt?: number) => (pt ?? 18) * PT_TO_UNITS * scale;
     switch (el.kind) {
@@ -74,7 +100,7 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
             return (
                 <View style={{ flex: 1, backgroundColor: el.style.fill, borderRadius: (el.style.radius ?? 0) * scale, padding: 6 * scale }}>
                     <Text style={{ fontSize: px(el.style.fontSize), fontWeight: el.style.bold ? "700" : "400", fontStyle: el.style.italic ? "italic" : "normal", color: el.style.color ?? theme.bodyColor, textAlign: el.style.align ?? "left" }}>
-                        {el.style.bullets ? el.text.split("\n").map((l) => `• ${l}`).join("\n") : el.text}
+                        {el.runs?.length ? <RichRuns el={el} /> : el.style.bullets ? el.text.split("\n").map((l) => `• ${l}`).join("\n") : el.text}
                     </Text>
                 </View>
             );

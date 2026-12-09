@@ -1,6 +1,7 @@
 import * as G from "./generators";
 import { captionedPhotosSlide, chartTableSlide, contentsSlide, photosSlide, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
-import { monthLabel, newDeck, newId, type Deck, type Slide } from "./model";
+import { monthLabel, newDeck, newId, type Deck, type Slide, type TextElement } from "./model";
+import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
 import { getTheme, type Theme } from "./themes";
 
 type FarmerItem = Parameters<typeof G.emptyFarmers>[0]["items"][number] & { createdAt?: string | Date | null };
@@ -198,23 +199,31 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
     const targets = { ...(prev.targets ?? {}), ...p.targets };
     const fresh = autoSlides(p.month, p.auto, targets, theme);
     const oldLabel = monthLabel(prev.month), newLabel = monthLabel(p.month);
-    // Year-wide labels ("Jan To Dec - 2026", "January To December - 2026") move to the new year first, so the
-    // month relabel below cannot turn "December - 2026" inside them into the new month.
+    // Replacements in order. Year-wide labels ("Jan To Dec - 2026", "January To December - 2026") move to the new
+    // year first, so the month relabel cannot turn "December - 2026" inside them into the new month. Then last
+    // month's label, then "<Season> Management" (section, contents item, photos slide) follows the new season.
     const oldYear = prev.month.slice(0, 4), newYear = p.month.slice(0, 4);
-    const reyear = (t: string) => (oldYear === newYear ? t : t.split(`To Dec - ${oldYear}`).join(`To Dec - ${newYear}`).split(`To December - ${oldYear}`).join(`To December - ${newYear}`));
-    // "<Season> Management" follows the new month's season (section, contents item, photos slide).
     const oldSeason = seasonOf(prev.month), newSeason = seasonOf(p.month);
-    const reseason = (t: string) => (oldSeason === newSeason ? t : t.split(`${oldSeason} Management`).join(`${newSeason} Management`));
-    const relabel = (t: string) => reseason(oldLabel && oldLabel !== newLabel ? reyear(t).split(oldLabel).join(newLabel) : reyear(t));
+    const pairs: [string, string][] = [
+        ...(oldYear !== newYear ? [[`To Dec - ${oldYear}`, `To Dec - ${newYear}`], [`To December - ${oldYear}`, `To December - ${newYear}`]] as [string, string][] : []),
+        ...(oldLabel && oldLabel !== newLabel ? [[oldLabel, newLabel]] as [string, string][] : []),
+        ...(oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] as [string, string][] : []),
+    ];
+    const relabel = (t: string) => pairs.reduce((acc, [a, b]) => acc.split(a).join(b), t);
+    // Formatted text keeps its formatting: each replacement takes the style of the first character it replaces.
+    const relabelText = (e: TextElement, onlyExact: boolean): TextElement => {
+        if (onlyExact) return e.text === oldLabel ? { ...e, ...setPlainText(e, newLabel) } : e;
+        const text = relabel(e.text);
+        if (text === e.text) return e;
+        if (!e.runs) return { ...e, text };
+        const runs = pairs.reduce((acc, [a, b]) => replaceInRuns(acc, a, b), runsOf(e));
+        return { ...e, text, runs: compactRuns(runs) };
+    };
     const copy = (s: Slide, onlyExact: boolean): Slide => ({
         ...s,
         id: newId(),
         title: onlyExact || s.title == null ? s.title : relabel(s.title),
-        elements: s.elements.map((e) => {
-            if (e.kind !== "text") return { ...e, id: newId() };
-            const text = onlyExact ? (e.text === oldLabel ? newLabel : e.text) : relabel(e.text);
-            return { ...e, id: newId(), text };
-        }),
+        elements: s.elements.map((e) => (e.kind !== "text" ? { ...e, id: newId() } : { ...relabelText(e, onlyExact), id: newId() })),
     });
     const used = new Set<string>();
     const slides: Slide[] = [];

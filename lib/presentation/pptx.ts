@@ -1,7 +1,8 @@
 import PptxGenJS from "pptxgenjs";
 import { seriesColor } from "./chart-link";
 import { LOGO_URI } from "./layouts";
-import type { ChartElement, Deck, Slide, SlideElement, TableElement } from "./model";
+import type { ChartElement, Deck, ElementStyle, Slide, SlideElement, TableElement, TextRun } from "./model";
+import { runsOf, splitRunLines } from "./rich-text";
 import { getTheme, type Theme } from "./themes";
 
 // Slide space is 1280 x 720 units on a 13.333 x 7.5 in slide: 96 units per inch.
@@ -26,10 +27,16 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
     switch (el.kind) {
         case "text": {
             const rounded = !!el.style.radius && !!el.style.fill;
-            slide.addText(el.text, {
+            const color = hex(el.style.color) ?? hex(theme.bodyColor);
+            const runs = runsOf(el);
+            // Formatted words: one text object per run, paragraphs split at line breaks. Every run carries its full
+            // bold/italic/colour because pptxgenjs fills a falsy run option from the box options (so a word could
+            // not be un-bolded in a bold box); the box options below therefore leave those keys out.
+            const rich = !!el.runs?.length && runs === el.runs;   // runsOf returns el.runs only when they match the text
+            slide.addText(rich ? richText(runs, el.style, color) : el.text, {
                 ...box, rotate,
-                fontSize: el.style.fontSize ?? 18, bold: el.style.bold, italic: el.style.italic,
-                color: hex(el.style.color) ?? hex(theme.bodyColor),
+                fontSize: el.style.fontSize ?? 18,
+                ...(rich ? {} : { bold: el.style.bold, italic: el.style.italic, color, bullet: el.style.bullets ? true : undefined }),
                 align: el.style.align ?? "left",
                 // filled cards (contents items) centre their text vertically like the app does
                 valign: el.style.fill ? "middle" : "top",
@@ -38,7 +45,6 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
                 line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1 } : undefined,
                 shape: rounded ? pptx.ShapeType.roundRect : undefined,
                 rectRadius: rounded ? inch(el.style.radius!) : undefined, // inches in 3.12 (despite the 0-1 doc)
-                bullet: el.style.bullets ? true : undefined,
                 margin: el.style.fill ? [4, 12, 4, 12] : 4, // points
             });
             return;
@@ -77,6 +83,30 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             addChart(pptx, slide, el, theme, box);
             return;
     }
+}
+
+// Runs -> pptxgenjs text objects. breakLine ends a paragraph; bullets are set on every run of a bulleted
+// paragraph (pptxgenjs writes paragraph properties per run). New option objects each time: pptxgenjs mutates them.
+function richText(runs: TextRun[], style: ElementStyle, color: string | undefined): PptxGenJS.TextProps[] {
+    const lines = splitRunLines(runs);
+    const out: PptxGenJS.TextProps[] = [];
+    lines.forEach((line, li) => {
+        const parts = line.length ? line : [{ t: "" }];
+        parts.forEach((r, k) => {
+            out.push({
+                text: r.t,
+                options: {
+                    bold: r.b ?? !!style.bold,
+                    italic: r.i ?? !!style.italic,
+                    underline: r.u ? { style: "sng" } : undefined,
+                    color: hex(r.c) ?? color,
+                    bullet: style.bullets ? true : undefined,
+                    breakLine: k === parts.length - 1 && li < lines.length - 1 ? true : undefined,
+                },
+            });
+        });
+    });
+    return out;
 }
 
 function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {

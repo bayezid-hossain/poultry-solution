@@ -9,17 +9,25 @@ $p = $null
 try {
     # ReadOnly, Untitled=false, WithWindow=false
     $p = $app.Presentations.Open($full, $true, $false, $false)
-    $charts = 0; $tables = 0; $pictures = 0; $rotated = 0
+    $charts = 0; $tables = 0; $pictures = 0; $rotated = 0; $redWords = 0; $boldWords = 0
     foreach ($s in $p.Slides) { foreach ($sh in $s.Shapes) {
         if ($sh.HasChart) { $charts++ }
+        # per-word formatting: a red underlined run and a bold run inside otherwise plain text
+        if ($sh.HasTextFrame -and $sh.TextFrame.TextRange.Text -like "1. Search*") {
+            $tr = $sh.TextFrame.TextRange
+            foreach ($i in 1..$tr.Runs().Count) { $r = $tr.Runs($i)
+                if ($r.Text -eq "farmers" -and $r.Font.Color.RGB -eq 255 -and $r.Font.Underline) { $redWords++ }
+                if ($r.Text -eq "Search" -and $r.Font.Bold) { $boldWords++ } }
+        }
         if ($sh.HasTable) { $tables++ }
         if ($sh.Type -eq 13) { $pictures++; if ([math]::Round($sh.Rotation) -eq 30) { $rotated++ } }
     } }
-    "slides=$($p.Slides.Count) charts=$charts tables=$tables pictures=$pictures rotated30=$rotated"
+    "slides=$($p.Slides.Count) charts=$charts tables=$tables pictures=$pictures rotated30=$rotated redWords=$redWords boldWords=$boldWords"
     if ($p.Slides.Count -ne $expect.slides) { throw "slide count $($p.Slides.Count) != $($expect.slides)" }
     if ($charts -lt 5) { throw "expected at least 5 native charts" }
     if ($tables -lt 8) { throw "expected at least 8 native tables" }
     if ($rotated -ne 1) { throw "expected the 30-degree rotated picture" }
+    if ($redWords -ne 1 -or $boldWords -ne 1) { throw "expected one red underlined word and one bold word" }
     $out = Join-Path (Split-Path $full) "sample-slides"; New-Item -ItemType Directory -Force $out | Out-Null
     foreach ($s in $p.Slides) { $s.Export((Join-Path $out ("slide{0:D2}.png" -f $s.SlideIndex)), "PNG", 1280, 720) }
     "PPTX CHECK PASSED (slide images in $out)"

@@ -40,3 +40,7 @@ export const NEW_HOPE_GREEN: Theme = {
 const THEMES: Record<string, Theme> = { [NEW_HOPE_GREEN.id]: NEW_HOPE_GREEN };
 export const getTheme = (id: string): Theme => THEMES[id] ?? NEW_HOPE_GREEN;
 export const listThemes = (): Theme[] => Object.values(THEMES);
+
+// Colour choices offered for text, fills, chart series and single words: the theme palette plus black and white.
+export const themeSwatches = (t: Theme): string[] =>
+    [...new Set([t.titleColor, t.bodyColor, t.mutedColor, t.accent, t.accent2, ...t.chartColors, "#000000", "#FFFFFF"].map((c) => c.toUpperCase()))];

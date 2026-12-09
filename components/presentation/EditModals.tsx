@@ -2,12 +2,14 @@ import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import type { ChartSeries } from "@/lib/presentation/model";
+import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
+import type { ChartSeries, TextRun } from "@/lib/presentation/model";
+import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, Trash2 } from "lucide-react-native";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Trash2, Underline } from "lucide-react-native";
 import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize } from "@/lib/presentation/grid";
 import { memo, useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { Keyboard, Pressable, Text as RNText, ScrollView, TextInput, View } from "react-native";
 
 // The editor follows the phone (portrait or landscape); on iOS a Modal only shows in orientations it lists.
 const ORIENTATIONS = ["portrait", "landscape", "landscape-left", "landscape-right"] as const;
@@ -18,18 +20,23 @@ const skipWhileClosed = (prev: { open: boolean }, next: { open: boolean }) => !p
 
 // Same look as the app's other sheets (components/cycles/confirm-modal.tsx): grab handle, black-weight title,
 // muted subtitle, rounded-2xl buttons with uppercase labels.
-function Sheet({ open, onClose, title, subtitle, children, full }: {
-    open: boolean; onClose: () => void; title: string; subtitle?: string; children: React.ReactNode; full?: boolean;
+// `compact` drops the grab handle and title (used while the keyboard leaves little room in landscape).
+function Sheet({ open, onClose, title, subtitle, children, full, compact }: {
+    open: boolean; onClose: () => void; title: string; subtitle?: string; children: React.ReactNode; full?: boolean; compact?: boolean;
 }) {
     return (
         <BottomSheetModal open={open} onOpenChange={(o) => !o && onClose()} fullScreen={full} supportedOrientations={[...ORIENTATIONS]}>
-            <View className="items-center pt-3">
-                <View className="w-10 h-1.5 rounded-full bg-muted-foreground/30" />
-            </View>
-            <View className="px-6 pt-3 pb-3">
-                <Text className="text-lg font-black text-foreground" numberOfLines={2}>{title}</Text>
-                {subtitle ? <Text className="text-sm text-muted-foreground mt-1 leading-5" numberOfLines={3}>{subtitle}</Text> : null}
-            </View>
+            {compact ? <View className="pt-3" /> : (
+                <>
+                    <View className="items-center pt-3">
+                        <View className="w-10 h-1.5 rounded-full bg-muted-foreground/30" />
+                    </View>
+                    <View className="px-6 pt-3 pb-3">
+                        <Text className="text-lg font-black text-foreground" numberOfLines={2}>{title}</Text>
+                        {subtitle ? <Text className="text-sm text-muted-foreground mt-1 leading-5" numberOfLines={3}>{subtitle}</Text> : null}
+                    </View>
+                </>
+            )}
             {children}
         </BottomSheetModal>
     );
@@ -107,7 +114,8 @@ export const PromptSheet = memo(function PromptSheet({ open, title, initial, con
 
 // ---------- Action sheet (Android Alert holds at most 3 buttons) ----------
 
-export type SheetAction = { label: string; description?: string; icon?: LucideIcon; destructive?: boolean; onPress: () => void };
+// Every action has an icon (an empty tile looks broken).
+export type SheetAction = { label: string; description?: string; icon: LucideIcon; destructive?: boolean; onPress: () => void };
 
 export const ActionSheet = memo(function ActionSheet({ open, title, subtitle, actions, onClose }: {
     open: boolean; title: string; subtitle?: string; actions: SheetAction[]; onClose: () => void;
@@ -146,22 +154,135 @@ export const ActionSheet = memo(function ActionSheet({ open, title, subtitle, ac
 
 // ---------- Text ----------
 
-export const TextEditModal = memo(function TextEditModal({ open, initial, onCancel, onSave }: { open: boolean; initial: string; onCancel: () => void; onSave: (text: string) => void }) {
-    const [text, setText] = useState(initial);
-    useEffect(() => { if (open) setText(initial); }, [open, initial]);
+function FormatButton({ label, icon, active, onPress }: { label: string; icon: LucideIcon; active?: boolean; onPress: () => void }) {
     return (
-        <Sheet open={open} onClose={onCancel} title="Edit text" full>
-            <View className="flex-1 px-5">
+        <Pressable accessibilityLabel={label} accessibilityRole="button" accessibilityState={{ selected: !!active }} onPress={onPress}
+            className={`w-10 h-10 items-center justify-center rounded-lg active:bg-accent ${active ? "bg-primary/15" : ""}`}>
+            <Icon as={icon} size={20} className={active ? "text-primary" : "text-foreground"} />
+        </Pressable>
+    );
+}
+
+type Sel = { start: number; end: number };
+// Format chosen with the caret in empty space: applied to what is typed next at that spot.
+type Pending = { at: number; patch: RunPatch };
+export type TextBase = { bold: boolean; italic: boolean; color: string };
+
+// What-you-see editing: the TextInput's children are the formatted runs (no `value`). Typing goes through
+// applyTextEdit so the formatting follows the text. B / I / U / colour / Clear act on the selection; with no
+// selection, on the word around the caret, or (caret between words) on what is typed next.
+// `base`: the element's own bold / italic / colour, shown where a run has no override. `background`: the slide
+// behind the box, so white or light text stays readable.
+export const TextEditModal = memo(function TextEditModal({ open, text: initialText, runs: initialRuns, base, background, swatches, onCancel, onSave }: {
+    open: boolean; text: string; runs?: TextRun[]; base: TextBase; background: string; swatches: string[];
+    onCancel: () => void; onSave: (v: { text: string; runs: TextRun[] | undefined }) => void;
+}) {
+    const [runs, setRuns] = useState<TextRun[]>(() => runsOf({ text: initialText, runs: initialRuns }));
+    const [sel, setSel] = useState<Sel>({ start: initialText.length, end: initialText.length });
+    const [pending, setPending] = useState<Pending | null>(null);
+    // Mirrors of the state for event handlers: on a slow phone several key events can arrive before a re-render.
+    const runsRef = useRef(runs);
+    const pendingRef = useRef(pending);
+    const keyboard = useKeyboardVisible();
+    const updateRuns = (r: TextRun[]) => { runsRef.current = r; setRuns(r); };
+    const updatePending = (p: Pending | null) => { pendingRef.current = p; setPending(p); };
+    useEffect(() => {
+        if (!open) return;
+        const r = runsOf({ text: initialText, runs: initialRuns });
+        runsRef.current = r;
+        pendingRef.current = null;
+        setRuns(r);
+        setPending(null);
+        setSel({ start: initialText.length, end: initialText.length });
+    }, [open, initialText, initialRuns]);
+
+    const text = runs.map((r) => r.t).join("");
+    const s = Math.min(sel.start, sel.end), e = Math.max(sel.start, sel.end);
+    const target = e > s ? ([s, e] as [number, number]) : wordRange(text, s);
+    const baseOf = { b: base.bold, i: base.italic, u: false };
+    const caretStyle = styleAt(runs, s);
+    const isOn = (k: "b" | "i" | "u") => {
+        if (target) return isRangeAll(runs, target[0], target[1], k, baseOf[k]);
+        if (pending && k in pending.patch) return pending.patch[k] ?? baseOf[k];
+        return caretStyle[k] ?? baseOf[k];
+    };
+    const colour = target ? rangeColor(runs, target[0], target[1], base.color)
+        : ((pending && "c" in pending.patch ? pending.patch.c : undefined) ?? caretStyle.c ?? base.color).toUpperCase();
+
+    const onChangeText = (next: string) => {
+        const cur = runsRef.current;
+        const d = diffText(cur.map((r) => r.t).join(""), next);
+        let r = applyTextEdit(cur, next);
+        const p = pendingRef.current;
+        if (p) {
+            if (d.start === p.at && d.end === d.start && d.text) {
+                r = styleRange(r, d.start, d.start + d.text.length, p.patch);
+                updatePending({ at: d.start + d.text.length, patch: p.patch });
+            } else updatePending(null);
+        }
+        updateRuns(r);
+    };
+    const onSelectionChange = (ev: { nativeEvent: { selection: Sel } }) => {
+        const v = ev.nativeEvent.selection;
+        setSel({ start: v.start, end: v.end });
+        if (v.start !== v.end && pendingRef.current) updatePending(null);
+    };
+    const apply = (patch: RunPatch) => {
+        if (target) {
+            updateRuns(styleRange(runsRef.current, target[0], target[1], patch));
+            return;
+        }
+        const p = pendingRef.current;
+        updatePending({ at: s, patch: { ...(p && p.at === s ? p.patch : {}), ...patch } });
+    };
+    // An override equal to the element's own style is removed instead of stored.
+    const toggle = (k: "b" | "i" | "u") => {
+        const v = !isOn(k);
+        apply({ [k]: v === baseOf[k] ? null : v });
+    };
+    const setColour = (c: string) => apply({ c: c.toUpperCase() === base.color.toUpperCase() ? null : c });
+
+    const runFull = (r: TextRun) => ({
+        fontWeight: (r.b ?? base.bold) ? ("700" as const) : ("400" as const),
+        fontStyle: (r.i ?? base.italic) ? ("italic" as const) : ("normal" as const),
+        textDecorationLine: r.u ? ("underline" as const) : ("none" as const),
+        color: r.c ?? base.color,
+    });
+
+    return (
+        <Sheet open={open} onClose={onCancel} title="Edit text" full compact={keyboard}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" className="grow-0"
+                contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 6, gap: 6, alignItems: "center" }}>
+                <FormatButton label="Bold" icon={Bold} active={isOn("b")} onPress={() => toggle("b")} />
+                <FormatButton label="Italic" icon={Italic} active={isOn("i")} onPress={() => toggle("i")} />
+                <FormatButton label="Underline" icon={Underline} active={isOn("u")} onPress={() => toggle("u")} />
+                <View className="w-px h-7 bg-border mx-1" />
+                {swatches.map((c) => {
+                    const current = colour === c.toUpperCase();
+                    return (
+                        <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => setColour(c)}
+                            style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
+                    );
+                })}
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
+                {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
+            </ScrollView>
+            <View className="flex-1 px-5 pb-2">
                 <TextInput
-                    value={text}
-                    onChangeText={setText}
+                    onChangeText={onChangeText}
+                    onSelectionChange={onSelectionChange}
                     multiline
                     autoFocus
+                    disableFullscreenUI
                     textAlignVertical="top"
-                    className="flex-1 rounded-xl border border-border bg-background p-3 text-base text-foreground"
-                />
+                    style={{ backgroundColor: background, color: base.color, fontWeight: base.bold ? "700" : "400", fontStyle: base.italic ? "italic" : "normal" }}
+                    className="flex-1 rounded-xl border border-border p-3 text-base"
+                >
+                    {runs.map((r, k) => <RNText key={k} style={runFull(r)}>{r.t}</RNText>)}
+                </TextInput>
             </View>
-            <Footer onCancel={onCancel} onSave={() => onSave(text)} />
+            {!keyboard && <Footer onCancel={onCancel} onSave={() => onSave({ text, runs: compactRuns(runs) })} />}
         </Sheet>
     );
 }, skipWhileClosed);

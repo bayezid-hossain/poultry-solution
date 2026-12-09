@@ -7,7 +7,8 @@ import {
     type ChartElement, type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
 import { importPhoto } from "@/lib/presentation/photos";
-import type { Theme } from "@/lib/presentation/themes";
+import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
+import { themeSwatches, type Theme } from "@/lib/presentation/themes";
 import type { LucideIcon } from "lucide-react-native";
 import {
     AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, BarChart3, Bold, Camera, Copy, Crop as CropIcon, Eye, EyeOff,
@@ -100,6 +101,11 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         : undefined;
     const dataChart = el.kind === "chart" ? el : linkedChart;   // whose data the "chart" modal edits
     const style = (s: Partial<SlideElement["style"]>) => patch({ style: { ...el.style, ...s } });
+    // Whole-box bold / italic / colour also removes that override from single words, so the change shows everywhere.
+    const boxStyle = (s: Partial<SlideElement["style"]>, key: RunKey) => {
+        if (el.kind !== "text" || !el.runs) return style(s);
+        patch({ style: { ...el.style, ...s }, runs: compactRuns(clearRunKey(runsOf(el), key)) });
+    };
 
     const common = (
         <>
@@ -132,8 +138,8 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Edit" icon={Pencil} onPress={() => setModal("text")} />
                 <ToolButton label="Smaller" icon={AArrowDown} disabled={size <= 8} onPress={() => style({ fontSize: clamp(size - 2, 8, 96) })} />
                 <ToolButton label="Larger" icon={AArrowUp} disabled={size >= 96} onPress={() => style({ fontSize: clamp(size + 2, 8, 96) })} />
-                <ToolButton label="Bold" icon={Bold} active={!!el.style.bold} onPress={() => style({ bold: !el.style.bold })} />
-                <ToolButton label="Italic" icon={Italic} active={!!el.style.italic} onPress={() => style({ italic: !el.style.italic })} />
+                <ToolButton label="Bold" icon={Bold} active={!!el.style.bold} onPress={() => boxStyle({ bold: !el.style.bold }, "b")} />
+                <ToolButton label="Italic" icon={Italic} active={!!el.style.italic} onPress={() => boxStyle({ italic: !el.style.italic }, "i")} />
                 <ToolButton label="Align" icon={align === "left" ? AlignLeft : align === "center" ? AlignCenter : AlignRight} onPress={() => style({ align: nextAlign })} />
                 <ToolButton label="Colour" icon={Palette} active={colours} onPress={() => setColours(!colours)} />
                 <ToolButton label="Bullets" icon={List} active={!!el.style.bullets} onPress={() => style({ bullets: !el.style.bullets })} />
@@ -201,7 +207,8 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         );
     }
 
-    const swatches = [...new Set([theme.titleColor, theme.bodyColor, theme.mutedColor, theme.accent, theme.accent2, ...theme.chartColors, "#000000", "#FFFFFF"].map((c) => c.toUpperCase()))];
+    const swatches = themeSwatches(theme);
+    const slideBg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
 
     return (
         <View>
@@ -210,7 +217,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     {swatches.map((c) => {
                         const current = ((el.kind === "shape" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
                         return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => style(el.kind === "shape" ? { fill: c } : { color: c })}
+                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => (el.kind === "shape" ? style({ fill: c }) : boxStyle({ color: c }, "c"))}
                                 style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
                         );
                     })}
@@ -236,7 +243,9 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             </ScrollView>
 
             {el.kind === "text" && (
-                <TextEditModal open={modal === "text"} initial={el.text} onCancel={() => setModal(null)} onSave={(text) => { setModal(null); patch({ text }); }} />
+                <TextEditModal open={modal === "text"} text={el.text} runs={el.runs} swatches={swatches} background={el.style.fill ?? slideBg}
+                    base={{ bold: !!el.style.bold, italic: !!el.style.italic, color: el.style.color ?? theme.bodyColor }}
+                    onCancel={() => setModal(null)} onSave={(v) => { setModal(null); patch({ text: v.text, runs: v.runs }); }} />
             )}
             {el.kind === "table" && (
                 <TableEditModal open={modal === "table"} initial={el.rows} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows) => { setModal(null); patch({ rows }); }} />

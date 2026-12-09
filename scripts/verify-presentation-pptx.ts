@@ -28,6 +28,16 @@ const deck = buildDeck({
     mv.elements.push({ id: "c-empty", kind: "chart", chartType: "bar", categories: ["Jan"], series: [], showValues: true, x: 700, y: 160, w: 400, h: 300, rotation: 0, z: 4, style: {} });
     mv.elements.push({ id: "c-nocat", kind: "chart", chartType: "line", categories: [], series: [{ name: "X", values: [] }], showValues: false, x: 700, y: 470, w: 400, h: 200, rotation: 0, z: 5, style: {} });
 
+    // per-word formatting: one bold word and one red underlined word in the work plan
+    const wp = deck.slides.find((s) => s.title === "Work Plan")!;
+    const body = wp.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Search"))!;
+    assert.ok(body.kind === "text");
+    if (body.kind === "text") {
+        const head = "1. Search and develop new farmers";
+        body.runs = [{ t: "1. " }, { t: "Search", b: true }, { t: " and develop new " }, { t: "farmers", c: "#FF0000", u: true }, { t: body.text.slice(head.length) }];
+        assert.equal(body.runs.map((r) => r.t).join(""), body.text);
+    }
+
     const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);
     mkdirSync("tmp", { recursive: true });

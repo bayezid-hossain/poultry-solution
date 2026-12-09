@@ -304,4 +304,25 @@ assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To De
 assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December - 2027"));
 assert.ok(jan.slides.some((s) => s.title === "Doc Placement January - 2027"));
 
+// carry over keeps per-word formatting while relabelling the month
+const styled = structuredClone(rich);
+const tgtSl = styled.slides.find((s) => s.title === "Targets November - 2026")!;
+const tgtTitle = tgtSl.elements.find((e) => e.kind === "text" && e.text === "Targets November - 2026")!;
+if (tgtTitle.kind === "text") tgtTitle.runs = [{ t: "Targets " }, { t: "November - 2026", c: "#FF0000" }];
+const tgtBody = tgtSl.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Keep mortality"))!;
+if (tgtBody.kind === "text") tgtBody.runs = [{ t: "1. Keep " }, { t: "mortality", b: true }, { t: tgtBody.text.slice("1. Keep mortality".length) }];
+const titleSl = styled.slides[0];
+const monthLine = titleSl.elements.find((e) => e.kind === "text" && e.text === "November - 2026")!;
+if (monthLine.kind === "text") monthLine.runs = [{ t: "November", u: true }, { t: " - 2026" }];
+const carried = carryOver(styled, { month: "2026-12", auto, targets: {} });
+const cT = carried.slides.find((s) => s.title === "Targets December - 2026")!;
+const cTitle = cT.elements.find((e) => e.kind === "text" && e.text === "Targets December - 2026")!;
+assert.deepEqual(cTitle.kind === "text" && cTitle.runs, [{ t: "Targets " }, { t: "December - 2026", c: "#FF0000" }], "relabelled month keeps its colour");
+const cBody = cT.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Keep mortality"))!;
+assert.deepEqual(cBody.kind === "text" && cBody.runs?.[1], { t: "mortality", b: true }, "untouched formatting survives");
+const cMonth = carried.slides[0].elements.find((e) => e.kind === "text" && e.text === "December - 2026")!;
+assert.ok(cMonth.kind === "text" && cMonth.runs && cMonth.runs.map((r) => r.t).join("") === "December - 2026", "title slide month line stays consistent");
+assert.deepEqual(cMonth.kind === "text" && cMonth.runs?.[0], { t: "December", u: true });
+for (const s of carried.slides) for (const e of s.elements) if (e.kind === "text" && e.runs) assert.equal(e.runs.map((r) => r.t).join(""), e.text, "runs match text after carry over");
+
 console.log("presentation generators: all assertions passed");
