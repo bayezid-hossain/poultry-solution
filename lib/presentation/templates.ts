@@ -123,6 +123,25 @@ function autoSlides(month: string, auto: AutoData, targets: Record<string, numbe
     return all;
 }
 
+// Report data with nothing in it: carryOver needs AutoData even when no slide is regenerated (imports with every
+// "Update from my data" switch off).
+export const EMPTY_AUTO: AutoData = { annual: { monthlyData: [] }, production: [], placements: { farmers: [] }, active: { items: [] }, farmers: { items: [] }, policies: [], placedThisMonth: 0 };
+
+// Titles of the automatic slides by generator key (all three seasons), built from the generators themselves so
+// imported slides are recognised by the same titles the templates write.
+let titlesCache: Record<string, string[]> | null = null;
+export function templateTitles(): Record<string, string[]> {
+    if (titlesCache) return titlesCache;
+    const out: Record<string, string[]> = {};
+    for (const month of ["2026-01", "2026-04", "2026-08"]) {
+        for (const [key, slides] of Object.entries(autoSlides(month, EMPTY_AUTO, {}, getTheme("newhope")))) {
+            const list = (out[key] ??= []);
+            for (const s of slides) if (s.title && !list.includes(s.title)) list.push(s.title);
+        }
+    }
+    return (titlesCache = out);
+}
+
 const empty = (n: number) => Array.from({ length: n }, () => "");
 const rowsOf = (head: string[], n: number) => [head, ...Array.from({ length: n }, () => empty(head.length))];
 
