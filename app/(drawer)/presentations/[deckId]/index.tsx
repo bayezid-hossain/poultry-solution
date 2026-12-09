@@ -1,6 +1,7 @@
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
+import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -17,39 +18,47 @@ import { useDeck } from "@/lib/presentation/use-deck";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
-    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, Pencil, Play, Plus,
+    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
     RefreshCw, Share2, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, PixelRatio, Pressable, useWindowDimensions, View, type ListRenderItemInfo } from "react-native";
+import { ActivityIndicator, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
 import { toast } from "sonner-native";
 
 const PAD = 16;
 const GAP = 16;
 const LABEL_GAP = 4; // space between a thumbnail and its label
 
-function Separator() {
-    return <View style={{ height: GAP }} />;
-}
-
 // One sorter cell. Memoized: a deck change re-renders only the slides whose object changed (model updates
 // are immutable), and rotating or reloading with the same deck re-renders none.
-const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, onOpen, onMenu }: {
+// Tap opens the slide, press and hold drags it (SortableGrid), the "..." button opens the slide menu.
+const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, onOpen, onMenu, onDrag }: {
     slide: Slide; index: number; theme: Theme; width: number; labelH: number;
-    onOpen: (index: number) => void; onMenu: (index: number) => void;
+    onOpen: (index: number) => void; onMenu: (index: number) => void; onDrag: (index: number) => void;
 }) {
     return (
         <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Slide ${index + 1}${slide.title ? `, ${slide.title}` : ""}${slide.hidden ? ", hidden" : ""}`}
+            accessibilityHint="Press and hold to move it"
             onPress={() => onOpen(index)}
-            onLongPress={() => onMenu(index)}
+            onLongPress={() => onDrag(index)}
+            delayLongPress={DRAG_DELAY}
             style={{ width }}
             className="active:opacity-80"
         >
             <View pointerEvents="none" className="rounded-lg overflow-hidden border border-border" style={{ opacity: slide.hidden ? 0.4 : 1 }}>
                 <SlideCanvas slide={slide} theme={theme} width={width - 2} thumbnail />
             </View>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Slide ${index + 1} options`}
+                onPress={() => onMenu(index)}
+                hitSlop={6}
+                className="absolute top-1 right-1 w-8 h-8 items-center justify-center rounded-full bg-background/90 border border-border active:opacity-70"
+            >
+                <Icon as={MoreHorizontal} size={18} className="text-foreground" />
+            </Pressable>
             {/* Fixed height so every row has the same, known height (getItemLayout). */}
             <View className="flex-row items-center gap-1" style={{ marginTop: LABEL_GAP, height: labelH }}>
                 <Text className="text-xs font-bold text-foreground">{index + 1}</Text>
@@ -60,8 +69,6 @@ const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, 
     );
 });
 
-
-const keyExtractor = (s: Slide) => s.id;
 
 type NewSlideKind = "text" | "table" | "chartTable" | "photos1" | "photos2" | "photos3" | "photos4" | "section" | "blank";
 
@@ -154,11 +161,11 @@ export default function SlideSorterScreen() {
         openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
     }, [openLandscape, deckId]);
 
-    const renderItem = useCallback(({ item, index }: ListRenderItemInfo<Slide>) => (
-        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} />
+    const renderItem = useCallback((item: Slide, index: number, drag: (index: number) => void) => (
+        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} onDrag={drag} />
     ), [theme, thumbW, labelH, openEditor]);
-    // With numColumns the list is laid out in rows: `index` here is the row index.
-    const getItemLayout = useCallback((_: unknown, row: number) => ({ length: rowH, offset: PAD + headerH + row * (rowH + GAP), index: row }), [rowH, headerH]);
+    // Dropping a dragged slide: one undo step.
+    const onMove = useCallback((from: number, to: number) => commit((d) => moveSlide(d, from, to)), [commit]);
 
     const refresh = async () => {
         const orgId = membership?.orgId;
@@ -275,7 +282,7 @@ export default function SlideSorterScreen() {
                     )}
                 </Button>
             </View>
-            <Text variant="muted" className="text-xs">Tap a slide to edit it. Press and hold for more options.</Text>
+            <Text variant="muted" className="text-xs">Tap a slide to edit it. Press and hold to drag it to a new place. Tap ⋯ for more options.</Text>
         </View>
     );
 
@@ -287,17 +294,21 @@ export default function SlideSorterScreen() {
                     <Icon as={Undo2} size={20} className="text-foreground" />
                 </Pressable>
             } />
-            <FlatList
+            <SortableGrid
                 data={deck.slides}
-                keyExtractor={keyExtractor}
-                numColumns={2}
-                columnWrapperStyle={{ gap: GAP }}
+                columns={2}
+                cellW={thumbW}
+                cellH={rowH}
+                gapX={GAP}
+                gapY={GAP}
+                left={PAD}
+                top={PAD + headerH}
                 contentContainerStyle={{ padding: PAD, paddingBottom: 40 }}
-                ItemSeparatorComponent={Separator}
                 ListHeaderComponent={actions}
                 ListEmptyComponent={<Text variant="muted" className="text-center mt-6">No slides. Add one above.</Text>}
                 renderItem={renderItem}
-                getItemLayout={getItemLayout}
+                onMove={onMove}
+                floatingClassName="bg-background rounded-lg"
                 // Weak phones: draw few thumbnails per batch and keep a small window around the screen.
                 initialNumToRender={4}
                 maxToRenderPerBatch={4}

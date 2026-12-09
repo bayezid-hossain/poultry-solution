@@ -3,26 +3,45 @@ import { ActionSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
 import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
+import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { addElement, newId, removeElement, updateElement, updateSlide, type ElementPatch, type SlideElement } from "@/lib/presentation/model";
+import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ElementPatch, type Slide, type SlideElement } from "@/lib/presentation/model";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
-import { getTheme } from "@/lib/presentation/themes";
+import { getTheme, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, Eye, EyeOff, Image as ImageIcon, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
 
 const PAD = 48;      // room around the slide for handles and the rotate knob (SlideCanvas `pad`)
-const RAIL = 72;     // side rails with the top-bar controls
-const DARK = "#1F2933";
+const RAIL = 72;     // left rail with the top-bar controls
+
+// Slide sidebar (PowerPoint-style list of all slides between the rail and the canvas).
+const SIDEBAR_W = 168;
+const SIDE_PAD = 8;
+const NUM_W = 20;                                   // slide number column
+const SIDE_THUMB_W = SIDEBAR_W - 2 * SIDE_PAD - NUM_W;
+const SIDE_BORDER = 2;
+const SIDE_THUMB_H = Math.ceil(((SIDE_THUMB_W - 2 * SIDE_BORDER) * SLIDE_H) / SLIDE_W) + 2 * SIDE_BORDER;
+const SIDE_GAP = 8;
+
+// Collapsed or not, kept across sessions. Read once when this screen's module loads, so it is normally
+// known before the editor first draws (it waits for the rotation anyway).
+const SIDEBAR_KEY = "presentations:sidebarCollapsed";
+let sidebarCollapsed: boolean | null = null;
+const sidebarPref: Promise<boolean> = AsyncStorage.getItem(SIDEBAR_KEY)
+    .then((v) => (sidebarCollapsed = v === "true"))
+    .catch(() => false);
 
 type PendingMove = { slideId: string; elId: string; patch: ElementPatch };
 
@@ -36,8 +55,9 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
 }
 
 // The rails do not depend on the element being dragged, so they skip the re-render of every move.
-const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, onDone, onUndo, onRedo, onMore }: {
-    top: number; canUndo: boolean; canRedo: boolean; onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void;
+const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onMore, onToggleSlides }: {
+    top: number; canUndo: boolean; canRedo: boolean; collapsed: boolean;
+    onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void; onToggleSlides: () => void;
 }) {
     return (
         <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
@@ -45,17 +65,73 @@ const LeftRail = memo(function LeftRail({ top, canUndo, canRedo, onDone, onUndo,
             <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
             <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
             <RailButton label="More" icon={MoreVertical} onPress={onMore} />
+            <RailButton label={collapsed ? "Show slides" : "Hide slides"} icon={collapsed ? PanelLeftOpen : PanelLeftClose} onPress={onToggleSlides} />
         </View>
     );
 });
 
-const RightRail = memo(function RightRail({ top, i, count, busy, onGo }: { top: number; i: number; count: number; busy: boolean; onGo: (to: number) => void }) {
+// One sidebar row: number + thumbnail. Memoized on the slide object, so only slides that changed (and the
+// two whose "current" flag flips) redraw.
+const SideThumb = memo(function SideThumb({ slide, index, current, theme, onGo, onDrag }: {
+    slide: Slide; index: number; current: boolean; theme: Theme; onGo: (index: number) => void; onDrag: (index: number) => void;
+}) {
     return (
-        <View style={{ width: RAIL, paddingTop: top }} className="items-center gap-2">
-            <RailButton label="Previous slide" icon={ChevronLeft} disabled={i === 0} onPress={() => onGo(i - 1)} />
-            <Text className="text-xs font-bold" style={{ color: DARK }}>{i + 1}/{count}</Text>
-            <RailButton label="Next slide" icon={ChevronRight} disabled={i >= count - 1} onPress={() => onGo(i + 1)} />
-            {busy && <ActivityIndicator style={{ marginTop: 8 }} />}
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Slide ${index + 1}${slide.title ? `, ${slide.title}` : ""}${slide.hidden ? ", hidden" : ""}`}
+            accessibilityState={{ selected: current }}
+            accessibilityHint="Press and hold to move it"
+            onPress={() => onGo(index)}
+            onLongPress={() => onDrag(index)}
+            delayLongPress={DRAG_DELAY}
+            style={{ height: SIDE_THUMB_H }}
+            className="flex-row active:opacity-80"
+        >
+            <View style={{ width: NUM_W }} className="items-center pt-0.5 gap-1">
+                <Text className={`text-xs font-bold ${current ? "text-primary" : "text-muted-foreground"}`}>{index + 1}</Text>
+                {slide.hidden && <Icon as={EyeOff} size={11} className="text-muted-foreground" />}
+            </View>
+            <View pointerEvents="none" className={`rounded-md overflow-hidden ${current ? "border-primary" : "border-border"}`}
+                style={{ borderWidth: SIDE_BORDER, opacity: slide.hidden ? 0.4 : 1 }}>
+                <SlideCanvas slide={slide} theme={theme} width={SIDE_THUMB_W - 2 * SIDE_BORDER} thumbnail />
+            </View>
+        </Pressable>
+    );
+});
+
+// All slides, scrollable; tap to open one, press and hold to drag it to a new place. Gets the committed
+// slides (not live gesture previews), so dragging an element on the canvas does not redraw it.
+const SlideSidebar = memo(function SlideSidebar({ slides, current, theme, onGo, onMove }: {
+    slides: Slide[]; current: number; theme: Theme; onGo: (index: number) => void; onMove: (from: number, to: number) => void;
+}) {
+    const renderItem = useCallback((item: Slide, index: number, drag: (index: number) => void) => (
+        <SideThumb slide={item} index={index} current={index === current} theme={theme} onGo={onGo} onDrag={drag} />
+    ), [current, theme, onGo]);
+    return (
+        <View style={{ width: SIDEBAR_W }} className="border-r border-border bg-muted/30">
+            <View className="flex-row items-center justify-between px-3 h-9 border-b border-border">
+                <Text className="text-xs font-bold text-foreground">Slides</Text>
+                <Text accessibilityLabel={`Slide ${current + 1} of ${slides.length}`} className="text-xs font-bold text-muted-foreground">{current + 1} / {slides.length}</Text>
+            </View>
+            <SortableGrid
+                data={slides}
+                columns={1}
+                cellW={SIDEBAR_W - 2 * SIDE_PAD}
+                cellH={SIDE_THUMB_H}
+                gapY={SIDE_GAP}
+                left={SIDE_PAD}
+                top={SIDE_PAD}
+                contentContainerStyle={{ padding: SIDE_PAD }}
+                renderItem={renderItem}
+                onMove={onMove}
+                focusIndex={current}
+                floatingClassName="bg-background rounded-md"
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={5}
+                maxToRenderPerBatch={4}
+                windowSize={5}
+                removeClippedSubviews
+            />
         </View>
     );
 });
@@ -76,7 +152,7 @@ export default function SlideEditorScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const gate = useOrientationGate("landscape");
-    const { deck, error, preview, beginGesture, endGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
+    const { deck, committed, error, preview, beginGesture, endGesture, commit, undo, redo, canUndo, canRedo } = useDeck(deckId);
     const [index, setIndex] = useState(() => Math.max(0, Number(slideParam) || 0));
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
@@ -161,6 +237,36 @@ export default function SlideEditorScreen() {
         select(null);
         setIndex(to);
     }, [count, select]);
+
+    // A slide dropped at a new place in the sidebar: one undo step; the editor stays on the slide it shows.
+    const onMoveSlide = useCallback((from: number, to: number) => {
+        flushMove();
+        commit((d) => moveSlide(d, from, to));
+        setIndex((cur) => {
+            if (cur === from) return to;
+            if (from < cur && to >= cur) return cur - 1;
+            if (from > cur && to <= cur) return cur + 1;
+            return cur;
+        });
+    }, [flushMove, commit]);
+
+    // Sidebar shown or collapsed (remembered). The canvas is resized in one step (cheap on weak phones)
+    // behind a quick fade instead of animating its size frame by frame.
+    const [collapsed, setCollapsed] = useState(() => sidebarCollapsed ?? false);
+    useEffect(() => {
+        if (sidebarCollapsed == null) sidebarPref.then(setCollapsed);
+    }, []);
+    const canvasFade = useSharedValue(1);
+    const canvasStyle = useAnimatedStyle(() => ({ opacity: canvasFade.value }));
+    const toggleSlides = useCallback(() => {
+        canvasFade.set(0);
+        canvasFade.set(withDelay(60, withTiming(1, { duration: 180 })));
+        setCollapsed((c) => {
+            sidebarCollapsed = !c;
+            AsyncStorage.setItem(SIDEBAR_KEY, String(!c)).catch(() => {});
+            return !c;
+        });
+    }, [canvasFade]);
 
     // Portrait is requested before going back, so the sorter appears with the rotation already under way
     // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
@@ -266,10 +372,14 @@ export default function SlideEditorScreen() {
             <StatusBar hidden />
             <View className="flex-1 flex-row">
                 {/* Left rail: done, undo, redo, more */}
-                <LeftRail top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} />
+                <LeftRail top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} collapsed={collapsed}
+                    onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} onToggleSlides={toggleSlides} />
+
+                {/* Slide sidebar */}
+                {!collapsed && committed && <SlideSidebar slides={committed.slides} current={i} theme={theme} onGo={go} onMove={onMoveSlide} />}
 
                 {/* Canvas */}
-                <View className="flex-1 items-center justify-center" onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+                <Animated.View style={[{ flex: 1, alignItems: "center", justifyContent: "center" }, canvasStyle]} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
                     {area.w > 0 && (
                         <SlideCanvas
                             slide={slide}
@@ -282,10 +392,8 @@ export default function SlideEditorScreen() {
                         />
                     )}
                     {slide.hidden && <Text className="absolute top-2 text-xs text-muted-foreground">Hidden slide (skipped when presenting)</Text>}
-                </View>
-
-                {/* Right rail: slide navigation */}
-                <RightRail top={Math.max(insets.top, 8)} i={i} count={count} busy={busy} onGo={go} />
+                    {busy && <ActivityIndicator style={{ position: "absolute", top: Math.max(insets.top, 8) + 4, right: 12 }} />}
+                </Animated.View>
             </View>
 
             {/* Bottom: tools for the selection, or the add row */}

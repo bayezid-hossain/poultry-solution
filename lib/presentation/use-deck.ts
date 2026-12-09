@@ -74,7 +74,7 @@ function reuseUnchanged(prev: Deck | null, next: Deck): Deck {
 }
 
 // Deck state with undo/redo.
-// - preview(fn): live change during a gesture; no undo entry, no save.
+// - preview(fn): live change during a gesture; no undo entry, no save; `committed` does not change.
 // - beginGesture(): remember the deck as it is before a gesture (first call wins until commit).
 // - commit(fn?): a finished change. Pushes the pre-gesture snapshot (or the current deck when no
 //   gesture is open) onto the undo stack, clears redo and schedules a save. commit() with no fn and no
@@ -91,9 +91,13 @@ export function useDeck(deckId: string) {
     const gestureRef = useRef<Deck | null>(null);
     const seq = useRef(0); // bumps on every change, so a slow load never overwrites newer edits
 
+    // `committed` is the deck without live gesture previews: views that need not follow a drag frame by
+    // frame (the editor's slide sidebar) use it and skip those re-renders.
+    const [committed, setCommitted] = useState<Deck | null>(null);
     const set = useCallback((d: Deck | null) => {
         deckRef.current = d;
         setDeckState(d);
+        setCommitted(d);
     }, []);
     const syncStack = useCallback(() => setStack({ undo: undoRef.current.length, redo: redoRef.current.length }), []);
 
@@ -161,8 +165,10 @@ export function useDeck(deckId: string) {
         const d = deckRef.current;
         if (!d || loadingRef.current) return;
         seq.current++;
-        set(fn(d));
-    }, [set]);
+        const next = fn(d);
+        deckRef.current = next;
+        setDeckState(next);
+    }, []);
 
     const beginGesture = useCallback(() => {
         if (loadingRef.current) return;
@@ -232,6 +238,7 @@ export function useDeck(deckId: string) {
 
     return {
         deck,
+        committed,
         error,
         loading,
         preview,
