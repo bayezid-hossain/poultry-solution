@@ -1,3 +1,5 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { deckJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
@@ -19,7 +21,7 @@ import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
     ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
-    RefreshCw, Share2, Square, Table2, Trash2, Undo2,
+    RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
 import { ActivityIndicator, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
@@ -107,6 +109,7 @@ export default function SlideSorterScreen() {
     const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
     const [refreshing, setRefreshing] = useState(false);
     const [exporting, setExporting] = useState(false);
+    const ai = useAiFlow();
 
     const onExport = async (d: Deck) => {
         if (exporting) return;
@@ -265,6 +268,14 @@ export default function SlideSorterScreen() {
                         <Text className="font-bold">Export</Text>
                     </View>
                 </Button>
+                {/* ✨ AI for the whole deck: insights for every data slide, drafts for the narrative slides. */}
+                <Button variant="outline" className="h-11 px-4 rounded-xl" disabled={loading} accessibilityLabel="AI for the whole presentation"
+                    onPress={() => ai.start(deckJob({ utils: ai.utils, deck, theme, commit }))}>
+                    <View className="flex-row items-center gap-2">
+                        <Icon as={Sparkles} size={18} className="text-foreground" />
+                        <Text className="font-bold">AI</Text>
+                    </View>
+                </Button>
             </View>
             <View className="flex-row gap-3">
                 <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading} onPress={() => setAddAt(deck.slides.length)}>
@@ -341,6 +352,7 @@ export default function SlideSorterScreen() {
                 onCancel={() => setConfirm(null)}
                 onConfirm={() => { setConfirm(null); refresh(); }}
             />
+            {ai.sheets}
             {cover}
         </View>
     );

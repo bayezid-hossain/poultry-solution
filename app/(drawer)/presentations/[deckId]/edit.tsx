@@ -1,3 +1,5 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { slideJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
@@ -17,7 +19,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, Eye, EyeOff, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, Eye, EyeOff, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -58,15 +60,16 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
 }
 
 // The rails do not depend on the element being dragged, so they skip the re-render of every move.
-const ActionRail = memo(function ActionRail({ top, left, right, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onMore, onToggleSlides }: {
+const ActionRail = memo(function ActionRail({ top, left, right, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onAi, onMore, onToggleSlides }: {
     top: number; left: number; right: number; canUndo: boolean; canRedo: boolean; collapsed: boolean;
-    onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void; onToggleSlides: () => void;
+    onDone: () => void; onUndo: () => void; onRedo: () => void; onAi: () => void; onMore: () => void; onToggleSlides: () => void;
 }) {
     return (
         <View style={{ width: RAIL + left + right, paddingTop: top, paddingLeft: left, paddingRight: right }} className="items-center gap-2 border-l border-border">
             <RailButton label="Done" icon={Check} onPress={onDone} />
             <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
             <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
+            <RailButton label="AI for this slide" icon={Sparkles} onPress={onAi} />
             <RailButton label="More" icon={MoreVertical} onPress={onMore} />
             <RailButton label={collapsed ? "Show slides" : "Hide slides"} icon={collapsed ? PanelLeftOpen : PanelLeftClose} onPress={onToggleSlides} />
         </View>
@@ -326,6 +329,18 @@ export default function SlideEditorScreen() {
     useEffect(() => { slideRef.current = slide; });
     const selectedRef = useRef(selectedId);
     useEffect(() => { selectedRef.current = selectedId; });
+
+    // ✨ AI for the current slide (insights, draft, improve text, image). Reads the deck and slide at the tap
+    // through a ref, so the rail keeps a stable callback and skips re-renders during drags.
+    const { start: startAi, sheets: aiSheets, utils: aiUtils } = useAiFlow();
+    const deckNow = useRef(deck);
+    useEffect(() => { deckNow.current = deck; });
+    const onAi = useCallback(() => {
+        flushMove();
+        const d = deckNow.current, s = slideRef.current;
+        if (!d || !s) return;
+        startAi(slideJob({ utils: aiUtils, deck: d, slide: s, theme: getTheme(d.themeId), commit }));
+    }, [startAi, aiUtils, flushMove, commit]);
 
     const { viewGesture, zoomGestures } = useMemo(() => {
         const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
@@ -588,9 +603,9 @@ export default function SlideEditorScreen() {
             </View>
             </View>
 
-            {/* Right rail: done, undo, redo, more, slides toggle */}
+            {/* Right rail: done, undo, redo, AI, more, slides toggle */}
             <ActionRail left={0} right={insets.right} top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} collapsed={collapsed}
-                onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} onToggleSlides={toggleSlides} />
+                onDone={done} onUndo={onUndo} onRedo={onRedo} onAi={onAi} onMore={onMore} onToggleSlides={toggleSlides} />
             </View>
 
             <ActionSheet open={sheet === "image"} title="Add photo" onClose={closeSheet} actions={[
@@ -613,6 +628,7 @@ export default function SlideEditorScreen() {
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
             ]} />
+            {aiSheets}
             {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
             {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover overlay />}
         </View>

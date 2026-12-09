@@ -1,0 +1,346 @@
+// What AI offers at each level (element, text selection, slide, deck) and how each answer is applied.
+// Payloads come from ai-facts, changes from ai-apply; every `apply` is one commit (one undo step).
+import type { ReviewItem } from "@/components/presentation/AiReviewSheet";
+import type { AiAction, AiRunOptions } from "@/components/presentation/AiSheet";
+import type { AiJob, AiResult } from "@/components/presentation/AiFlow";
+import { applyDraft, applyImageToCard, applyInsights, applyRewriteRows } from "@/lib/presentation/ai-apply";
+import { discardImage, runDraft, runImage, runInsights, runRewrite, type AiLang, type AiUtils, type RewriteRequest } from "@/lib/presentation/ai-client";
+import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
+import { coverCrop, newImageElement } from "@/lib/presentation/images";
+import { addElement, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TextElement } from "@/lib/presentation/model";
+import { setPlainText } from "@/lib/presentation/rich-text";
+import type { Theme } from "@/lib/presentation/themes";
+import { Briefcase, FileText, Heading, ImagePlus, Languages, Lightbulb, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
+
+type Commit = (fn: (d: Deck) => Deck) => void;
+const TEXT_CAP = 3000;
+const langName = (l: AiLang) => (l === "bn" ? "Bangla" : "English");
+
+// ---- shared pieces
+
+const TEXT_ACTIONS: AiAction[] = [
+    { key: "shorter", label: "Shorter", description: "Same meaning in fewer words", icon: Scissors, kind: "text" },
+    { key: "professional", label: "Professional", description: "Clear, formal wording for the review", icon: Briefcase, kind: "text" },
+    { key: "grammar", label: "Fix grammar", description: "Spelling and grammar only", icon: SpellCheck, kind: "text" },
+    { key: "translate", label: "Translate", description: "Into the language chosen above", icon: Languages, kind: "text" },
+    { key: "custom", label: "Rewrite as…", description: "Your own instruction", icon: PenLine, kind: "text", needsPrompt: true, placeholder: "e.g. as three bullet points" },
+];
+
+const imageAction = (label: string, description: string): AiAction => ({
+    key: "image", label, description, icon: ImagePlus, kind: "image", needsPrompt: true, placeholder: "e.g. healthy broiler chicks in a clean shed",
+});
+
+function textRequest(key: string, opts: AiRunOptions, text: string): RewriteRequest {
+    const mode = key as RewriteRequest["mode"];
+    if (mode === "translate") return { mode, instruction: `Translate into ${langName(opts.lang)}.`, text };
+    if (mode === "custom") return { mode, instruction: opts.prompt, text };
+    return { mode, text };
+}
+
+const slideOf = (d: Deck, slideId: string) => d.slides.find((s) => s.id === slideId);
+const withSlide = (d: Deck, slideId: string, fn: (s: Slide) => Slide): Deck => {
+    const s = slideOf(d, slideId);
+    return s ? updateSlide(d, slideId, { elements: fn(s).elements }) : d;
+};
+const elementOf = <K extends SlideElement["kind"]>(d: Deck, slideId: string, id: string, kind: K) =>
+    slideOf(d, slideId)?.elements.find((e): e is Extract<SlideElement, { kind: K }> => e.id === id && e.kind === kind);
+
+// New plain text for a text element; its word formatting follows the edit (rich-text helpers).
+function setText(d: Deck, slideId: string, id: string, text: string): Deck {
+    const el = elementOf(d, slideId, id, "text");
+    return el ? updateElement(d, slideId, id, setPlainText(el, text)) : d;
+}
+
+const bulletsText = (bullets: { text: string }[]) => bullets.map((b) => `• ${b.text}`).join("\n");
+const parseBullets = (text: string) => text.split("\n").map((l) => l.replace(/^\s*[•\-*]\s*/, "").trim()).filter(Boolean);
+const short = (t: string, n = 40) => (t.length > n ? `${t.slice(0, n - 1).trim()}…` : t);
+
+// A one-slide deck for the ai-facts payload builders (they only read `slides`). `onlyChartId`: that chart is
+// the one described (ai-facts takes the largest chart of a slide).
+function oneSlideDeck(slide: Slide, onlyChartId?: string): Deck {
+    const elements = onlyChartId ? slide.elements.filter((e) => e.kind !== "chart" || e.id === onlyChartId) : slide.elements;
+    return { id: "", title: "", month: "", officerName: "", themeId: "", createdAt: "", updatedAt: "", slides: [{ ...slide, hidden: false, elements }] };
+}
+
+// The slide's title text box: the text equal to the slide title, else the highest text near the top.
+function titleElementOf(slide: Slide): TextElement | undefined {
+    const texts = slide.elements.filter((e): e is TextElement => e.kind === "text" && !e.aiRole);
+    const t = (slide.title ?? "").trim();
+    return (t ? texts.find((e) => e.text.trim() === t) : undefined) ?? [...texts].filter((e) => e.y < 140).sort((a, b) => a.y - b.y)[0];
+}
+
+// Every selected item applied in ONE commit (one undo step).
+const commitAll = (commit: Commit, sel: ReviewItem[], fn: (d: Deck, it: ReviewItem) => Deck) => commit((d) => sel.reduce(fn, d));
+
+async function insightsFor(utils: AiUtils, deck: Deck, opts: AiRunOptions, theme: Theme, commit: Commit): Promise<AiResult | null> {
+    const payload = insightSlides(deck);
+    if (!payload.length) return null;
+    const r = await runInsights(utils, payload, opts.lang);
+    const titles = new Map(payload.map((p) => [p.slideId, p.title]));
+    const items: ReviewItem[] = r.slides
+        .filter((s) => s.bullets.length > 0)
+        .map((s) => ({ id: s.slideId, title: `Key insights: ${titles.get(s.slideId) || "slide"}`, text: bulletsText(s.bullets) }));
+    return {
+        items,
+        apply: (sel) => commitAll(commit, sel, (d, it) => withSlide(d, it.id, (s) => applyInsights(s, parseBullets(it.text ?? ""), theme))),
+    };
+}
+
+async function imageFor(utils: AiUtils, opts: AiRunOptions, shape: "slide" | "card", title: string, place: (d: Deck, photo: { uri: string; naturalW: number; naturalH: number }) => Deck, commit: Commit): Promise<AiResult> {
+    const photo = await runImage(utils, opts.prompt ?? "", opts.style ?? "photo", shape);
+    return {
+        items: [{ id: "image", title, imageUri: photo.uri }],
+        apply: () => commit((d) => place(d, photo)),
+        discard: () => { discardImage(photo.uri); },
+    };
+}
+
+// ---- element level (✨ in the element toolbar)
+
+export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; theme: Theme; commit: Commit }): AiJob | null {
+    const { utils, el, slide, theme, commit } = p;
+    const sid = slide.id;
+
+    if (el.kind === "text") {
+        return {
+            title: "AI: this text",
+            actions: TEXT_ACTIONS,
+            run: async (key, opts) => {
+                const r = await runRewrite(utils, textRequest(key, opts, el.text.slice(0, TEXT_CAP)), opts.lang);
+                const out = r.text?.trim();
+                if (!out) return null;
+                const rest = el.text.slice(TEXT_CAP);   // a very long box: only the first part was sent
+                return {
+                    items: [{ id: el.id, title: TEXT_ACTIONS.find((a) => a.key === key)?.label ?? "Text", text: out }],
+                    apply: ([it]) => commit((d) => setText(d, sid, el.id, (it.text ?? "") + rest)),
+                };
+            },
+        };
+    }
+
+    if (el.kind === "table") {
+        if (el.linkedChartId) return null;   // mirrors its chart: edit the chart instead
+        const actions: AiAction[] = [
+            { key: "names", label: "Fix names and spelling", description: "Spelling, capitals, the same name written the same way", icon: SpellCheck, kind: "text" },
+            ...(el.headerRow ? [{ key: "headers", label: "Translate headers", description: "Column headers into the language chosen above", icon: Languages, kind: "text" as const }] : []),
+            { key: "fill", label: "Fill empty cells", description: "From the other columns where the answer is clear", icon: Table2, kind: "text" },
+            { key: "custom", label: "Rewrite as…", description: "Your own instruction", icon: PenLine, kind: "text", needsPrompt: true, placeholder: "e.g. write areas in capitals" },
+        ];
+        return {
+            title: "AI: this table",
+            actions,
+            run: async (key, opts) => {
+                const input = rewriteInput(el);
+                if (!("rows" in input)) return null;
+                const rows = key === "headers" ? input.rows.slice(0, 1) : input.rows;
+                const req: RewriteRequest =
+                    key === "names" ? { mode: "grammar", instruction: "Fix spelling and capitalisation; write the same name the same way in every row.", rows }
+                    : key === "headers" ? { mode: "translate", instruction: `Translate these column headers into ${langName(opts.lang)}.`, rows }
+                    : key === "fill" ? { mode: "custom", instruction: "Fill empty cells from the other columns where the answer is clear. Leave a cell empty when unsure. Do not change filled cells.", rows }
+                    : { mode: "custom", instruction: opts.prompt, rows };
+                const r = await runRewrite(utils, req, opts.lang);
+                if (!r.rows?.length) return null;
+                const preview = applyRewriteRows(el, input.cols, r.rows);
+                return {
+                    items: [{ id: el.id, title: actions.find((a) => a.key === key)?.label ?? "Table", rows: preview }],
+                    apply: () => commit((d) => {
+                        const cur = elementOf(d, sid, el.id, "table");
+                        return cur ? updateElement(d, sid, el.id, { rows: applyRewriteRows(cur, input.cols, r.rows!) }) : d;
+                    }),
+                };
+            },
+        };
+    }
+
+    if (el.kind === "chart") {
+        return {
+            title: "AI: this chart",
+            actions: [
+                { key: "insights", label: "Write insights", description: "2-3 key points beside the chart, from its numbers", icon: Lightbulb, kind: "text" },
+                { key: "title", label: "Suggest a clearer title", description: "A short title that says what the chart shows", icon: Heading, kind: "text" },
+            ],
+            run: async (key, opts) => {
+                if (key === "insights") return insightsFor(utils, oneSlideDeck(slide, el.id), opts, theme, commit);
+                const r = await runRewrite(utils, { mode: "custom", instruction: "Suggest one short, clear slide title (at most 8 words) for this chart. Reply with the title only.", text: chartSummary(slide, el) }, opts.lang);
+                const t = r.text?.trim().replace(/^["'“]|["'”]$/g, "");
+                if (!t) return null;
+                return {
+                    items: [{ id: "title", title: "Slide title", text: t }],
+                    apply: ([it]) => commit((d) => {
+                        const s = slideOf(d, sid);
+                        const title = (it.text ?? "").trim();
+                        if (!s || !title) return d;
+                        const te = titleElementOf(s);
+                        const next = te ? setText(d, sid, te.id, title) : d;
+                        return updateSlide(next, sid, { title });
+                    }),
+                };
+            },
+        };
+    }
+
+    if ((el.kind === "shape" && el.shape === "roundRect") || el.kind === "image") {
+        return {
+            title: "AI: image",
+            actions: [imageAction("Generate image", "Describe it in a few words; it fills this card")],
+            run: (_key, opts) => imageFor(utils, opts, "card", "Generated image", (d, photo) => applyImageToCard(d, sid, el.id, photo), commit),
+        };
+    }
+    return null;
+}
+
+function chartSummary(slide: Slide, c: ChartElement): string {
+    const lines = [
+        `Current title: ${slide.title ?? ""}`,
+        `Categories: ${c.categories.join(", ")}`,
+        ...c.series.map((s) => `${s.name}: ${s.values.map((v) => (v == null ? "-" : String(v))).join(", ")}`),
+    ];
+    return lines.join("\n").slice(0, TEXT_CAP);
+}
+
+// ---- text editor (acts on the selected words, or all)
+
+export function selectionJob(p: { utils: AiUtils; text: string; range: [number, number]; onApply: (next: string) => void }): AiJob {
+    const { utils, text, onApply } = p;
+    const [a, b] = p.range;
+    const part = text.slice(a, b);
+    return {
+        title: a === 0 && b === text.length ? "AI: all text" : "AI: selected words",
+        subtitle: short(part.replace(/\s+/g, " "), 80),
+        actions: TEXT_ACTIONS,
+        run: async (key, opts) => {
+            const r = await runRewrite(utils, textRequest(key, opts, part.slice(0, TEXT_CAP)), opts.lang);
+            const out = r.text?.trim();
+            if (!out) return null;
+            return {
+                items: [{ id: "sel", title: TEXT_ACTIONS.find((x) => x.key === key)?.label ?? "Text", text: out }],
+                apply: ([it]) => onApply(text.slice(0, a) + (it.text ?? "") + part.slice(TEXT_CAP) + text.slice(b)),
+            };
+        },
+    };
+}
+
+// ---- slide level (✨ in the editor's right rail)
+
+// Text boxes "Improve all text" rewrites: not the title, not the AI insights panel, not empty.
+const improvable = (slide: Slide) => {
+    const title = titleElementOf(slide);
+    return slide.elements.filter((e): e is TextElement => e.kind === "text" && !e.aiRole && e.id !== title?.id && e.text.trim().length > 2);
+};
+const PART = /^\[(\d+)\]\s*$/;
+
+export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: Theme; commit: Commit }): AiJob {
+    const { utils, deck, slide, theme, commit } = p;
+    const sid = slide.id;
+    const hasInsights = insightSlides(oneSlideDeck(slide)).length > 0;
+    const draft = draftSlide(slide);
+    const texts = improvable(slide);
+    const cards = slide.elements.filter((e) => e.kind === "shape" && e.shape === "roundRect").sort((x, y) => x.y - y.y || x.x - y.x);
+    const background = !cards.length && ["title", "section", "image", "custom", "text"].includes(slide.type);
+
+    const actions: AiAction[] = [
+        ...(hasInsights ? [{ key: "insights", label: "Write insights", description: "2-3 key points from this slide's numbers", icon: Lightbulb, kind: "text" as const }] : []),
+        ...(draft ? [{ key: "draft", label: "Draft this slide", description: "From this month's numbers; keeps your own lines", icon: FileText, kind: "text" as const }] : []),
+        ...(texts.length ? [{ key: "improve", label: "Improve all text", description: `Clearer wording for ${texts.length} text box${texts.length > 1 ? "es" : ""}`, icon: Type, kind: "text" as const }] : []),
+        ...(cards.length ? [imageAction("Generate an illustration", "Fills the first photo card on this slide")]
+            : background ? [imageAction("Generate a background", "A picture behind everything on this slide")] : []),
+    ];
+
+    return {
+        title: "AI: this slide",
+        subtitle: slide.title ? short(slide.title, 60) : undefined,
+        actions,
+        empty: "Nothing for AI on this slide yet. Add text, a table or a chart.",
+        run: async (key, opts) => {
+            if (key === "insights") return insightsFor(utils, oneSlideDeck(slide), opts, theme, commit);
+            if (key === "draft" && draft) {
+                const r = await runDraft(utils, { facts: draftFacts(deck), slides: [draft] }, opts.lang);
+                const s = r.slides.find((x) => x.slideId === sid) ?? r.slides[0];
+                if (!s || (!s.text?.trim() && !s.rows?.length)) return null;
+                return {
+                    items: [{ id: sid, title: `Draft: ${short(slide.title ?? "slide")}`, text: s.rows?.length ? undefined : s.text?.trim(), rows: s.rows }],
+                    apply: ([it]) => commit((d) => withSlide(d, sid, (x) => applyDraft(x, it.rows ? { rows: it.rows } : { text: it.text }))),
+                };
+            }
+            if (key === "improve") {
+                const joined = texts.map((t, k) => `[${k + 1}]\n${t.text}`).join("\n").slice(0, TEXT_CAP);
+                const r = await runRewrite(utils, { mode: "professional", instruction: "Improve each numbered part separately. Keep every [n] marker line and the order.", text: joined }, opts.lang);
+                const parts = splitParts(r.text ?? "");
+                const items: ReviewItem[] = texts
+                    .map((t, k) => ({ el: t, out: parts.get(k + 1)?.trim() }))
+                    .filter((x): x is { el: TextElement; out: string } => !!x.out && x.out !== x.el.text.trim())
+                    .map((x) => ({ id: x.el.id, title: short(x.el.text.replace(/\s+/g, " ")), text: x.out }));
+                return { items, apply: (sel) => commitAll(commit, sel, (d, it) => setText(d, sid, it.id, it.text ?? "")) };
+            }
+            if (key === "image") {
+                if (cards.length) {
+                    const card = cards[0];
+                    return imageFor(utils, opts, "card", "Illustration for the photo card", (d, photo) => applyImageToCard(d, sid, card.id, photo), commit);
+                }
+                return imageFor(utils, opts, "slide", "Slide background", (d, photo) => {
+                    const s = slideOf(d, sid);
+                    if (!s) return d;
+                    const box = { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H };
+                    const z = Math.min(0, ...s.elements.map((e) => e.z)) - 1;
+                    return addElement(d, sid, { ...newImageElement(photo, box, z), crop: coverCrop(photo.naturalW, photo.naturalH, box) });
+                }, commit);
+            }
+            return null;
+        },
+    };
+}
+
+// "[1]\n...\n[2]\n..." -> part number -> text.
+function splitParts(text: string): Map<number, string> {
+    const out = new Map<number, string>();
+    let cur: number | null = null;
+    let buf: string[] = [];
+    const flush = () => { if (cur != null) out.set(cur, buf.join("\n")); };
+    for (const line of text.split("\n")) {
+        const m = PART.exec(line.trim());
+        if (m) { flush(); cur = Number(m[1]); buf = []; }
+        else if (cur != null) buf.push(line);
+    }
+    flush();
+    return out;
+}
+
+// ---- deck level (✨ in the slide sorter)
+
+export function deckJob(p: { utils: AiUtils; deck: Deck; theme: Theme; commit: Commit }): AiJob {
+    const { utils, deck, theme, commit } = p;
+    const data = insightSlides(deck);
+    const drafts = draftPayload(deck);
+    const index = new Map(deck.slides.map((s, i) => [s.id, i + 1]));
+    const actions: AiAction[] = [
+        ...(data.length ? [{ key: "insights", label: "Insights for all data slides", description: `${data.length} slide${data.length > 1 ? "s" : ""}, one AI use`, icon: Lightbulb, kind: "text" as const }] : []),
+        ...(drafts.slides.length ? [{ key: "drafts", label: "Draft all narrative slides", description: "Targets, Work Plan, Problems; one AI use", icon: FileText, kind: "text" as const }] : []),
+    ];
+    return {
+        title: "AI: whole presentation",
+        actions,
+        empty: "No data or narrative slides in this presentation.",
+        run: async (key, opts) => {
+            if (key === "insights") {
+                const r = await insightsFor(utils, deck, opts, theme, commit);
+                if (r) r.items = r.items.map((it) => ({ ...it, title: `Slide ${index.get(it.id) ?? "?"}: ${it.title.replace(/^Key insights: /, "")}` }));
+                return r;
+            }
+            if (key === "drafts") {
+                const r = await runDraft(utils, drafts, opts.lang);
+                const items: ReviewItem[] = r.slides
+                    .filter((s) => index.has(s.slideId) && (s.text?.trim() || s.rows?.length))
+                    .map((s) => {
+                        const slide = deck.slides.find((x) => x.id === s.slideId);
+                        return { id: s.slideId, title: `Slide ${index.get(s.slideId)}: ${short(slide?.title ?? "")}`, text: s.rows?.length ? undefined : s.text?.trim(), rows: s.rows };
+                    });
+                return {
+                    items,
+                    apply: (sel) => commitAll(commit, sel, (d, it) => withSlide(d, it.id, (x) => applyDraft(x, it.rows ? { rows: it.rows } : { text: it.text }))),
+                };
+            }
+            return null;
+        },
+    };
+}
+

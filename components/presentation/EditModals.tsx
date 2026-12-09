@@ -1,3 +1,5 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { selectionJob } from "@/components/presentation/ai-jobs";
 import { ORIENTATIONS, Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
 import { Icon } from "@/components/ui/icon";
@@ -6,7 +8,7 @@ import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
 import type { ChartSeries, TextRun } from "@/lib/presentation/model";
 import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Trash2, Underline } from "lucide-react-native";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, Trash2, Underline } from "lucide-react-native";
 import { deleteCol, deleteRow, insertCol, insertRow, moveCol, moveRow, normalize } from "@/lib/presentation/grid";
 import { memo, useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, Text as RNText, ScrollView, TextInput, View } from "react-native";
@@ -196,6 +198,18 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
     };
     const setColour = (c: string) => apply({ c: c.toUpperCase() === base.color.toUpperCase() ? null : c });
 
+    // AI rewrites the selected words, or all the text. The answer goes in through applyTextEdit, so the
+    // formatting of the words around it (and of words AI kept) survives; Save then commits as usual.
+    const ai = useAiFlow();
+    const askAi = () => {
+        Keyboard.dismiss();
+        const range: [number, number] = e > s ? [s, e] : [0, text.length];
+        ai.start(selectionJob({
+            utils: ai.utils, text, range,
+            onApply: (next) => { updatePending(null); updateRuns(applyTextEdit(runsRef.current, next)); },
+        }));
+    };
+
     const runFull = (r: TextRun) => ({
         fontWeight: (r.b ?? base.bold) ? ("700" as const) : ("400" as const),
         fontStyle: (r.i ?? base.italic) ? ("italic" as const) : ("normal" as const),
@@ -220,6 +234,8 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
                 })}
                 <View className="w-px h-7 bg-border mx-1" />
                 <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label={e > s ? "AI for the selected words" : "AI for all the text"} icon={Sparkles} onPress={() => { if (text.trim()) askAi(); }} />
                 {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
             </ScrollView>
             <View className="flex-1 px-5 pb-2">
@@ -237,6 +253,7 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
                 </TextInput>
             </View>
             {!keyboard && <Footer onCancel={onCancel} onSave={() => onSave({ text, runs: compactRuns(runs) })} />}
+            {ai.sheets}
         </Sheet>
     );
 }, skipWhileClosed);
