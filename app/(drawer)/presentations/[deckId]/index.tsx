@@ -25,7 +25,7 @@ import {
     Palette, RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
-import { ActivityIndicator, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, BackHandler, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
 import { toast } from "sonner-native";
 
 const PAD = 16;
@@ -197,8 +197,19 @@ export default function SlideSorterScreen() {
         }
     };
 
+    // Back from the sorter goes to the deck list. The sorter is the first screen of its own Stack inside the
+    // app Drawer, and the Drawer's default back behaviour ("firstRoute") would jump to the dashboard. Scoped
+    // to focus, so it is not registered while the editor or presenter (pushed on top) handles back itself.
+    const toDeckList = useCallback(() => { router.navigate("/presentations" as any); }, [router]);
+    useFocusEffect(
+        useCallback(() => {
+            const sub = BackHandler.addEventListener("hardwareBackPress", () => { toDeckList(); return true; });
+            return () => sub.remove();
+        }, [toDeckList]),
+    );
+
     const back = (
-        <Pressable accessibilityLabel="Back to presentations" accessibilityRole="button" onPress={() => router.navigate("/presentations" as any)}
+        <Pressable accessibilityLabel="Back to presentations" accessibilityRole="button" onPress={toDeckList}
             className="w-10 h-10 items-center justify-center rounded-lg active:bg-accent mr-2">
             <Icon as={ArrowLeft} size={22} className="text-foreground" />
         </Pressable>

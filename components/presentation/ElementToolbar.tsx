@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { elementJob } from "@/components/presentation/ai-jobs";
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
-import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
+import { applyChartData, chartFromTable, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
@@ -186,6 +186,14 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="+ Row" icon={Rows3} onPress={() => patch({ rows: [...el.rows, Array(cols).fill("")] })} />
                 <ToolButton label="+ Col" icon={Table2} onPress={() => patch({ rows: el.rows.map((r) => [...r, ...Array(cols - r.length).fill(""), ""]) })} />
                 <ToolButton label="Header" icon={el.headerRow ? Eye : EyeOff} active={el.headerRow} onPress={() => patch({ headerRow: !el.headerRow })} />
+                <ToolButton label="Make chart" icon={BarChart3} onPress={() => {
+                    // A chart of this table's numbers, linked to it (one undo step).
+                    const made = chartFromTable(slide, el.id);
+                    if (!made) { toast("This table has no numbers to chart."); return; }
+                    editSlide(() => made.slide);
+                    onSelect(made.chartId);
+                    toast(made.replaced ? "Chart made from the table and linked to it. It replaces the drawn chart." : "Chart made from the table and linked to it.");
+                }} />
             </>
         );
     } else if (el.kind === "shape") {

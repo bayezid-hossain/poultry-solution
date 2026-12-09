@@ -449,10 +449,13 @@ export default function SlideEditorScreen() {
         else router.replace(`/presentations/${deckId}` as any);
     }, [router, deckId, scheme]);
     // Android back button / back gesture: leave through done() too, so the loading cover is up before rotating.
-    useEffect(() => {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
-        return () => sub.remove();
-    }, [done]);
+    // Registered only while focused, so it never runs alongside another presentation screen's handler.
+    useFocusEffect(
+        useCallback(() => {
+            const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
+            return () => sub.remove();
+        }, [done]),
+    );
 
     const renderOverlay = useCallback((el: SlideElement, scale: number, origin: number) => (
         <ElementHandles
