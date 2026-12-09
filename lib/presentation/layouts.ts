@@ -1,5 +1,5 @@
 import { chartTableRows } from "./chart-link";
-import { newId, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
+import { newId, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import type { Theme } from "./themes";
 
 // Logo asset key; the renderer and exporter resolve it (see SlideCanvas and export.ts).
@@ -94,4 +94,66 @@ export function captionedPhotosSlide(p: { title: string; subtitle?: string; capt
         els.push(text(p.caption, { x, y: y + 200, w: 564, h: 66 }, { fontSize: 10, color: theme.bodyColor }));
     }
     return base("photos", "photos4", p.title, els);
+}
+
+// ---- seasonal management slides (native shapes + text + table, all editable)
+// A card body is a heading plus short lines; CARD_PT text keeps one body line under ~36 (key points) or ~48
+// (brooding) characters on one line. Card heights fit 3 lines (heading + 2 body lines).
+export type CardPoint = { heading: string; body: string };
+const CARD_PT = 15;
+const CARD_H = 112;
+
+const shape = (kind: ShapeElement["shape"], r: { x: number; y: number; w: number; h: number }, style: ShapeElement["style"], z = 1): ShapeElement =>
+    ({ id: newId(), kind: "shape", shape: kind, ...r, rotation: 0, z, style });
+
+// A filled rounded card: bold coloured heading on the first line, bulleted body lines under it.
+function card(p: CardPoint, label: string, r: { x: number; y: number; w: number; h: number }, theme: Theme): TextElement {
+    const heading = `${label}${p.heading}`;
+    const body = p.body.split("\n").map((l) => `• ${l}`).join("\n");
+    const runs: TextRun[] = [{ t: heading, b: true, c: theme.accent2 }, { t: `\n${body}` }];
+    return { ...text(`${heading}\n${body}`, r, { fontSize: CARD_PT, color: theme.bodyColor, fill: theme.tableStripe, borderColor: "#D7E6D2", radius: 16 }, 3), runs };
+}
+
+// 5 numbered cards around a centre circle: 2 left, 2 right, 1 under the circle. Subtitle under the title, footer line.
+export function keyPointsSlide(p: { title: string; subtitle: string; centre: string; points: CardPoint[]; footer: string; source?: string }, theme: Theme): Slide {
+    const W = 430, cx = 640, cy = 304, r = 130, ring = 146;
+    const left = 64, right = 1216 - W, rows = [168, 336], bottomY = 470;
+    const slots = [[left, rows[0]], [left, rows[1]], [right, rows[0]], [right, rows[1]], [cx - W / 2, bottomY]];
+    const els: SlideElement[] = [
+        ...header(p.title, theme),
+        text(p.subtitle, { x: 64, y: 104, w: 1060, h: 34 }, { fontSize: 15, bold: true, color: theme.mutedColor }),
+        shape("ellipse", { x: cx - ring, y: cy - ring, w: 2 * ring, h: 2 * ring }, { fill: `${theme.accent}40` }, 1),
+        shape("ellipse", { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r }, { fill: theme.accent2 }, 2),
+        // unfilled text box sized to its (3) lines, so it sits centred in the circle in the app and in PowerPoint
+        text(p.centre, { x: cx - 110, y: cy - 56, w: 220, h: 112 }, { fontSize: 20, bold: true, color: theme.onAccent, align: "center" }, 3),
+    ];
+    // connectors (thin bars, drawn the same in the app and in PowerPoint) from each side card to the circle edge,
+    // and from the circle down to the bottom card
+    for (const [x, y] of slots.slice(0, 4)) {
+        const ly = y + CARD_H / 2, dy = ly - cy, dx = Math.sqrt(Math.max(0, r * r - dy * dy));
+        const x1 = Math.round(x === left ? left + W : cx + dx), x2 = Math.round(x === left ? cx - dx : right);
+        els.push(shape("rect", { x: x1, y: ly - 2, w: x2 - x1, h: 4 }, { fill: theme.accent }, 0));
+    }
+    els.push(shape("rect", { x: cx - 2, y: cy + r, w: 4, h: bottomY - (cy + r) }, { fill: theme.accent }, 0));
+    p.points.slice(0, 5).forEach((pt, i) => els.push(card(pt, `${i + 1}. `, { x: slots[i][0], y: slots[i][1], w: W, h: CARD_H }, theme)));
+    els.push(text(p.footer, { x: 64, y: 626, w: 1152, h: 36 }, { fontSize: 15, italic: true, color: theme.mutedColor, align: "center" }));
+    return base("custom", "keyPoints", p.title, els, p.source);
+}
+
+// Brooding sheet: temperature table (with its caption) and a note card on the left, 3 cards on the right,
+// the centre message as a banner under both columns.
+export function broodingSlide(p: { title: string; centre: string; sections: CardPoint[]; table: string[][]; tableTitle?: string; note?: CardPoint; source?: string }, theme: Theme): Slide {
+    const LW = 540, RX = 636, RW = 1216 - RX, top = 128, bottom = 572, rowH = 34;
+    const tableY = top + 36;
+    const table: TableElement = { id: newId(), kind: "table", rows: p.table, headerRow: true, x: 64, y: tableY, w: LW, h: rowH * p.table.length, rotation: 0, z: 2, style: { fontSize: 13, color: theme.bodyColor } };
+    const els: SlideElement[] = [
+        ...header(p.title, theme),
+        text(p.tableTitle ?? "Recommended brooding temperature", { x: 64, y: top, w: LW, h: 32 }, { fontSize: 15, bold: true, color: theme.accent2 }),
+        table,
+    ];
+    if (p.note) els.push(card(p.note, "", { x: 64, y: bottom - CARD_H, w: LW, h: CARD_H }, theme));
+    const gap = (bottom - top - 3 * CARD_H) / 2;
+    p.sections.slice(0, 3).forEach((s, i) => els.push(card(s, "", { x: RX, y: Math.round(top + i * (CARD_H + gap)), w: RW, h: CARD_H }, theme)));
+    els.push(text(p.centre, { x: 380, y: 604, w: 520, h: 44 }, { fontSize: 18, bold: true, color: theme.onAccent, fill: theme.accent2, radius: 22, align: "center" }, 3));
+    return base("custom", "brooding", p.title, els, p.source);
 }

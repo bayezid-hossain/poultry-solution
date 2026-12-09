@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
 import { buildDeck, carryOver, farmerAreas, type AutoData } from "../lib/presentation/templates";
-import { sectionSlide } from "../lib/presentation/layouts";
+import { photosSlide, sectionSlide } from "../lib/presentation/layouts";
+import { seasonContent } from "../lib/presentation/season-content";
 import { getTheme } from "../lib/presentation/themes";
 
 const theme = getTheme("newhope");
@@ -170,6 +171,9 @@ assert.ok(nextTitle.elements.some((e) => e.kind === "text" && e.text === "Decemb
 assert.ok(nextTitle.elements.every((e) => !t0.elements.some((o) => o.id === e.id)) && nextTitle.id !== t0.id, "new ids");
 
 // ---- reference template (officer's real monthly deck)
+const WINTER = ["Winter Management: Key to Success for Local Broiler Farms", "Brooding Management Is Everything in Winter"];
+const SUMMER = ["Summer Management: Beating Heat Stress in Broiler Farms", "Brooding Management in Summer: Avoid Overheating"];
+const MONSOON = ["Monsoon Management: Controlling Humidity and Wet Litter", "Brooding Management in Monsoon: Keep It Dry"];
 const tx = (s: { elements: { kind: string }[] }) => s.elements.filter((e): e is { kind: "text"; text: string } => e.kind === "text").map((e) => e.text);
 const tableOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "table") as { kind: "table"; rows: string[][] } | undefined;
 const chartOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "chart") as { kind: "chart"; categories: string[]; series: { name: string; values: (number | null)[] }[] } | undefined;
@@ -180,7 +184,7 @@ assert.deepEqual(built.slides.map((s) => s.title), [
     "Broiler Customer List", "Broiler Contract Farming Other Companies Policy", "Month Wise Daily Avg. Farm Visit",
     "Analysis of Production Record", "This Month Production Record", "Jan To Dec Broiler Performance", "Other Company Production Record In This Month",
     "Monthly Feed Sale (Ton)", "Faced with problems from Jan To Dec - 2026", "Jan – Dec Addition Farm List", "Jan – Dec Cancelation Farm List",
-    "Yearly FCR record", "My Area Yearly Price Summary", "Problems and Winter Management", "Winter Management", "Problems & Solution",
+    "Yearly FCR record", "My Area Yearly Price Summary", "Problems and Winter Management", "Winter Management: Key to Success for Local Broiler Farms", "Brooding Management Is Everything in Winter", "Problems & Solution",
     "Target and Work Plan", "Targets November - 2026", "Work Plan", "Market Visit", "Thank You All",
 ]);
 const byTitle = (d: typeof built, t: string) => d.slides.find((s) => s.title === t)!;
@@ -194,7 +198,7 @@ assert.equal(contentsItems(built)[12], "13. Target & Workplan");
 assert.ok(built.slides[1].elements.every((e) => e.y + e.h <= 720 && e.x + e.w <= 1280), "contents fit on the slide");
 const may = buildDeck({ month: "2026-05", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
 assert.equal(contentsItems(may)[3], "4. Summer Management");
-assert.ok(may.slides.some((s) => s.title === "Problems and Summer Management") && may.slides.some((s) => s.title === "Summer Management"));
+assert.ok(may.slides.some((s) => s.title === "Problems and Summer Management"));
 assert.equal(contentsItems(buildDeck({ month: "2026-08", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} }))[3], "4. Monsoon Management");
 
 // working area prefilled from the farmers' locations (grouped ignoring case/spaces, most farmers first)
@@ -283,18 +287,22 @@ assert.ok(tx(mv).includes("New farm & old farm visit pictures"));
 assert.equal(mv.elements.filter((e) => e.kind === "shape").length, 4);
 assert.equal(tx(mv).filter((t) => t === "Name:\nCapacity:  Pcs\nLocation:").length, 4);
 assert.ok(mv.elements.every((e) => e.x >= 0 && e.y >= 0 && e.x + e.w <= 1280 && e.y + e.h <= 720), "market visit fits");
-assert.equal(byTitle(rich, "Winter Management").elements.filter((e) => e.kind === "shape").length, 2);
 // every element of every slide stays on the slide
 for (const s of rich.slides) assert.ok(s.elements.every((e) => e.x + e.w <= 1280 && e.y + e.h <= 720), "fits: " + s.title);
 
 // carry over: season words follow the month
-const seasonTitles = (d: typeof built) => [d.slides.find((s) => s.type === "section" && /Management$/.test(s.title ?? ""))!.title, d.slides.find((s) => s.type === "photos" && /Management$/.test(s.title ?? ""))!.title, contentsItems(d)[3]];
+const seasonTitles = (d: typeof built) => [d.slides.find((s) => s.type === "section" && /Management$/.test(s.title ?? ""))!.title, ...d.slides.filter((s) => s.source === "seasonManagement").map((s) => s.title), contentsItems(d)[3]];
 const dec = carryOver(rich, { month: "2026-12", auto, targets: {} });
-assert.deepEqual(seasonTitles(dec), ["Problems and Winter Management", "Winter Management", "4. Winter Management"]);
+assert.deepEqual(seasonTitles(dec), ["Problems and Winter Management", ...WINTER, "4. Winter Management"]);
 const feb = buildDeck({ month: "2026-02", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
 const mar = carryOver(feb, { month: "2026-03", auto, targets: {} });
-assert.deepEqual(seasonTitles(mar), ["Problems and Summer Management", "Summer Management", "4. Summer Management"]);
-assert.ok(mar.slides.find((s) => s.title === "Summer Management")!.elements.some((e) => e.kind === "text" && e.text === "Summer Management"), "photos header text too");
+assert.deepEqual(seasonTitles(mar), ["Problems and Summer Management", ...SUMMER, "4. Summer Management"]);
+// the pair stays right after the section slide, in order, and its content follows the season
+const marIdx = mar.slides.findIndex((s) => s.title === "Problems and Summer Management");
+assert.deepEqual(mar.slides.slice(marIdx + 1, marIdx + 4).map((s) => s.title), [...SUMMER, "Problems & Solution"]);
+assert.ok(tx(mar.slides[marIdx + 1]).some((t) => t.startsWith("1. Cooling & ventilation\n")), "summer key points");
+assert.ok(tableOf(mar.slides[marIdx + 2])!.rows[1].join("|") === "Day 1–3|32–33|90–91", "summer brooding table");
+assert.ok(tableOf(mar.slides.find((s) => s.title === "Problems & Solution")!)!.rows[1][0].startsWith("The farmer bill is very late"), "problems carried");
 assert.ok(!mar.slides.some((s) => /Winter/.test(s.title ?? "") || tx(s).some((t) => /Winter/.test(t))), "no Winter left");
 // carried manual prefilled slides keep the officer's edits
 assert.deepEqual(chartOf(dec.slides.find((s) => s.title === "My Area-Based Farmer No & Capacity")!)!.series[0].values, [3, 1, 5]);
@@ -303,6 +311,64 @@ const jan = carryOver(dec, { month: "2027-01", auto, targets: {} });
 assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2027"));
 assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December - 2027"));
 assert.ok(jan.slides.some((s) => s.title === "Doc Placement January - 2027"));
+
+// ---- seasonal management slides
+const seasonPair = (d: typeof built) => d.slides.filter((s) => s.source === "seasonManagement");
+const december = buildDeck({ month: "2026-12", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
+{
+    const i = december.slides.findIndex((s) => s.title === "Problems and Winter Management");
+    assert.deepEqual(december.slides.slice(i + 1, i + 4).map((s) => s.title), [...WINTER, "Problems & Solution"], "section, key points, brooding, problems");
+    const [kp, br] = seasonPair(december);
+    assert.ok(tx(kp).includes("MANAGEMENT IS EVERYTHING IN WINTER") && tx(kp).includes("Optimizing local broiler production in cold weather."));
+    assert.ok(tx(kp).includes("Management\nis everything\nin winter"), "centre circle text");
+    assert.equal(kp.elements.filter((e) => e.kind === "shape" && e.shape === "ellipse").length, 2, "circle + ring");
+    const cards = kp.elements.filter((e) => e.kind === "text" && /^\d\. /.test(e.text));
+    assert.deepEqual(cards.map((e) => (e.kind === "text" ? e.text.split("\n")[0] : "")), ["1. Temperature control", "2. Ventilation", "3. Feed & water", "4. Biosecurity", "5. Health monitoring"]);
+    for (const c of cards) assert.ok(c.kind === "text" && c.runs?.[0].b === true && c.runs.map((r) => r.t).join("") === c.text && c.style.fill, "bold heading run, filled card");
+    assert.ok(tx(kp).some((t) => t.includes("32–35°C")));
+    assert.ok(tx(br).includes("Recommended broiler chick winter temperature") && tx(br).includes("Maximizing chick comfort & growth"));
+    assert.deepEqual(tableOf(br)!.rows.map((r) => r[0]), ["Age", "Day 1–3", "Day 4–7", "Day 8–14", "Day 15–21", "Day 22–28", "Day 29–35", "Day 36+"]);
+    assert.deepEqual(tableOf(br)!.rows[2], ["Day 4–7", "31–33", "88–91"]);
+    assert.ok(tx(br).some((t) => t.startsWith("Heat lamp height check\n")) && tx(br).some((t) => t.startsWith("Pre-arrival & setup\n")));
+    // problems & solution: the officer's two standing issues plus an empty row, still a manual slide
+    const prob = december.slides.find((s) => s.title === "Problems & Solution")!;
+    assert.equal(prob.source, undefined);
+    assert.deepEqual(tableOf(prob)!.rows.map((r) => r[0]), ["Problems", "The farmer bill is very late, this is a very bad issue for our company", "Feed load and unload is delayed due to depot transfer", ""]);
+    assert.match(tableOf(prob)!.rows[1][1], /^Dear Boss, .* CP, Paragon, Mars\. This needs to be solved ASAP\.$/);
+    assert.equal(tableOf(prob)!.rows[2][1], "Feed load and unloading should be on time");
+}
+assert.deepEqual(seasonPair(buildDeck({ month: "2026-05", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} })).map((s) => s.title), SUMMER);
+assert.deepEqual(seasonPair(buildDeck({ month: "2026-08", officerName: "X", department: "D", themeId: "newhope", auto, targets: {} })).map((s) => s.title), MONSOON);
+// every season: 5 points, 3 sections, an 8-row table; lines short enough for their cards; everything on the slide
+const inside = (s: { title?: string; elements: { x: number; y: number; w: number; h: number }[] }) =>
+    s.elements.every((e) => e.x >= 0 && e.y >= 0 && e.w > 0 && e.h > 0 && e.x + e.w <= 1280 && e.y + e.h <= 720);
+for (const [season, month] of [["Winter", "2026-12"], ["Summer", "2026-05"], ["Monsoon", "2026-08"]] as const) {
+    const c = seasonContent(season);
+    assert.equal(c.keyPoints.points.length, 5, season);
+    assert.equal(c.brooding.sections.length, 3, season);
+    assert.equal(c.brooding.table.length, 8, season);
+    for (const p of c.keyPoints.points) { assert.equal(p.body.split("\n").length, 2, p.heading); for (const l of p.body.split("\n")) assert.ok(l.length <= 36, `${season} key point line too long: ${l}`); }
+    for (const p of [...c.brooding.sections, c.brooding.note]) { assert.equal(p.body.split("\n").length, 2, p.heading); for (const l of p.body.split("\n")) assert.ok(l.length <= 48, `${season} brooding line too long: ${l}`); }
+    assert.ok(c.keyPoints.centre.split("\n").length <= 3 && c.keyPoints.centre.split("\n").every((l) => l.length <= 14), `${season} centre fits the circle`);
+    const d = buildDeck({ month, officerName: "X", department: "D", themeId: "newhope", auto, targets: {} });
+    for (const s of [...seasonPair(d), d.slides.find((x) => x.title === "Problems & Solution")!]) assert.ok(inside(s), `inside 1280x720: ${s.title}`);
+    // cards do not overlap each other or the circle's bounding box
+    const boxes = seasonPair(d)[0].elements.filter((e) => (e.kind === "text" && /^\d\. /.test(e.text)) || (e.kind === "shape" && e.shape === "ellipse"));
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const ring = (a.kind === "shape") && (b.kind === "shape");
+        if (!ring) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${season}: card overlap`);
+    }
+}
+// an old deck's empty "<Season> Management" photo slide becomes the season pair on carry over
+{
+    const old = structuredClone(feb);
+    const i = old.slides.findIndex((s) => s.source === "seasonManagement");
+    old.slides.splice(i, 2, photosSlide({ title: "Winter Management", count: 2 }, theme));
+    const up = carryOver(old, { month: "2026-03", auto, targets: {} });
+    assert.deepEqual(seasonPair(up).map((s) => s.title), SUMMER);
+    assert.ok(!up.slides.some((s) => s.type === "photos" && /Management$/.test(s.title ?? "")));
+}
 
 // placeholder locations ("Nothing", "None", "-", ...) are not working areas
 assert.equal(G.isPlaceholderLocation(" Nothing "), true);

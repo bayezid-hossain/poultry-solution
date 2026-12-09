@@ -1,7 +1,8 @@
 import * as G from "./generators";
-import { captionedPhotosSlide, chartTableSlide, contentsSlide, photosSlide, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
+import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
 import { monthLabel, newDeck, newId, type Deck, type Slide, type TextElement } from "./model";
 import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
+import { seasonContent } from "./season-content";
 import { getTheme, type Theme } from "./themes";
 
 type FarmerItem = Parameters<typeof G.emptyFarmers>[0]["items"][number] & { createdAt?: string | Date | null };
@@ -78,6 +79,24 @@ function latestPolicy(policies: PolicyRow[], month: string): PolicyRow | undefin
 }
 const bdt = (v: string | number | null | undefined) => (v == null || v === "" || !Number.isFinite(Number(v)) ? "" : `${Number(v)} BDT`);
 
+// "<Season> Management": key points + brooding sheet for the deck month's season. Automatic (source
+// "seasonManagement") so each new month gets the right season's pair, in this order.
+export function seasonSlides(month: string, theme: Theme): Slide[] {
+    const c = seasonContent(seasonOf(month));
+    return [
+        keyPointsSlide({ ...c.keyPoints, source: "seasonManagement" }, theme),
+        broodingSlide({ ...c.brooding, source: "seasonManagement" }, theme),
+    ];
+}
+
+// Problems & Solution starts with the officer's standing issues (edited freely; a manual slide).
+export const PROBLEMS_ROWS: string[][] = [
+    ["Problems", "Solution"],
+    ["The farmer bill is very late, this is a very bad issue for our company", "Dear Boss, we request that the farm bill be paid as soon as possible. Other companies deliver in 3 days, such as CP, Paragon, Mars. This needs to be solved ASAP."],
+    ["Feed load and unload is delayed due to depot transfer", "Feed load and unloading should be on time"],
+    ["", ""],
+];
+
 function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme): Record<string, Slide[]> {
     const year = Number(month.slice(0, 4));
     const target = targets[month] ?? 0;
@@ -92,6 +111,7 @@ function autoSlides(month: string, auto: AutoData, targets: Record<string, numbe
         feedByMonth: [G.feedByMonth(auto.annual, theme)],
         fcrByMonth: [G.fcrByMonth(auto.annual, theme)],
         priceSummary: [G.priceSummary(auto.annual, auto.policies, year, theme)],
+        seasonManagement: seasonSlides(month, theme),
     };
     for (const k of Object.keys(all)) all[k] = fitTitles(all[k]);
     return all;
@@ -147,8 +167,9 @@ const manual = {
         return tableSlides({ title: "Jan – Dec Addition Farm List", rows: [["Month", "Name", "Capacity", "Total"], ...rows, ["Total", "", "", ""]], headerRow: true }, t);
     },
     cancellations: (t: Theme) => tableSlides({ title: "Jan – Dec Cancelation Farm List", rows: [["Month", "Name", "Capacity"], ...MONTH_NAMES.map((mn) => [mn, "", ""]), ["Total", "", ""]], headerRow: true }, t),
-    seasonPhotos: (t: Theme, month: string) => photosSlide({ title: `${seasonOf(month)} Management`, count: 2 }, t),
-    problemsSolution: (t: Theme) => tableSlides({ title: "Problems & Solution", rows: rowsOf(["Problems", "Solution"], 2), headerRow: true }, t),
+    // Long sentences: smaller text and taller rows so each answer fits in two lines (the app shows two lines per cell).
+    problemsSolution: (t: Theme) => tableSlides({ title: "Problems & Solution", rows: PROBLEMS_ROWS.map((r) => [...r]), headerRow: true }, t)
+        .map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, h: 60 * e.rows.length, style: { ...e.style, fontSize: 10 } } : e)) })),
     targets: (t: Theme, month: string) => textSlide({ title: `Targets ${monthLabel(month)}`, body: TARGETS_TEXT }, t),
     workPlan: (t: Theme) => textSlide({ title: "Work Plan", body: WORK_PLAN_TEXT }, t),
     marketVisit: (t: Theme) => captionedPhotosSlide({ title: "Market Visit", subtitle: "New farm & old farm visit pictures", caption: CAPTION }, t),
@@ -172,7 +193,7 @@ function assemble(month: string, officerName: string, department: string, theme:
         ...manual.additions(theme, auto, month), ...manual.cancellations(theme),
         ...a.fcrByMonth, ...a.priceSummary,
         sectionSlide({ title: `Problems and ${seasonOf(month)} Management` }, theme),
-        manual.seasonPhotos(theme, month),
+        ...a.seasonManagement,
         ...manual.problemsSolution(theme),
         sectionSlide({ title: "Target and Work Plan" }, theme),
         manual.targets(theme, month), manual.workPlan(theme),
@@ -231,6 +252,13 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
         if (s.type === "title") {
             // Only the month line changes; presenter, department and any styling edits stay.
             slides.push(copy(s, true));
+        } else if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
+            // Decks built before the seasonal slides had two empty photo cards here (no photo added, only the logo):
+            // the season pair takes its place.
+            if (!used.has("seasonManagement")) {
+                slides.push(...fresh.seasonManagement);
+                used.add("seasonManagement");
+            }
         } else if (s.source && fresh[s.source]) {
             // All slides of one automatic source (e.g. a table spilling onto "(continued)" slides,
             // or a slide the officer duplicated) are replaced by ONE fresh set, placed where the
