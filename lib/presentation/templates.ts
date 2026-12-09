@@ -1,6 +1,6 @@
 import * as G from "./generators";
 import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
-import { monthLabel, newDeck, newId, type Deck, type Slide, type TextElement } from "./model";
+import { monthLabel, newDeck, newId, withNewIds, type Deck, type Slide, type TextElement } from "./model";
 import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
 import { seasonContent } from "./season-content";
 import { getTheme, type Theme } from "./themes";
@@ -274,7 +274,7 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
         ...s,
         id: newId(),
         title: onlyExact || s.title == null ? s.title : relabel(s.title),
-        elements: s.elements.map((e) => (e.kind !== "text" ? { ...e, id: newId() } : { ...relabelText(e, onlyExact), id: newId() })),
+        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" ? e : relabelText(e, onlyExact)))),
     });
     const used = new Set<string>();
     const slides: Slide[] = [];

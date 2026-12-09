@@ -42,9 +42,9 @@ export function createDeckStore(fs: FileAdapter) {
     };
     // Every readable deck on disk: <id>.json, or <id>.json.tmp when a save was cut off
     // between "delete old file" and "move temp into place".
-    const allDecks = async (): Promise<Deck[]> => {
+    const allDecks = async (): Promise<Deck[] & { unreadable: number }> => {
         const names = new Set(await list(fs.root));
-        const out: Deck[] = [];
+        const out = Object.assign([] as Deck[], { unreadable: 0 });
         for (const name of names) {
             let d: Deck | null = null;
             if (name.endsWith(".json")) {
@@ -54,7 +54,7 @@ export function createDeckStore(fs: FileAdapter) {
                 d = await readDeck(fs.root + name);
             } else continue;
             if (d) out.push(d);
-            else console.warn("Skipping unreadable presentation file", name);
+            else { out.unreadable++; console.warn("Skipping unreadable presentation file", name); }
         }
         return out;
     };
@@ -77,8 +77,14 @@ export function createDeckStore(fs: FileAdapter) {
             } catch (e) {
                 const tmp = await readDeck(tmpPath(id));
                 if (!tmp) throw e;
-                // Recover the cut-off save; if this fails we still return the deck.
-                await queue(id, () => fs.move(tmpPath(id), deckPath(id))).catch(() => {});
+                // Recover the cut-off save; if this fails we still return the deck. Queued behind any save of
+                // this deck, and only when <id>.json is still unreadable then: a save that finished meanwhile
+                // has already moved its temp file into place, and moving again would delete that file.
+                await queue(id, async () => {
+                    if (await readDeck(deckPath(id))) return;
+                    if (!(await readDeck(tmpPath(id)))) return;
+                    await fs.move(tmpPath(id), deckPath(id));
+                }).catch(() => {});
                 return tmp;
             }
         },
@@ -93,8 +99,11 @@ export function createDeckStore(fs: FileAdapter) {
             await fs.remove(deckPath(id));
             await fs.remove(tmpPath(id));
             // Delete photos no remaining deck uses (matched by file name).
+            // A deck file that cannot be read may still use photos: skip the clean-up this time.
+            const decks = await allDecks();
+            if (decks.unreadable) return;
             const used = new Set<string>();
-            for (const d of await allDecks()) {
+            for (const d of decks) {
                 for (const s of d.slides) for (const e of s.elements) if (e.kind === "image") used.add(fileName(e.uri));
             }
             for (const name of await list(photosDir())) {

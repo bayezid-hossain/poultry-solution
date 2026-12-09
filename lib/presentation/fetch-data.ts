@@ -3,6 +3,15 @@ import type { AutoData } from "./templates";
 
 type Utils = ReturnType<typeof trpc.useUtils>;
 
+// Why report data cannot be fetched yet: an officer without an approved organization never gets an orgId,
+// so "still loading" would be wrong for them. (Importing a .pptx still works without one.)
+export function noOrgMessage(membership: { status?: string | null } | null | undefined): string {
+    const s = membership?.status;
+    return s === "NO_ORG" || s === "PENDING" || s === "REJECTED"
+        ? "Join an organization to build slides from your reports."
+        : "Your organization is still loading. Try again in a moment.";
+}
+
 const PAGE_SIZE = 200;
 
 // listActive and listWithStock are paginated ({ items, total }). Read every page so

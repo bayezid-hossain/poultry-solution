@@ -312,6 +312,8 @@ async function replaceImage(el: ImageElement, source: "library" | "camera", patc
         if (!p) return;
         patch({ uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: coverCrop(p.naturalW, p.naturalH, el), flipH: false, flipV: false });
     } catch (e: any) {
-        toast.error(e?.message ?? "Could not add the photo");
+        console.warn("Could not replace photo", e);
+        const msg = String(e?.message ?? "");
+        toast.error(msg.startsWith("Camera permission") ? msg : "Could not add the photo. Try again.");
     }
 }

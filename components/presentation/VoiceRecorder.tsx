@@ -4,7 +4,7 @@
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { discardRecording, ensureMicrophone, VOICE_MAX_MS, VOICE_RECORDING } from "@/lib/presentation/recording";
-import { setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
+import { getRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import { Mic, Square } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
@@ -27,15 +27,18 @@ export function VoiceRecorder({ hint, disabled, onDone, onCancel, cancelLabel = 
     const pressAt = useRef<number | null>(null);   // set by the press that started the recording
     const stopWhenStarted = useRef(false);          // let go after a hold while the microphone was still starting
     const alive = useRef(true);
+    const fileUri = useRef<string | null>(null);    // the file being recorded, known once recording starts
 
     useEffect(() => {
         alive.current = true;
         return () => {
             alive.current = false;
-            // left while recording (sheet closed): stop and throw the file away
-            if (phaseRef.current === "recording" || phaseRef.current === "starting") {
-                recorder.stop().then(() => discardRecording(recorder.uri)).catch(() => {});
-            }
+            // Left while recording (sheet closed). useAudioRecorder releases the recorder on unmount, which
+            // ends the recording; calling stop() on a released recorder throws, so only the partial file is
+            // deleted (after a moment, once the release has closed it).
+            const uri = fileUri.current;
+            fileUri.current = null;
+            if (uri && (phaseRef.current === "recording" || phaseRef.current === "starting")) setTimeout(() => { discardRecording(uri); }, 1000);
             setAudioModeAsync({ allowsRecording: false }).catch(() => {});
         };
     }, [recorder]);
@@ -45,21 +48,27 @@ export function VoiceRecorder({ hint, disabled, onDone, onCancel, cancelLabel = 
         phaseRef.current = "starting";
         setPhase("starting");
         try {
+            // When the permission dialog shows, the finger lifts (or the press is cancelled) behind it: that
+            // release is not "let go to stop", so the recording then runs until the next tap.
+            const prompted = !(await getRecordingPermissionsAsync().catch(() => ({ granted: false }))).granted;
             if (!(await ensureMicrophone())) {
                 if (alive.current) setPhase("idle");
                 toast.error("Microphone permission is needed to speak.");
                 return;
             }
+            if (prompted) { stopWhenStarted.current = false; pressAt.current = null; }
             await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
             await recorder.prepareToRecordAsync();
+            if (!alive.current) return;   // closed while starting: nothing recorded yet
+            fileUri.current = recorder.uri ?? null;
             recorder.record();
-            if (!alive.current) { recorder.stop().then(() => discardRecording(recorder.uri)).catch(() => {}); return; }
             phaseRef.current = "recording";
             setPhase("recording");
             if (stopWhenStarted.current) { stopWhenStarted.current = false; stop(); }
         } catch (e) {
+            if (!alive.current) return;   // closed meanwhile: the recorder is already released
             console.warn("[voice] could not start", e);
-            if (alive.current) setPhase("idle");
+            setPhase("idle");
             toast.error("Could not start the microphone. Try again.");
         }
     };
@@ -75,6 +84,7 @@ export function VoiceRecorder({ hint, disabled, onDone, onCancel, cancelLabel = 
             console.warn("[voice] stop failed", e);
         }
         const uri = recorder.uri;
+        fileUri.current = null;
         if (!alive.current) { discardRecording(uri); return; }
         setPhase("idle");
         if (!uri) { toast.error("Nothing was recorded. Try again."); return; }

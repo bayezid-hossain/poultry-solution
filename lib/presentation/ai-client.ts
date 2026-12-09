@@ -41,6 +41,7 @@ export const AI_MESSAGES = {
     badAudio: "This recording can't be read. Try again.",
     audioTooLarge: "This recording is too long. Keep it under a minute.",
     nothingHeard: "Nothing was heard. Speak close to the phone and try again.",
+    notPro: "AI needs an active Pro subscription.",
 } as const;
 
 // TRPCClientError: a server error carries `data` (or `shape`) with the tRPC code; a failed fetch has neither
@@ -53,6 +54,7 @@ export function aiErrorMessage(e: unknown, kind?: "text" | "image" | "vision" | 
     const code = err?.data?.code ?? err?.shape?.data?.code;
     if (message === "AI_SHARED_LIMIT") return AI_MESSAGES.sharedLimit;
     if (message === "AI_LIMIT" || code === "TOO_MANY_REQUESTS") return AI_MESSAGES.limit;
+    if (code === "FORBIDDEN") return AI_MESSAGES.notPro;   // Pro expired or never bought (proProcedure)
     if (message === "AI_BAD_IMAGE") return AI_MESSAGES.badImage;
     if (message === "AI_BAD_AUDIO") return AI_MESSAGES.badAudio;
     if (message === "AI_NOTHING_HEARD") return AI_MESSAGES.nothingHeard;

@@ -10,7 +10,7 @@ import { deckStore } from "./use-deck";
 export const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const MAX_SIDE = 2000;   // same as picked photos (photos.ts)
 
-/** Opens the system file picker. Null when cancelled; throws ImportError("tooLarge") over 50 MB. */
+/** Opens the system file picker. Null when cancelled; throws ImportError("tooLarge") over 25 MB. */
 export async function pickPptx(): Promise<{ name: string; base64: string } | null> {
     const res = await DocumentPicker.getDocumentAsync({ type: PPTX_MIME, copyToCacheDirectory: true, multiple: false });
     if (res.canceled || !res.assets?.length) return null;

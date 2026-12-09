@@ -3,6 +3,8 @@ import { applyChartData, cellNumber, chartFromTable, chartTableRows, linkedTable
 import { chartTableSlide } from "../lib/presentation/layouts";
 import type { ChartElement, ShapeElement, Slide, SlideElement, TableElement, TextElement } from "../lib/presentation/model";
 import { getTheme } from "../lib/presentation/themes";
+import { duplicateSlide, newDeck } from "../lib/presentation/model";
+import { carryOver, EMPTY_AUTO } from "../lib/presentation/templates";
 
 const theme = getTheme("newhope");
 const slide = chartTableSlide({ title: "DOC", chartType: "barTarget", categories: ["Jan", "Feb"], series: [{ name: "Actual", values: [1, 2] }, { name: "Target", values: [3, null] }] }, theme);
@@ -131,5 +133,19 @@ const wordy = { ...pair, elements: [emptyChart, { ...(pair.elements[1] as TableE
 const linkedWordy = toggleTableLink(wordy, "c0", theme);
 assert.equal(linkedTable(linkedWordy, "c0")?.id, "t0");
 assert.deepEqual((linkedWordy.elements.find((e) => e.id === "c0") as ChartElement).series, [], "nothing to take from a table without numbers");
+
+// ---- copies keep the link: duplicateSlide and carryOver (next month, Refresh, import) give new ids
+const pairOk = (sl: Slide) => {
+    const t = sl.elements.find((e): e is TableElement => e.kind === "table" && !!e.linkedChartId);
+    return !!t && sl.elements.some((e) => e.kind === "chart" && e.id === t.linkedChartId);
+};
+const linkDeck = { ...newDeck({ month: "2026-11", officerName: "x", themeId: "newhope" }), slides: [slide] };
+const dup = duplicateSlide(linkDeck, slide.id);
+assert.notEqual(dup.slides[1].elements[0].id, slide.elements[0].id, "copy has new ids");
+assert.ok(pairOk(dup.slides[1]), "duplicated slide: table linked to the copied chart");
+assert.ok(pairOk(dup.slides[0]), "original still linked");
+const carried = carryOver({ ...linkDeck, slides: [{ ...slide, source: undefined }] }, { month: "2026-12", auto: EMPTY_AUTO, targets: {} });
+const manualCopy = carried.slides.find((x) => x.elements.some((e) => e.kind === "chart"))!;
+assert.ok(pairOk(manualCopy), "carried-over manual slide: table linked to the copied chart");
 
 console.log("presentation chart link: all assertions passed");

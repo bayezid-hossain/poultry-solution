@@ -116,11 +116,21 @@ export function moveSlide(deck: Deck, from: number, to: number): Deck {
     return touch({ ...deck, slides });
 }
 
+// Gives a slide's elements new ids, keeping a table linked to its chart (linkedChartId follows the chart's new id).
+export function withNewIds<E extends SlideElement>(elements: E[]): E[] {
+    const ids = new Map(elements.map((e) => [e.id, newId()]));
+    return elements.map((e) => {
+        const out = { ...e, id: ids.get(e.id)! };
+        if (out.kind === "table" && out.linkedChartId) out.linkedChartId = ids.get(out.linkedChartId);
+        return out;
+    });
+}
+
 export function duplicateSlide(deck: Deck, slideId: string): Deck {
     const i = deck.slides.findIndex((s) => s.id === slideId);
     if (i < 0) return deck;
     const src = deck.slides[i];
-    const copy: Slide = { ...src, id: newId(), elements: (JSON.parse(JSON.stringify(src.elements)) as SlideElement[]).map((e) => ({ ...e, id: newId() })) };
+    const copy: Slide = { ...src, id: newId(), elements: withNewIds(JSON.parse(JSON.stringify(src.elements)) as SlideElement[]) };
     return addSlide(deck, copy, i + 1);
 }
 

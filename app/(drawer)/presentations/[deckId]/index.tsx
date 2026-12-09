@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
-import { fetchAutoData } from "@/lib/presentation/fetch-data";
+import { fetchAutoData, noOrgMessage } from "@/lib/presentation/fetch-data";
 import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
 import { useColorScheme } from "@/hooks/use-color-scheme";
@@ -176,7 +176,7 @@ export default function SlideSorterScreen() {
         const orgId = membership?.orgId;
         if (!deck || loading) return;
         if (!orgId) {
-            toast.error("Your organization is still loading. Try again in a moment.");
+            toast.error(noOrgMessage(membership));
             return;
         }
         setRefreshing(true);

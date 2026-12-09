@@ -317,7 +317,7 @@ export default function PresentScreen() {
             ) : !slide ? (
                 <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
                     <Text style={{ color: "#fff", fontSize: 16, textAlign: "center" }}>
-                        {error ? `Could not open this presentation.\n${error}` : "This presentation has no visible slides."}
+                        {error ?? "This presentation has no visible slides."}
                     </Text>
                 </View>
             ) : (
