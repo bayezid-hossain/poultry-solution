@@ -1,8 +1,10 @@
 # Opens tmp/sample.pptx read-only in PowerPoint, asserts its structure and exports each slide as PNG.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-pptx.ps1
-param([string]$Path = "$PSScriptRoot\..\tmp\sample.pptx")
+# Import round trip: -Path tmp/import-roundtrip.pptx -ExpectFile tmp/import-expect.json -Basic
+# (-Basic checks only the slide count, then exports the slide images into "<file name>-slides" next to the file.)
+param([string]$Path = "$PSScriptRoot\..\tmp\sample.pptx", [string]$ExpectFile = "$PSScriptRoot\..\tmp\sample-expect.json", [switch]$Basic)
 $ErrorActionPreference = "Stop"
-$expect = Get-Content "$PSScriptRoot\..\tmp\sample-expect.json" | ConvertFrom-Json
+$expect = Get-Content $ExpectFile | ConvertFrom-Json
 $full = (Resolve-Path $Path).Path
 $app = New-Object -ComObject PowerPoint.Application
 $p = $null
@@ -24,6 +26,12 @@ try {
     } }
     "slides=$($p.Slides.Count) charts=$charts tables=$tables pictures=$pictures rotated30=$rotated redWords=$redWords boldWords=$boldWords"
     if ($p.Slides.Count -ne $expect.slides) { throw "slide count $($p.Slides.Count) != $($expect.slides)" }
+    if ($Basic) {
+        $out = Join-Path (Split-Path $full) ([IO.Path]::GetFileNameWithoutExtension($full) + "-slides"); New-Item -ItemType Directory -Force $out | Out-Null
+        foreach ($s in $p.Slides) { $s.Export((Join-Path $out ("slide{0:D2}.png" -f $s.SlideIndex)), "PNG", 1280, 720) }
+        "PPTX CHECK PASSED (slide images in $out)"
+        return
+    }
     if ($charts -lt 5) { throw "expected at least 5 native charts" }
     if ($tables -lt 8) { throw "expected at least 8 native tables" }
     if ($rotated -ne 1) { throw "expected the 30-degree rotated picture" }

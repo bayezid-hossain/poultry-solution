@@ -1,4 +1,5 @@
 import { ActionSheet, ConfirmSheet, PromptSheet } from "@/components/presentation/EditModals";
+import { ImportReview } from "@/components/presentation/ImportReview";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -8,12 +9,15 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { expoFiles } from "@/lib/presentation/expo-files";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
+import { applyImportChoices, defaultImportMonth } from "@/lib/presentation/import-apply";
+import { discardImportedMedia, pickPptx, saveImportedMedia } from "@/lib/presentation/import-files";
+import { ImportError, importErrorCode, importPptx, type ImportResult } from "@/lib/presentation/pptx-import";
 import { createDeckStore, type DeckSummary } from "@/lib/presentation/storage";
 import { newId } from "@/lib/presentation/model";
-import { buildDeck, carryOver, departmentLine } from "@/lib/presentation/templates";
+import { buildDeck, carryOver, departmentLine, EMPTY_AUTO, type AutoData } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Copy, CopyPlus, FilePlus2, Pencil, Presentation, Trash2 } from "lucide-react-native";
+import { Copy, CopyPlus, FilePlus2, FileUp, Pencil, Presentation, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { toast } from "sonner-native";
@@ -43,7 +47,11 @@ export default function PresentationsScreen() {
     const [decks, setDecks] = useState<DeckSummary[]>([]);
     const [month, setMonth] = useState(thisMonth());
     const [target, setTarget] = useState("");
-    const [busy, setBusy] = useState<"fresh" | "last" | null>(null);
+    const [busy, setBusy] = useState<"fresh" | "last" | "import" | null>(null);
+    // PowerPoint import: progress label while reading, then the review screen.
+    const [importLabel, setImportLabel] = useState<string | null>(null);
+    const [review, setReview] = useState<{ result: ImportResult; name: string; month: string } | null>(null);
+    const [importCreating, setImportCreating] = useState(false);
     const creating = useRef(false);
     // DOC targets stored in the newest deck; used to pre-fill the target and to seed a fresh deck.
     const [storedTargets, setStoredTargets] = useState<Record<string, number>>({});
@@ -119,6 +127,72 @@ export default function PresentationsScreen() {
         } finally {
             creating.current = false;
             setBusy(null);
+        }
+    };
+
+    const importFile = async () => {
+        if (creating.current) return;
+        creating.current = true;
+        setBusy("import");
+        setImportLabel("Opening file");
+        try {
+            const file = await pickPptx();
+            if (!file) return;
+            setImportLabel("Reading slides");
+            const result = await importPptx(file.base64, {
+                saveMedia: saveImportedMedia,
+                onProgress: (done, total) => setImportLabel(`Reading slides ${done}/${total}`),
+                officerName: session?.user?.name ?? "",
+            });
+            setReview({ result, name: file.name, month: defaultImportMonth(result.fileMonth) });
+        } catch (e) {
+            const code = importErrorCode(e);
+            if (!code) console.warn("PowerPoint import failed", e);
+            toast.error(code ? new ImportError(code).message : "Could not import this file. Try again.");
+        } finally {
+            creating.current = false;
+            setBusy(null);
+            setImportLabel(null);
+        }
+    };
+
+    const cancelImport = () => {
+        if (review) discardImportedMedia(review.result.mediaUris).catch(() => {});
+        setReview(null);
+    };
+
+    const createFromImport = async ({ month: m, update }: { month: string; update: Set<number> }) => {
+        if (!review || importCreating) return;
+        setImportCreating(true);
+        try {
+            // Report data only when a slide is rebuilt from it.
+            let auto: AutoData = EMPTY_AUTO;
+            if (update.size) {
+                const orgId = membership?.orgId;
+                if (!orgId) {
+                    toast.error("Your organization is still loading. Try again in a moment.");
+                    return;
+                }
+                try {
+                    auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName };
+                } catch (e) {
+                    console.warn("Presentation report data failed to load", e);
+                    toast.error(LOAD_ERROR);
+                    return;
+                }
+            }
+            const deck = applyImportChoices(review.result, { month: m, update, auto });
+            await store.save(deck);
+            // Pictures of slides that were rebuilt from data are not used by the new deck.
+            const used = new Set(deck.slides.flatMap((s) => s.elements.map((e) => (e.kind === "image" ? e.uri : ""))));
+            discardImportedMedia(review.result.mediaUris.filter((u) => !used.has(u))).catch(() => {});
+            setReview(null);
+            router.push(`/presentations/${deck.id}` as any);
+        } catch (e) {
+            console.warn("Imported presentation could not be created", e);
+            toast.error("Could not create the presentation. Try again.");
+        } finally {
+            setImportCreating(false);
         }
     };
 
@@ -240,6 +314,19 @@ export default function PresentationsScreen() {
                         )}
                     </Button>
                 </View>
+                <Button variant="outline" className="h-12 rounded-xl" disabled={!!busy} onPress={importFile}>
+                    {busy === "import" ? (
+                        <View className="flex-row items-center gap-2">
+                            <ActivityIndicator />
+                            <Text className="font-bold">{importLabel ?? "Reading slides"}</Text>
+                        </View>
+                    ) : (
+                        <View className="flex-row items-center gap-2">
+                            <Icon as={FileUp} size={18} className="text-foreground" />
+                            <Text className="font-bold">Import PowerPoint</Text>
+                        </View>
+                    )}
+                </Button>
             </CardContent>
         </Card>
     );
@@ -280,6 +367,16 @@ export default function PresentationsScreen() {
                     </Pressable>
                 )}
             />
+            {review && (
+                <ImportReview
+                    result={review.result}
+                    fileName={review.name}
+                    initialMonth={review.month}
+                    busy={importCreating}
+                    onCancel={cancelImport}
+                    onCreate={createFromImport}
+                />
+            )}
             <ActionSheet
                 open={sheet?.mode === "menu"}
                 title={sheet?.deck.title ?? ""}

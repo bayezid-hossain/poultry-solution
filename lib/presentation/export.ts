@@ -12,8 +12,10 @@ const readBase64 = (uri: string) => FileSystem.readAsStringAsync(uri, { encoding
 
 const hasCrop = (el: ImageElement) => el.crop.l > 0 || el.crop.t > 0 || el.crop.r > 0 || el.crop.b > 0;
 
-// Crop (in the photo's own pixel coordinates), then mirror, matching SlideCanvas. Returns a JPEG data URL.
+// Crop (in the photo's own pixel coordinates), then mirror, matching SlideCanvas. Returns a JPEG data URL, or PNG for
+// .png files (pictures imported from a PowerPoint file, such as logos, keep their transparency).
 async function bakeImage(el: ImageElement): Promise<string> {
+    const png = /\.png$/i.test(el.uri.split(/[?#]/)[0]);
     const ctx = ImageManipulator.manipulate(el.uri);
     try {
         if (hasCrop(el) || el.flipH || el.flipV) {
@@ -35,9 +37,9 @@ async function bakeImage(el: ImageElement): Promise<string> {
         }
         const ref = await ctx.renderAsync();
         try {
-            const out = await ref.saveAsync({ compress: 0.85, format: SaveFormat.JPEG });
+            const out = await ref.saveAsync(png ? { format: SaveFormat.PNG } : { compress: 0.85, format: SaveFormat.JPEG });
             try {
-                return `data:image/jpeg;base64,${await readBase64(out.uri)}`;
+                return `data:image/${png ? "png" : "jpeg"};base64,${await readBase64(out.uri)}`;
             } finally {
                 FileSystem.deleteAsync(out.uri, { idempotent: true }).catch(() => {});
             }

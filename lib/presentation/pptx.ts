@@ -1,7 +1,7 @@
 import PptxGenJS from "pptxgenjs";
 import { seriesColor } from "./chart-link";
 import { LOGO_URI } from "./layouts";
-import type { ChartElement, Deck, ElementStyle, Slide, SlideElement, TableElement, TextRun } from "./model";
+import { slideBackground, type ChartElement, type Deck, type ElementStyle, type Slide, type SlideElement, type TableElement, type TextRun } from "./model";
 import { runsOf, splitRunLines } from "./rich-text";
 import { getTheme, type Theme } from "./themes";
 
@@ -57,7 +57,9 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
         case "shape": {
             const type = el.shape === "ellipse" ? pptx.ShapeType.ellipse : el.shape === "line" ? pptx.ShapeType.line : el.shape === "roundRect" ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
             if (el.shape === "line") {
-                slide.addShape(type, { ...box, rotate, line: { color: hex(el.style.borderColor ?? el.style.fill ?? theme.accent)!, width: 2 } });
+                // The app draws the line through the middle of its box (SlideCanvas); a PowerPoint line runs corner
+                // to corner, so give it no height.
+                slide.addShape(type, { ...box, y: box.y + box.h / 2, h: 0, rotate, line: { color: hex(el.style.borderColor ?? el.style.fill ?? theme.accent)!, width: 2 } });
                 return;
             }
             slide.addShape(type, {
@@ -159,7 +161,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
 
 function addSlide(pptx: PptxGenJS, s: Slide, theme: Theme, images: Record<string, string>, logo?: string) {
     const slide = pptx.addSlide();
-    slide.background = { color: hex(s.type === "title" || s.type === "section" ? theme.titleBackground : theme.background)! };
+    slide.background = { color: hex(slideBackground(s, theme))! };
     // Slide transitions: pptxgenjs 3.12 has no transition API, so they are not exported.
     for (const el of [...s.elements].sort((a, b) => a.z - b.z)) addElement(pptx, slide, el, theme, images, logo);
 }

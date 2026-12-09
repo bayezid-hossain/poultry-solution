@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Presentations: Import PowerPoint (.pptx) from the deck list. Slides keep their text, pictures, shapes, tables and charts; recognised report slides can be rebuilt from your data for the new month, and slides with content that could not be brought over are marked partly imported.
 - Monthly Presentations (officers, Pro): build your monthly review deck on the phone. Report slides (DOC placement, targets, area volume, running stock, empty farmers, production record, Jan-Dec performance, feed, FCR, prices, seasonal management) are filled from your data; the rest come with the standard text ready to edit
 - Presentation editor: edit text with bold, italic, underline and colour per word; tables and chart data with row and column tools; photos from gallery or camera with move, resize, stretch, rotate, crop and flip; slide sidebar with drag to reorder; pinch to zoom; undo and redo
 - Present slides full screen and export a PowerPoint (.pptx) file to share

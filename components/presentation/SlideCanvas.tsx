@@ -1,6 +1,6 @@
 import { ChartView } from "@/components/presentation/ChartView";
 import { LOGO_URI } from "@/lib/presentation/layouts";
-import { SLIDE_H, SLIDE_W, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
+import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
 import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
 import { Image } from "expo-image";
@@ -35,7 +35,7 @@ type SlideCanvasProps = {
 export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay, pad = 0, thumbnail = false }: SlideCanvasProps) {
     const scale = width / SLIDE_W;
     const height = SLIDE_H * scale;
-    const bg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
+    const bg = slideBackground(slide, theme);
     const selected = selectedId && renderOverlay ? slide.elements.find((e) => e.id === selectedId) : undefined;
     const sorted = useMemo(() => [...slide.elements].sort((a, b) => a.z - b.z), [slide.elements]);
     return (

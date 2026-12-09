@@ -5,7 +5,7 @@ import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLi
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
-    addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, updateElement, updateSlide,
+    addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, slideBackground, updateElement, updateSlide,
     type ChartElement, type ChartType, type Deck, type ElementPatch, type ImageElement, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
 import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
@@ -198,7 +198,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         : null;
 
     const swatches = themeSwatches(theme);
-    const slideBg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
+    const slideBg = slideBackground(slide, theme);
 
     return (
         <View>
