@@ -324,6 +324,8 @@ export default function SlideEditorScreen() {
     // Read by the double tap (a JS callback) without rebuilding the gestures on every edit.
     const slideRef = useRef(slide);
     useEffect(() => { slideRef.current = slide; });
+    const selectedRef = useRef(selectedId);
+    useEffect(() => { selectedRef.current = selectedId; });
 
     const { viewGesture, zoomGestures } = useMemo(() => {
         const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
@@ -380,6 +382,18 @@ export default function SlideEditorScreen() {
                 return Math.abs(dx * cos - dy * sin) <= el.w / 2 && Math.abs(dx * sin + dy * cos) <= el.h / 2;
             });
         };
+        // Near the selected element, including its handles and the rotate knob above it (screen px margin).
+        const nearSelection = (x: number, y: number) => {
+            const s = slideRef.current;
+            const el = s?.elements.find((e) => e.id === selectedRef.current);
+            if (!el) return false;
+            const k = (slideW / SLIDE_W) * zoom.get();
+            const ux = SLIDE_W / 2 + (x - cx - tx.get()) / k, uy = SLIDE_H / 2 + (y - cy - ty.get()) / k;
+            const m = 56 / k; // handles stick out ~10 px, the rotate knob sits ~40 px above the box
+            const a = (-el.rotation * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+            const dx = ux - (el.x + el.w / 2), dy = uy - (el.y + el.h / 2);
+            return Math.abs(dx * cos - dy * sin) <= el.w / 2 + m && Math.abs(dx * sin + dy * cos) <= el.h / 2 + m;
+        };
         // Double tap on empty space (not on an element) goes back to fit.
         const doubleTap = Gesture.Tap()
             .runOnJS(true)
@@ -388,8 +402,19 @@ export default function SlideEditorScreen() {
             .onEnd((e, success) => {
                 if (success && !hitsElement(e.x, e.y)) fit();
             });
-        return { viewGesture: Gesture.Race(Gesture.Simultaneous(pinch, pan), doubleTap), zoomGestures: [pinch, pan] };
-    }, [area.w, area.h, slideW, slideH, zoom, tx, ty, pinching, panning, lastScale, lastX, lastY, settle, fit]);
+        // Single tap anywhere in the canvas area that is not on an element or the selection's handles clears
+        // the selection (the slide itself already does this; this covers the grey area around it).
+        const singleTap = Gesture.Tap()
+            .runOnJS(true)
+            .maxDistance(12)
+            .onEnd((e, success) => {
+                if (success && selectedRef.current && !hitsElement(e.x, e.y) && !nearSelection(e.x, e.y)) select(null);
+            });
+        return {
+            viewGesture: Gesture.Race(Gesture.Simultaneous(pinch, pan), Gesture.Simultaneous(doubleTap, singleTap)),
+            zoomGestures: [pinch, pan],
+        };
+    }, [area.w, area.h, slideW, slideH, zoom, tx, ty, pinching, panning, lastScale, lastX, lastY, settle, fit, select]);
 
     // Portrait is requested before going back, so the sorter appears with the rotation already under way
     // (its gate covers it until the window is portrait) instead of being drawn at landscape size.
