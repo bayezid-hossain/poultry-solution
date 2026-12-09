@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { buildDeck } from "../lib/presentation/templates";
 import { contrastRatio, getTheme, listThemes, restyleDeck, roleColor } from "../lib/presentation/themes";
 import { applyInsights } from "../lib/presentation/ai-apply";
+import { animationSteps, applyTransitionToAll, EFFECT_NAMES, EFFECTS, goToSlide, moveAnimation, setAnimation, setTransition, stepBack, stepForward, stepOf, type Position } from "../lib/presentation/animation";
 import { applyLayout, currentLayout, estimateTextHeight, fitFontSize, layoutVariants, nextLayout, slotMap } from "../lib/presentation/layout-variants";
 import { captionedPhotosSlide, chartTableSlide, photosSlide, sectionSlide, textSlide } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type Deck, type Rect, type Slide, type SlideElement, type TextElement } from "../lib/presentation/model";
@@ -232,3 +233,60 @@ console.log("themes: ok");
     assert.ok(fitFontSize("a very long title that cannot fit on one line at this size at all", 400, 80, 44) < 44);
 }
 console.log("layout variants: ok");
+
+// ---------------------------------------------------------------- animations and click steps
+{
+    const el = (id: string): SlideElement => ({ id, kind: "shape", shape: "rect", x: 0, y: 0, w: 10, h: 10, rotation: 0, z: 1, style: {} });
+    let s: Slide = { id: "s", type: "custom", layoutId: "blank", transition: "fade", elements: ["a", "b", "c", "d"].map(el) };
+    const orderOf = (id: string) => s.elements.find((e) => e.id === id)!.animation?.order;
+    s = setAnimation(s, "a", "fade");
+    s = setAnimation(s, "b", "flyIn");
+    s = setAnimation(s, "c", "zoom");
+    assert.deepEqual(["a", "b", "c", "d"].map(orderOf), [1, 2, 3, undefined]);
+    assert.equal(s.elements.find((e) => e.id === "b")!.animation!.direction, "down");
+    s = setAnimation(s, "b", "flyIn", "left");
+    assert.deepEqual(s.elements.find((e) => e.id === "b")!.animation, { effect: "flyIn", order: 2, direction: "left" });
+    s = setAnimation(s, "b", "appear");
+    assert.deepEqual(s.elements.find((e) => e.id === "b")!.animation, { effect: "appear", order: 2 });
+    s = setAnimation(s, "a", null);
+    assert.deepEqual(["a", "b", "c"].map(orderOf), [undefined, 1, 2]);
+    assert.equal(setAnimation(s, "a", null), s);
+    assert.equal(setAnimation(s, "zz", "fade"), s);
+    // same order = one click
+    s = { ...s, elements: s.elements.map((e) => (e.id === "d" ? { ...e, animation: { effect: "fade", order: 2 } } : e)) };
+    assert.deepEqual(animationSteps(s), [["b"], ["c", "d"]]);
+    assert.deepEqual([...stepOf(s)], [["b", 0], ["c", 1], ["d", 1]]);
+    // later / earlier
+    let m = moveAnimation(s, "b", 1);       // b alone -> swaps with the c+d group
+    assert.deepEqual(animationSteps(m), [["c", "d"], ["b"]]);
+    m = moveAnimation(m, "b", 1);            // already last
+    assert.deepEqual(animationSteps(m), [["c", "d"], ["b"]]);
+    m = moveAnimation(s, "d", 1);           // leaves the shared group, plays after it
+    assert.deepEqual(animationSteps(m), [["b"], ["c"], ["d"]]);
+    m = moveAnimation(s, "d", -1);          // leaves it, plays before it
+    assert.deepEqual(animationSteps(m), [["b"], ["d"], ["c"]]);
+    assert.equal(moveAnimation(s, "b", -1), s);
+    // presenter steps: slide 0 has 2 groups, slide 1 none, slide 2 one
+    const steps = [2, 0, 1];
+    const seq: Position[] = [{ slide: 0, step: 0 }];
+    for (let k = 0; k < 6; k++) seq.push(stepForward(seq[seq.length - 1], steps));
+    assert.deepEqual(seq.map((p) => `${p.slide}.${p.step}`), ["0.0", "0.1", "0.2", "1.0", "2.0", "2.1", "2.1"]);
+    const back: Position[] = [{ slide: 2, step: 1 }];
+    for (let k = 0; k < 6; k++) back.push(stepBack(back[back.length - 1], steps));
+    assert.deepEqual(back.map((p) => `${p.slide}.${p.step}`), ["2.1", "2.0", "1.0", "0.2", "0.1", "0.0", "0.0"]);
+    // skip animations: every slide has 0 groups
+    assert.deepEqual(stepForward({ slide: 0, step: 0 }, [0, 0]), { slide: 1, step: 0 });
+    assert.deepEqual(goToSlide({ slide: 1, step: 0 }, 0, steps), { slide: 0, step: 2 });
+    assert.deepEqual(goToSlide({ slide: 0, step: 1 }, 2, steps), { slide: 2, step: 0 });
+    assert.deepEqual(goToSlide({ slide: 2, step: 0 }, 9, steps), { slide: 2, step: 0 });
+    // transitions
+    const d = sampleDeck();
+    const all = applyTransitionToAll(d, "push");
+    assert.ok(all.slides.every((x) => x.transition === "push"));
+    assert.ok(d.slides.every((x) => x.transition === "fade"));
+    const one = setTransition(d, d.slides[1].id, "none");
+    assert.equal(one.slides[1].transition, "none");
+    assert.equal(one.slides[0], d.slides[0]);
+    assert.deepEqual(EFFECTS.map((e) => EFFECT_NAMES[e]), ["Appear", "Fade", "Fly in", "Zoom"]);
+}
+console.log("animations: ok");
