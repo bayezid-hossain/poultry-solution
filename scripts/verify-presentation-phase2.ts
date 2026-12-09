@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { buildDeck } from "../lib/presentation/templates";
 import { contrastRatio, getTheme, listThemes, restyleDeck, roleColor } from "../lib/presentation/themes";
-import type { Deck, SlideElement, TextElement } from "../lib/presentation/model";
+import { applyInsights } from "../lib/presentation/ai-apply";
+import { applyLayout, currentLayout, estimateTextHeight, fitFontSize, layoutVariants, nextLayout, slotMap } from "../lib/presentation/layout-variants";
+import { captionedPhotosSlide, chartTableSlide, photosSlide, sectionSlide, textSlide } from "../lib/presentation/layouts";
+import { SLIDE_H, SLIDE_W, type Deck, type Rect, type Slide, type SlideElement, type TextElement } from "../lib/presentation/model";
 
 const row = (monthNumber: number, chicksIn: number) =>
     ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption: 1800, survivalRate: 93.5, epi: 333, fcr: 1.56, averagePrice: 130.6, totalRevenue: 0 });
@@ -120,3 +123,112 @@ const texts = (d: Deck) => d.slides.flatMap((s) => s.elements.filter((e): e is T
 }
 
 console.log("themes: ok");
+
+// ---------------------------------------------------------------- layout variants
+{
+    const theme = getTheme("newhope");
+    const deck = sampleDeck("newhope");
+    const bySource = (src: string) => JSON.parse(JSON.stringify(deck.slides.find((s) => s.source === src)!)) as Slide;
+    const withInsights = applyInsights(bySource("docByMonth"), ["DOC placement peaked in Feb at 38000 Pcs", "Nov placed only 1200 Pcs against a 40000 target"], theme);
+    const longBody = Array.from({ length: 16 }, (_, k) => `${k + 1}. A fairly long line of work plan text that keeps going for a while to wrap`).join("\n");
+    const cases: [string, Slide][] = [
+        ["title", deck.slides[0]],
+        ["section", sectionSlide({ title: "DOC Placements & Overview" }, theme)],
+        ["text", textSlide({ title: "Work Plan", body: longBody }, theme)],
+        ["chart wide", bySource("docByMonth")],
+        ["chart narrow", chartTableSlide({ title: "Chart", chartType: "bar", categories: ["A", "B", "C"], series: [{ name: "S", values: [1, 2, 3] }] }, theme)],
+        ["kpi", bySource("targetVsAchievement")],
+        ["insights", withInsights],
+        ["photos1", photosSlide({ title: "Photos", count: 1 }, theme)],
+        ["photos2", photosSlide({ title: "Photos", count: 2 }, theme)],
+        ["photos3", photosSlide({ title: "Photos", count: 3 }, theme)],
+        ["photos4", photosSlide({ title: "Photos", count: 4 }, theme)],
+        ["captioned", captionedPhotosSlide({ title: "Market Visit", subtitle: "Farm visits", caption: "Name:\nCapacity:  Pcs\nLocation:" }, theme)],
+    ];
+    const content = (e: SlideElement) => JSON.stringify(e.kind === "text" ? e.text : e.kind === "table" ? e.rows : e.kind === "chart" ? e.series : e.kind === "image" ? e.uri : e.kind);
+    const inside = (e: Rect) => e.x >= 0 && e.y >= 0 && e.x + e.w <= SLIDE_W + 0.5 && e.y + e.h <= SLIDE_H + 0.5;
+    const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1;
+    const SEPARATE = ["photo", "caption", "chart", "table", "body", "insights", "subtitle"];
+    for (const [name, original] of cases) {
+        const own: SlideElement = { id: "own", kind: "text", text: "Officer note", x: 500, y: 650, w: 200, h: 40, rotation: 0, z: 9, style: {} };
+        const s0: Slide = { ...original, elements: [...original.elements, own] };
+        const list = layoutVariants(s0);
+        assert.equal(list.length, 3, `${name}: 3 variants`);
+        assert.equal(currentLayout(s0)!.id, list[0].id, `${name}: starts on the default`);
+        assert.equal(new Set(list.map((l) => l.name)).size, 3, `${name}: distinct names`);
+        let cur = s0;
+        for (let k = 1; k <= 3; k++) {
+            cur = nextLayout(cur, theme);
+            const want = list[k % 3];
+            assert.equal(cur.layoutId, want.id, `${name}: step ${k}`);
+            const ctx = `${name} / ${want.name}`;
+            for (const e of s0.elements) {
+                if (e.slot?.startsWith("deco:")) continue;
+                const n = cur.elements.find((x) => x.id === e.id);
+                assert.ok(n, `${ctx}: ${e.kind} ${e.id} kept`);
+                assert.equal(content(n!), content(e), `${ctx}: content kept`);
+            }
+            const ownNow = cur.elements.find((e) => e.id === "own")!;
+            assert.deepEqual([ownNow.x, ownNow.y, ownNow.w, ownNow.h], [500, 650, 200, 40], `${ctx}: the officer's element stays`);
+            for (const e of cur.elements) assert.ok(inside(e), `${ctx}: ${e.slot ?? e.kind} inside the slide ${JSON.stringify([e.x, e.y, e.w, e.h])}`);
+            const slotted = cur.elements.filter((e) => e.slot && SEPARATE.includes(e.slot));
+            for (let a = 0; a < slotted.length; a++) for (let b = a + 1; b < slotted.length; b++)
+                assert.ok(!overlap(slotted[a], slotted[b]), `${ctx}: ${slotted[a].slot} overlaps ${slotted[b].slot}`);
+            for (const e of cur.elements) {
+                if (e.kind !== "text" || !e.slot || e.slot === "insights") continue;
+                const size = e.style.fontSize ?? 18;
+                assert.ok(estimateTextHeight(e.text, e.w, size) <= e.h + 1 || size <= 12, `${ctx}: ${e.slot} text fits (${size}pt)`);
+            }
+            if (k < 3) assert.ok(cur.elements.some((e, idx) => { const o = s0.elements.find((x) => x.id === e.id); return !o || o.x !== e.x || o.y !== e.y || o.w !== e.w || idx < 0; }), `${ctx}: something moved`);
+        }
+        // back on the default: no decorations left, template positions restored
+        assert.equal(cur.elements.filter((e) => e.slot?.startsWith("deco:")).length, 0, `${name}: decorations removed`);
+        if (name !== "insights" && name !== "text") {
+            for (const e of s0.elements) {
+                const n = cur.elements.find((x) => x.id === e.id)!;
+                assert.deepEqual([n.x, n.y, n.w, n.h], [e.x, e.y, e.w, e.h], `${name}: ${e.slot ?? e.kind} back in place`);
+            }
+        }
+    }
+    // the long body shrinks in the narrower "Title left" box
+    const text = cases.find(([n]) => n === "text")![1];
+    const tl = applyLayout(text, "textTitleLeft", theme);
+    const body = tl.elements.find((e) => e.slot === "body") as TextElement;
+    assert.ok(body.style.fontSize! < 18, `long body shrinks (${body.style.fontSize})`);
+    // big number card: filled with the theme, plain again in Classic
+    const kpi = cases.find(([n]) => n === "kpi")![1];
+    const big = applyLayout(kpi, "kpiCards", theme);
+    const card = big.elements.find((e) => e.slot === "kpi")!;
+    assert.equal(card.style.fill, theme.accent2);
+    assert.equal(card.style.roles?.fill, "accent2");
+    const plain = applyLayout(big, "chartTable", theme).elements.find((e) => e.slot === "kpi")!;
+    assert.equal(plain.style.fill, undefined);
+    assert.equal(plain.style.roles?.fill, undefined);
+    assert.equal(plain.style.color, theme.titleColor);
+    // a big number card survives a theme switch with the new theme's colours
+    const corp = getTheme("corporate");
+    const restyled = restyleDeck({ ...deck, slides: [big] }, "corporate").slides[0].elements.find((e) => e.slot === "kpi")!;
+    assert.equal(restyled.style.fill, corp.accent2);
+    // captions stay under their photo
+    const cap = applyLayout(cases.find(([n]) => n === "captioned")![1], "photosRow", theme);
+    for (const c of cap.elements.filter((e) => e.slot === "caption")) {
+        const above = cap.elements.find((p) => p.slot === "photo" && Math.abs(p.x - c.x) < 1 && c.y >= p.y + p.h && c.y - (p.y + p.h) < 10);
+        assert.ok(above, "caption under a photo");
+    }
+    // slides made before slots were recorded: slots are guessed
+    for (const [name, s] of cases) {
+        if (name === "insights") continue;
+        const legacy: Slide = JSON.parse(JSON.stringify(s));
+        for (const e of legacy.elements) delete e.slot;
+        const m = slotMap(legacy);
+        for (const e of s.elements) if (e.slot && !e.slot.startsWith("deco:")) assert.equal(m.get(e.id), e.slot, `${name}: guessed slot of ${e.slot}`);
+        assert.equal(layoutVariants(legacy).length, 3);
+    }
+    // slides without variants
+    assert.deepEqual(layoutVariants(deck.slides.find((s) => s.type === "contents")!), []);
+    assert.equal(nextLayout(deck.slides.find((s) => s.type === "contents")!, theme).layoutId, "contents");
+    assert.equal(applyLayout(cases[0][1], "nope", theme), cases[0][1]);
+    assert.equal(fitFontSize("short", 400, 80, 44), 44);
+    assert.ok(fitFontSize("a very long title that cannot fit on one line at this size at all", 400, 80, 44) < 44);
+}
+console.log("layout variants: ok");
