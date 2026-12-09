@@ -19,24 +19,31 @@ export type RewriteRequest = { mode: RewriteMode; instruction?: string; text?: s
 
 // Results, typed here: the app's typecheck cannot resolve the backend's own imports (its "@/" alias points at
 // this app), so parts of the router's inferred outputs come through as `any`. Inputs are checked by the router type.
-export type AiQuota = { text: { used: number; limit: number }; image: { used: number; limit: number } };
+// `vision` is missing on a server without "table from photo" (older backend): treated as not limited here.
+export type AiQuota = { text: { used: number; limit: number }; image: { used: number; limit: number }; vision?: { used: number; limit: number } };
 export type InsightsResult = { slides: { slideId: string; bullets: { text: string; numbers: string[] }[] }[] };
 export type DraftResult = { slides: { slideId: string; text?: string; rows?: string[][] }[] };
 export type RewriteResult = { text?: string; rows?: string[][] };
+export type PhotoTableResult = { rows: string[][] };
 
 export const AI_MESSAGES = {
     network: "AI needs internet.",
     limit: "You've used today's AI uses. Try again tomorrow.",
     busy: "AI is busy right now. Try again later.",
+    badImage: "This photo can't be read. Try a clearer JPEG or PNG.",
+    tooLarge: "This photo is too large.",
 } as const;
 
 // TRPCClientError: a server error carries `data` (or `shape`) with the tRPC code; a failed fetch has neither
 // and its message / cause is the fetch error ("Network request failed" on React Native).
-export function aiErrorMessage(e: unknown): string {
+// `kind` "vision": a photo was sent, so AI_TOO_LARGE is about the photo (text requests keep the busy message).
+export function aiErrorMessage(e: unknown, kind?: "text" | "image" | "vision"): string {
     const err = e as { message?: unknown; data?: { code?: string } | null; shape?: { data?: { code?: string } } | null; cause?: unknown; name?: string } | null;
     const message = String(err?.message ?? "");
     const code = err?.data?.code ?? err?.shape?.data?.code;
     if (message === "AI_LIMIT" || code === "TOO_MANY_REQUESTS") return AI_MESSAGES.limit;
+    if (message === "AI_BAD_IMAGE") return AI_MESSAGES.badImage;
+    if (message === "AI_TOO_LARGE" && kind === "vision") return AI_MESSAGES.tooLarge;
     if (!err?.data && !err?.shape) {
         const cause = String((err?.cause as { message?: unknown } | undefined)?.message ?? "");
         if (/network|failed to fetch|internet|offline|timed? ?out|aborted/i.test(`${message} ${cause}`) || err?.cause instanceof TypeError) return AI_MESSAGES.network;
@@ -77,6 +84,13 @@ export const runDraft = (utils: AiUtils, payload: DraftPayload, l: AiLang): Prom
 
 export const runRewrite = (utils: AiUtils, input: RewriteRequest, l: AiLang): Promise<RewriteResult> =>
     api(utils).rewrite.mutate({ lang: l, ...input });
+
+// A table read from a photo (JPEG base64). `headers`: the table's header row; the answer's first row is then
+// those headers and every row has that many columns. Headers are cut to what the server accepts (12 x 60).
+export function runTableFromPhoto(utils: AiUtils, imageBase64: string, l: AiLang, headers?: string[]): Promise<PhotoTableResult> {
+    const h = headers?.slice(0, 12).map((x) => x.trim().slice(0, 60));
+    return api(utils).tableFromPhoto.mutate({ imageBase64, lang: l, hint: h?.length && h.some(Boolean) ? { headers: h } : undefined }) as Promise<PhotoTableResult>;
+}
 
 // The use was taken on the server: refresh the "N left today" line next time a sheet opens.
 export const refreshQuota = (utils: AiUtils) => utils.ai.presentation.quota.invalidate().catch(() => {});

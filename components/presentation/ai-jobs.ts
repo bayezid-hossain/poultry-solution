@@ -1,16 +1,16 @@
 // What AI offers at each level (element, text selection, slide, deck) and how each answer is applied.
 // Payloads come from ai-facts, changes from ai-apply; every `apply` is one commit (one undo step).
 import type { ReviewItem } from "@/components/presentation/AiReviewSheet";
-import type { AiAction, AiRunOptions } from "@/components/presentation/AiSheet";
+import { PHOTO_NOTE, type AiAction, type AiRunOptions } from "@/components/presentation/AiSheet";
 import type { AiJob, AiResult } from "@/components/presentation/AiFlow";
-import { applyDraft, applyImageToCard, applyInsights, applyRewriteRows } from "@/lib/presentation/ai-apply";
-import { discardImage, runDraft, runImage, runInsights, runRewrite, type AiLang, type AiUtils, type RewriteRequest } from "@/lib/presentation/ai-client";
+import { applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, normalizePhotoRows, photoRowsForTable, photoTableSlides } from "@/lib/presentation/ai-apply";
+import { discardImage, runDraft, runImage, runInsights, runRewrite, runTableFromPhoto, type AiLang, type AiUtils, type RewriteRequest } from "@/lib/presentation/ai-client";
 import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
 import { coverCrop, newImageElement } from "@/lib/presentation/images";
-import { addElement, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TextElement } from "@/lib/presentation/model";
+import { addElement, addSlide, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement } from "@/lib/presentation/model";
 import { setPlainText } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
-import { Briefcase, FileText, Heading, ImagePlus, Languages, Lightbulb, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
+import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, Lightbulb, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
 
 type Commit = (fn: (d: Deck) => Deck) => void;
 const TEXT_CAP = 3000;
@@ -54,6 +54,58 @@ function setText(d: Deck, slideId: string, id: string, text: string): Deck {
 const bulletsText = (bullets: { text: string }[]) => bullets.map((b) => `• ${b.text}`).join("\n");
 const parseBullets = (text: string) => text.split("\n").map((l) => l.replace(/^\s*[•\-*]\s*/, "").trim()).filter(Boolean);
 const short = (t: string, n = 40) => (t.length > n ? `${t.slice(0, n - 1).trim()}…` : t);
+
+// ---- table from a photo
+
+const photoAction = (label: string, description: string): AiAction => ({ key: "photo", label, description, icon: Camera, kind: "vision" });
+const rowCount = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
+
+// New table slide(s) from a photo, inserted by `place` (one commit). The preview is the whole table, editable.
+async function photoSlidesFor(utils: AiUtils, opts: AiRunOptions, theme: Theme, commit: Commit, place: (d: Deck, slides: Slide[]) => Deck): Promise<AiResult | null> {
+    if (!opts.photoBase64) return null;
+    const r = await runTableFromPhoto(utils, opts.photoBase64, opts.lang);
+    const rows = normalizePhotoRows(r.rows ?? []);
+    if (!rows.length) return null;
+    return {
+        items: [{ id: "photo-table", title: `Table from photo: ${rowCount(rows.length - 1)}`, rows, editableRows: true, note: PHOTO_NOTE }],
+        apply: ([it]) => {
+            const slides = photoTableSlides(it.rows ?? [], theme);
+            if (slides.length) commit((d) => place(d, slides));
+        },
+    };
+}
+
+// "Fill from photo" on a table: the header row is sent as the column hint and kept; the rows read replace the
+// body, and rows beyond what fits on the slide go to "(continued)" slides right after it. One commit.
+async function fillFromPhoto(utils: AiUtils, el: TableElement, sid: string, opts: AiRunOptions, theme: Theme, commit: Commit): Promise<AiResult | null> {
+    if (!opts.photoBase64) return null;
+    const headers = el.headerRow && el.rows[0]?.slice(0, 12).some((c) => c.trim()) ? el.rows[0] : undefined;
+    const r = await runTableFromPhoto(utils, opts.photoBase64, opts.lang, headers);
+    const rows = photoRowsForTable(el, r.rows ?? [], !!headers);
+    const body = rows.length - (el.headerRow ? 1 : 0);
+    if (body <= 0) return null;
+    return {
+        items: [{ id: el.id, title: `Fill from photo: ${rowCount(body)}`, rows, editableRows: true, note: PHOTO_NOTE }],
+        apply: ([it]) => commit((d) => {
+            const s = slideOf(d, sid);
+            if (!s || !it.rows?.length) return d;
+            const { slide, extra } = applyPhotoRows(s, el.id, it.rows, theme);
+            return insertSlidesAfter(updateSlide(d, sid, { elements: slide.elements }), sid, extra);
+        }),
+    };
+}
+
+// A job with only "Table from photo": the slide sorter's Add slide sheet. Slides go in at `at`.
+export function photoTableJob(p: { utils: AiUtils; theme: Theme; commit: Commit; at: number }): AiJob {
+    const { utils, theme, commit, at } = p;
+    return {
+        title: "Table from photo",
+        subtitle: "Take or choose a photo of a register or list; AI reads it into a new table slide",
+        actions: [photoAction("Table from photo", "A new table slide")],
+        run: (_key, opts) => photoSlidesFor(utils, opts, theme, commit, (d, slides) =>
+            slides.reduce((acc, s, k) => addSlide(acc, s, Math.min(at + k, acc.slides.length)), d)),
+    };
+}
 
 // A one-slide deck for the ai-facts payload builders (they only read `slides`). `onlyChartId`: that chart is
 // the one described (ai-facts takes the largest chart of a slide).
@@ -125,11 +177,13 @@ export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; 
             ...(el.headerRow ? [{ key: "headers", label: "Translate headers", description: "Column headers into the language chosen above", icon: Languages, kind: "text" as const }] : []),
             { key: "fill", label: "Fill empty cells", description: "From the other columns where the answer is clear", icon: Table2, kind: "text" },
             { key: "custom", label: "Rewrite as…", description: "Your own instruction", icon: PenLine, kind: "text", needsPrompt: true, placeholder: "e.g. write areas in capitals" },
+            photoAction("Fill from photo", "Rows from a photo of a register or list; keeps the header"),
         ];
         return {
             title: "AI: this table",
             actions,
             run: async (key, opts) => {
+                if (key === "photo") return fillFromPhoto(utils, el, sid, opts, theme, commit);
                 const input = rewriteInput(el);
                 if (!("rows" in input)) return null;
                 const rows = key === "headers" ? input.rows.slice(0, 1) : input.rows;
@@ -244,6 +298,7 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         ...(texts.length ? [{ key: "improve", label: "Improve all text", description: `Clearer wording for ${texts.length} text box${texts.length > 1 ? "es" : ""}`, icon: Type, kind: "text" as const }] : []),
         ...(cards.length ? [imageAction("Generate an illustration", "Fills the first photo card on this slide")]
             : background ? [imageAction("Generate a background", "A picture behind everything on this slide")] : []),
+        photoAction("Table from photo", "A new table slide after this one, read from a photo"),
     ];
 
     return {
@@ -253,6 +308,7 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         empty: "Nothing for AI on this slide yet. Add text, a table or a chart.",
         run: async (key, opts) => {
             if (key === "insights") return insightsFor(utils, oneSlideDeck(slide), opts, theme, commit);
+            if (key === "photo") return photoSlidesFor(utils, opts, theme, commit, (d, slides) => insertSlidesAfter(d, sid, slides));
             if (key === "draft" && draft) {
                 const r = await runDraft(utils, { facts: draftFacts(deck), slides: [draft] }, opts.lang);
                 const s = r.slides.find((x) => x.slideId === sid) ?? r.slides[0];

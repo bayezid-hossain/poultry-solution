@@ -1,5 +1,6 @@
 // What AI suggests, before anything changes: one card per suggestion with a checkbox (on by default) and the
-// text to edit, a small read-only table, or the generated image. Apply changes the slides (one undo step);
+// text to edit, a small table (read-only, or tap a cell to fix it for a table read from a photo), or the
+// generated image. Apply changes the slides (one undo step);
 // Discard changes nothing.
 import { Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { Icon } from "@/components/ui/icon";
@@ -8,25 +9,46 @@ import { Square, SquareCheck } from "lucide-react-native";
 import { memo, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from "react-native";
 
-export type ReviewItem = { id: string; title: string; text?: string; rows?: string[][]; imageUri?: string };
+// editableRows: cells can be corrected before applying (one text field at a time, for weak phones).
+// note: a short warning under the title.
+export type ReviewItem = { id: string; title: string; text?: string; rows?: string[][]; imageUri?: string; editableRows?: boolean; note?: string };
 
-const MAX_ROWS = 12;   // rows drawn per table preview (weak phones); the rest is counted
+const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the rest is counted
+const MAX_EDIT_ROWS = 40;   // a table read from a photo: more rows to check
 
-function RowsPreview({ rows }: { rows: string[][] }) {
-    const shown = rows.slice(0, MAX_ROWS);
+function RowsPreview({ rows, onEdit }: { rows: string[][]; onEdit?: (r: number, c: number, text: string) => void }) {
+    const shown = rows.slice(0, onEdit ? MAX_EDIT_ROWS : MAX_ROWS);
+    const [cell, setCell] = useState<{ r: number; c: number } | null>(null);
     return (
-        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
+        <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View>
                 {shown.map((r, i) => (
                     <View key={i} className="flex-row">
-                        {r.map((c, j) => (
-                            <View key={j} style={{ width: 110 }} className={`border border-border px-2 py-1 ${i === 0 ? "bg-muted" : "bg-background"}`}>
-                                <Text numberOfLines={2} className={`text-xs text-foreground ${i === 0 ? "font-bold" : ""}`}>{c}</Text>
-                            </View>
-                        ))}
+                        {r.map((c, j) => {
+                            const box = `border border-border px-2 py-1 ${i === 0 ? "bg-muted" : "bg-background"}`;
+                            const label = `text-xs text-foreground ${i === 0 ? "font-bold" : ""}`;
+                            if (onEdit && cell?.r === i && cell.c === j) {
+                                return (
+                                    <View key={j} style={{ width: 110 }} className={`${box} border-primary`}>
+                                        <TextInput value={c} autoFocus onChangeText={(t) => onEdit(i, j, t)} onBlur={() => setCell(null)} onSubmitEditing={() => setCell(null)}
+                                            accessibilityLabel={`Row ${i + 1}, column ${j + 1}`} className={`${label} p-0`} />
+                                    </View>
+                                );
+                            }
+                            return onEdit ? (
+                                <Pressable key={j} style={{ width: 110 }} className={box} onPress={() => setCell({ r: i, c: j })}
+                                    accessibilityRole="button" accessibilityLabel={`Edit row ${i + 1}, column ${j + 1}: ${c}`}>
+                                    <Text numberOfLines={2} className={label}>{c}</Text>
+                                </Pressable>
+                            ) : (
+                                <View key={j} style={{ width: 110 }} className={box}>
+                                    <Text numberOfLines={2} className={label}>{c}</Text>
+                                </View>
+                            );
+                        })}
                     </View>
                 ))}
-                {rows.length > shown.length ? <Text variant="muted" className="text-xs mt-1">+ {rows.length - shown.length} more rows</Text> : null}
+                {rows.length > shown.length ? <Text variant="muted" className="text-xs mt-1">+ {rows.length - shown.length} more rows{onEdit ? " (check them on the slides)" : ""}</Text> : null}
             </View>
         </ScrollView>
     );
@@ -51,6 +73,8 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
         return n;
     });
     const setText = (id: string, text: string) => setEdited((list) => list.map((it) => (it.id === id ? { ...it, text } : it)));
+    const setCell = (id: string, r: number, c: number, text: string) => setEdited((list) => list.map((it) => (it.id !== id || !it.rows ? it
+        : { ...it, rows: it.rows.map((row, i) => (i !== r ? row : row.map((v, j) => (j === c ? text : v)))) })));
     const selected = edited.filter((it) => !off.has(it.id) && (it.text == null || it.text.trim() !== ""));
 
     return (
@@ -81,7 +105,10 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                         className={`rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground ${on ? "" : "opacity-50"}`}
                                     />
                                 )}
-                                {it.rows && <View className={on ? "" : "opacity-50"}><RowsPreview rows={it.rows} /></View>}
+                                {it.note ? <Text className="text-xs text-muted-foreground">{it.note}</Text> : null}
+                                {it.rows && <View className={on ? "" : "opacity-50"}>
+                                    <RowsPreview rows={it.rows} onEdit={it.editableRows && on ? (r, c, t) => setCell(it.id, r, c, t) : undefined} />
+                                </View>}
                                 {it.imageUri && (
                                     <Image source={{ uri: it.imageUri }} resizeMode="contain" accessibilityLabel="Generated image"
                                         style={{ width: "100%", height: 200, opacity: on ? 1 : 0.5 }} className="rounded-xl bg-muted" />

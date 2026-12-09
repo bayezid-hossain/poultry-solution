@@ -1,5 +1,5 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
-import { deckJob } from "@/components/presentation/ai-jobs";
+import { deckJob, photoTableJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
@@ -20,7 +20,7 @@ import { useDeck } from "@/lib/presentation/use-deck";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
-    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
+    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Camera, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
     RefreshCw, Share2, Sparkles, Square, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { memo, useCallback, useRef, useState } from "react";
@@ -109,7 +109,7 @@ export default function SlideSorterScreen() {
     const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
     const [refreshing, setRefreshing] = useState(false);
     const [exporting, setExporting] = useState(false);
-    const ai = useAiFlow();
+    const ai = useAiFlow("portrait");
 
     const onExport = async (d: Deck) => {
         if (exporting) return;
@@ -243,6 +243,10 @@ export default function SlideSorterScreen() {
     const addActions: SheetAction[] = [
         { label: "Text", icon: FileText, onPress: () => insert("text") },
         { label: "Table", icon: Table2, onPress: () => insert("table") },
+        { label: "Table from photo", description: "AI reads a photo of a register or list", icon: Camera, onPress: () => {
+            const at = addAt ?? deck.slides.length;
+            ai.start(photoTableJob({ utils: ai.utils, theme, commit, at }));
+        } },
         { label: "Chart + table", icon: BarChart3, onPress: () => insert("chartTable") },
         { label: "Photos: 1", icon: ImageIcon, onPress: () => insert("photos1") },
         { label: "Photos: 2", icon: ImageIcon, onPress: () => insert("photos2") },
