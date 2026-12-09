@@ -550,7 +550,7 @@ class Converter {
         if (!raw) return;
         const xf = tf(raw);
         const ph = phOf(node);
-        const geom = child(spPr, "a:prstGeom")?.a.prst ?? (child(spPr, "a:custGeom") ? "custom" : ph ? "rect" : "rect");
+        const geom = child(spPr, "a:prstGeom")?.a.prst ?? (child(spPr, "a:custGeom") ? "custom" : "rect");
         let fill = fillIn(spPr, clr);
         if (fill.kind === "unset") {
             const ref = path(node, "p:style", "a:fillRef");
@@ -572,7 +572,7 @@ class Converter {
             : geom === "ellipse" || geom === "flowChartConnector" ? "ellipse"
             : isLine ? "line" : null;
         const r = this.rect(xf);
-        const adj = num(find(child(spPr, "a:prstGeom"), "a:gd")?.a.fmla?.replace("val ", ""), geom === "flowChartAlternateProcess" ? 16667 : 16667);
+        const adj = num(find(child(spPr, "a:prstGeom"), "a:gd")?.a.fmla?.replace("val ", ""), 16667);   // PowerPoint's default corner
         const radius = kind === "roundRect" ? (adj / 100000) * Math.min(r.w, r.h) : undefined;
 
         if (isLine) { this.lineEl(xf, line ?? (fill.kind === "solid" ? fill.color : undefined), st, locked); return; }
@@ -893,7 +893,7 @@ export async function importPptx(input: string | Uint8Array, opts: ImportOptions
                 .map((n) => children(child(n, "p:txBody"), "a:p").map((p) => findAll(p, "a:t").map((t) => t.t).join("")).join("\n"));
             title = slideTitle(st.els, titleTexts);
             slides.push({
-                id: newId(), type: "custom", layoutId: "imported", title, transition: child(part.xml, "p:transition") || findAll(part.xml, "p:transition").length ? "fade" : "none",
+                id: newId(), type: "custom", layoutId: "imported", title, transition: findAll(part.xml, "p:transition").length ? "fade" : "none",
                 elements: st.els, background, ...(part.xml.a.show === "0" ? { hidden: true } : {}),
             });
         } else {
