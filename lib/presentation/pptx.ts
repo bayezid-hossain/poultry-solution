@@ -2,6 +2,7 @@ import PptxGenJS from "pptxgenjs";
 import { seriesColor } from "./chart-link";
 import { LOGO_URI } from "./layouts";
 import { slideBackground, type ChartElement, type Deck, type ElementStyle, type Slide, type SlideElement, type TableElement, type TextRun } from "./model";
+import { injectAnimations, shapeName } from "./pptx-anim";
 import { runsOf, splitRunLines } from "./rich-text";
 import { getTheme, type Theme } from "./themes";
 
@@ -24,6 +25,8 @@ function fillOf(c?: string): PptxGenJS.ShapeFillProps | undefined {
 function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, theme: Theme, images: Record<string, string>, logo?: string) {
     const box: Box = { x: inch(el.x), y: inch(el.y), w: inch(el.w), h: inch(el.h) };
     const rotate = el.rotation ? el.rotation : undefined;
+    // Shape name = element id: pptx-anim.ts finds the shape of an animated element by it.
+    const objectName = shapeName(el.id);
     switch (el.kind) {
         case "text": {
             const rounded = !!el.style.radius && !!el.style.fill;
@@ -34,7 +37,7 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             // not be un-bolded in a bold box); the box options below therefore leave those keys out.
             const rich = !!el.runs?.length && runs === el.runs;   // runsOf returns el.runs only when they match the text
             slide.addText(rich ? richText(runs, el.style, color) : el.text, {
-                ...box, rotate,
+                ...box, rotate, objectName,
                 fontSize: el.style.fontSize ?? 18,
                 ...(rich ? {} : { bold: el.style.bold, italic: el.style.italic, color, bullet: el.style.bullets ? true : undefined }),
                 align: el.style.align ?? "left",
@@ -51,7 +54,7 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
         }
         case "image": {
             const data = el.uri === LOGO_URI ? logo : images[el.id];
-            if (data) slide.addImage({ ...box, rotate, data });
+            if (data) slide.addImage({ ...box, rotate, data, objectName });
             return;
         }
         case "shape": {
@@ -59,11 +62,11 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             if (el.shape === "line") {
                 // The app draws the line through the middle of its box (SlideCanvas); a PowerPoint line runs corner
                 // to corner, so give it no height.
-                slide.addShape(type, { ...box, y: box.y + box.h / 2, h: 0, rotate, line: { color: hex(el.style.borderColor ?? el.style.fill ?? theme.accent)!, width: 2 } });
+                slide.addShape(type, { ...box, y: box.y + box.h / 2, h: 0, rotate, objectName, line: { color: hex(el.style.borderColor ?? el.style.fill ?? theme.accent)!, width: 2 } });
                 return;
             }
             slide.addShape(type, {
-                ...box, rotate,
+                ...box, rotate, objectName,
                 fill: fillOf(el.style.fill) ?? { color: "FFFFFF", transparency: 100 },
                 line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1 } : { type: "none" },
                 rectRadius: el.shape === "roundRect" && el.style.radius ? inch(el.style.radius) : undefined,
@@ -74,7 +77,7 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             const rows = tableRows(el, theme);
             if (!rows.length) return;
             slide.addTable(rows, {
-                x: box.x, y: box.y, w: box.w, rowH: box.h / rows.length,
+                x: box.x, y: box.y, w: box.w, rowH: box.h / rows.length, objectName,
                 fontSize: el.style.fontSize ?? 12, fontFace: theme.bodyFont, color: hex(theme.bodyColor), // tables follow the theme, like SlideCanvas
                 border: { type: "solid", pt: 0.5, color: hex(theme.tableBorder) }, autoPage: false, align: "center", valign: "middle",
                 margin: 0.04, // inches (values < 1 are inches for table cells)
@@ -132,6 +135,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
     const fs = el.style.fontSize ?? 10;
     const common: PptxGenJS.IChartOpts = {
         ...box, // chart frames cannot be rotated in PowerPoint; rotation is ignored for charts
+        objectName: shapeName(el.id),
         showValue: el.showValues, dataLabelFontSize: Math.max(7, fs - 1), dataLabelColor: hex(theme.bodyColor),
         dataLabelFormatCode: "General", // the default "#,##0" rounds 69.7 -> 70 and FCR 1.56 -> 2
         catAxisLabelFontFace: theme.bodyFont, valAxisLabelFontFace: theme.bodyFont, dataLabelFontFace: theme.bodyFont, legendFontFace: theme.bodyFont,
@@ -162,7 +166,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
 function addSlide(pptx: PptxGenJS, s: Slide, theme: Theme, images: Record<string, string>, logo?: string) {
     const slide = pptx.addSlide();
     slide.background = { color: hex(slideBackground(s, theme))! };
-    // Slide transitions: pptxgenjs 3.12 has no transition API, so they are not exported.
+    // Transitions and animations: pptxgenjs 3.12 has no API for them; pptx-anim.ts adds them to the written file.
     for (const el of [...s.elements].sort((a, b) => a.z - b.z)) addElement(pptx, slide, el, theme, images, logo);
 }
 
@@ -176,6 +180,8 @@ export async function buildPptxBase64(deck: Deck, images: Record<string, string>
     pptx.title = deck.title;
     pptx.author = deck.officerName;
     const theme = getTheme(deck.themeId);
-    for (const s of deck.slides) if (!s.hidden) addSlide(pptx, s, theme, images, opts.logoDataUrl);
-    return (await pptx.write({ outputType: "base64", compression: true })) as string;
+    const slides = deck.slides.filter((s) => !s.hidden);
+    for (const s of slides) addSlide(pptx, s, theme, images, opts.logoDataUrl);
+    const b64 = (await pptx.write({ outputType: "base64", compression: true })) as string;
+    return injectAnimations(b64, slides);
 }

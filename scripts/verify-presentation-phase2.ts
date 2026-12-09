@@ -1,6 +1,11 @@
 // Phase 2: themes + restyle, layout variants, animations and presenter steps, transition/animation export.
 // Run: npx tsx scripts/verify-presentation-phase2.ts   (writes tmp/phase2-anim.pptx, tmp/theme-*.pptx, tmp/layouts.pptx)
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { XMLParser } from "fast-xml-parser";
+import JSZip from "jszip";
+import { buildPptxBase64 } from "../lib/presentation/pptx";
+import { FLY_SUBTYPE, injectAnimations, injectSlide, shapeName } from "../lib/presentation/pptx-anim";
 import { buildDeck } from "../lib/presentation/templates";
 import { contrastRatio, getTheme, listThemes, restyleDeck, roleColor } from "../lib/presentation/themes";
 import { applyInsights } from "../lib/presentation/ai-apply";
@@ -290,3 +295,103 @@ console.log("layout variants: ok");
     assert.deepEqual(EFFECTS.map((e) => EFFECT_NAMES[e]), ["Appear", "Fade", "Fly in", "Zoom"]);
 }
 console.log("animations: ok");
+
+// ---------------------------------------------------------------- export: transitions + animations
+async function exportChecks() {
+    const theme = getTheme("newhope");
+    const logo = `data:image/png;base64,${readFileSync("assets/presentation/new-hope-logo.png").toString("base64")}`;
+    const base = sampleDeck("newhope");
+    const kpi = JSON.parse(JSON.stringify(base.slides.find((s) => s.source === "targetVsAchievement")!)) as Slide;
+    const by = (s: Slide, slot: string) => s.elements.find((e) => e.slot === slot)!.id;
+    let a = setAnimation(kpi, by(kpi, "title"), "fade");
+    a = setAnimation(a, by(a, "chart"), "flyIn", "left");
+    a = setAnimation(a, by(a, "table"), "flyIn", "left");
+    a = { ...a, elements: a.elements.map((e) => (e.slot === "table" ? { ...e, animation: { ...e.animation!, order: 2 } } : e)) };  // with the chart
+    a = setAnimation(a, by(a, "kpi"), "zoom");
+    a = { ...a, transition: "fade" };
+    let b = textSlide({ title: "Work Plan", body: "1. One\n2. Two" }, theme);
+    b = setAnimation(b, by(b, "body"), "appear");
+    b = setAnimation(b, by(b, "logo"), "flyIn", "up");
+    b = { ...b, transition: "push" };
+    let c = photosSlide({ title: "Photos", count: 2 }, theme);
+    const cards = c.elements.filter((e) => e.slot === "photo");
+    c = setAnimation(c, cards[0].id, "flyIn", "right");
+    c = setAnimation(c, cards[1].id, "flyIn", "down");
+    // a photo whose file is missing is not exported: its animation is left out
+    c = { ...c, transition: "none", elements: [...c.elements, { id: "missing", kind: "image", uri: "file:///gone.jpg", naturalW: 10, naturalH: 10, crop: { l: 0, t: 0, r: 0, b: 0 }, flipH: false, flipV: false, x: 900, y: 600, w: 50, h: 50, rotation: 0, z: 9, style: {}, animation: { effect: "fade", order: 3 } }] };
+    let hidden = textSlide({ title: "Hidden", body: "x" }, theme);
+    hidden = { ...setAnimation(hidden, by(hidden, "body"), "fade"), hidden: true };
+    const e = { ...sectionSlide({ title: "The end" }, theme), transition: "fade" as const };
+    const deck: Deck = { ...base, slides: [a, b, hidden, c, e] };
+    const b64 = await buildPptxBase64(deck, {}, { logoDataUrl: logo });
+    const zip = await JSZip.loadAsync(b64, { base64: true });
+    assert.ok(!zip.file("ppt/slides/slide5.xml"), "hidden slide left out");
+    const parser = new XMLParser({ ignoreAttributes: false });
+    const exported = deck.slides.filter((s) => !s.hidden);
+    const expect: { transition: string; clicks: number; effects: { type: number; shape: string; trigger: number; direction?: string }[] }[] = [];
+    const TYPE = { appear: 1, flyIn: 2, fade: 10, zoom: 53 } as const;      // presetID in the XML
+    const COM_TYPE = { appear: 1, flyIn: 2, fade: 10, zoom: 48 } as const;  // MsoAnimEffect PowerPoint reports (48 = Faded Zoom)
+    for (let i = 0; i < exported.length; i++) {
+        const s = exported[i];
+        const xml = await zip.file(`ppt/slides/slide${i + 1}.xml`)!.async("string");
+        assert.doesNotThrow(() => parser.parse(xml), `slide ${i + 1} XML parses`);
+        const ids = [...xml.matchAll(/<p:cNvPr id="(\d+)" name="([^"]*)"/g)].map((m) => ({ id: Number(m[1]), name: m[2] }));
+        assert.equal(new Set(ids.map((x) => x.id)).size, ids.length, `slide ${i + 1}: unique shape ids`);
+        const tr = /<p:transition[^>]*>(<p:(\w+))?/.exec(xml);
+        assert.equal(tr ? tr[2] : "none", s.transition, `slide ${i + 1}: transition`);
+        if (tr) assert.ok(xml.indexOf("</p:clrMapOvr>") < xml.indexOf("<p:transition"), "transition after clrMapOvr");
+        if (s.transition === "push") assert.ok(xml.includes(`<p:push dir="l"/>`));
+        const groups = animationSteps(s).map((g) => g.filter((id) => ids.some((x) => x.name === shapeName(id))));
+        const clicks = groups.filter((g) => g.length).length;
+        assert.equal((xml.match(/nodeType="clickEffect"/g) ?? []).length, clicks, `slide ${i + 1}: clicks`);
+        assert.equal((xml.match(/nodeType="withEffect"/g) ?? []).length, groups.flat().length - clicks, `slide ${i + 1}: with-previous effects`);
+        if (clicks) assert.ok(xml.indexOf("<p:transition") < xml.indexOf("<p:timing>") || !tr, "timing after transition");
+        for (const m of xml.matchAll(/<p:spTgt spid="(\d+)"\/>/g)) assert.ok(ids.some((x) => x.id === Number(m[1]) && x.name.startsWith("el-")), `slide ${i + 1}: target ${m[1]} is an element shape`);
+        const effects: (typeof expect)[number]["effects"] = [];
+        groups.forEach((g) => g.forEach((id, k) => {
+            const el = s.elements.find((x) => x.id === id)!;
+            const spid = ids.find((x) => x.name === shapeName(id))!.id;
+            const preset = new RegExp(`presetID="(\\d+)" presetClass="entr" presetSubtype="(\\d+)"[^>]*nodeType="${k === 0 ? "clickEffect" : "withEffect"}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="\\d+" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="${spid}"/>`).exec(xml);
+            assert.ok(preset, `slide ${i + 1}: effect for ${el.slot}`);
+            assert.equal(Number(preset![1]), TYPE[el.animation!.effect]);
+            if (el.animation!.effect === "flyIn") assert.equal(Number(preset![2]), FLY_SUBTYPE[el.animation!.direction!]);
+            effects.push({ type: COM_TYPE[el.animation!.effect], shape: shapeName(id), trigger: k === 0 ? 1 : 2, ...(el.animation!.direction ? { direction: el.animation!.direction } : {}) });
+        }));
+        expect.push({ transition: s.transition, clicks, effects });
+    }
+    assert.deepEqual(expect.map((x) => x.clicks), [3, 2, 2, 0]);
+    assert.deepEqual(expect.map((x) => x.effects.length), [4, 2, 2, 0]);
+    // nothing to add: the file is returned as it is
+    assert.equal(await injectAnimations("abc", [{ transition: "none", elements: [] }]), "abc");
+    // re-injecting replaces, never duplicates
+    const once = injectSlide(`<p:sld><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/></p:nvGrpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`, { transition: "fade", elements: [] });
+    assert.equal(injectSlide(once, { transition: "push", elements: [] }).match(/<p:transition/g)!.length, 1);
+    mkdirSync("tmp", { recursive: true });
+    writeFileSync("tmp/phase2-anim.pptx", Buffer.from(b64, "base64"));
+    writeFileSync("tmp/phase2-anim-expect.json", JSON.stringify({ slides: exported.length, anim: expect }, null, 1));
+    console.log("export animations: ok (tmp/phase2-anim.pptx)");
+
+    // visual check files: the sample deck in every theme, and every layout variant
+    for (const t of listThemes()) {
+        const d = restyleDeck(sampleDeck("newhope"), t.id);
+        const tb64 = await buildPptxBase64(d, {}, { logoDataUrl: logo });
+        writeFileSync(`tmp/theme-${t.id}.pptx`, Buffer.from(tb64, "base64"));
+        writeFileSync(`tmp/theme-${t.id}-expect.json`, JSON.stringify({ slides: d.slides.filter((s) => !s.hidden).length }));
+    }
+    const lay: Slide[] = [];
+    const src: Slide[] = [
+        base.slides[0], sectionSlide({ title: "DOC Placements & Overview" }, theme),
+        textSlide({ title: "Work Plan", body: Array.from({ length: 7 }, (_, k) => `${k + 1}. Search and develop new farmers to expand the business and keep them`).join("\n") }, theme),
+        base.slides.find((s) => s.source === "docByMonth")!, base.slides.find((s) => s.source === "targetVsAchievement")!,
+        chartTableSlide({ title: "Area farmer count", chartType: "bar", categories: ["Trishal", "Bhaluka", "Gafargaon"], series: [{ name: "Farmers", values: [12, 8, 5] }] }, theme),
+        photosSlide({ title: "Photos", count: 3 }, theme), photosSlide({ title: "Photos", count: 4 }, theme),
+        base.slides.find((s) => s.title === "Market Visit")!,
+    ];
+    for (const s of src) for (const v of layoutVariants(s)) lay.push({ ...applyLayout(s, v.id, theme), id: `${s.id}-${v.id}`, title: `${s.title} [${v.name}]` });
+    const lb64 = await buildPptxBase64({ ...base, slides: lay }, {}, { logoDataUrl: logo });
+    writeFileSync("tmp/layouts.pptx", Buffer.from(lb64, "base64"));
+    writeFileSync("tmp/layouts-expect.json", JSON.stringify({ slides: lay.length }));
+    console.log(`wrote tmp/theme-*.pptx and tmp/layouts.pptx (${lay.length} slides)`);
+}
+
+exportChecks().then(() => console.log("presentation phase 2: all assertions passed")).catch((e) => { console.error(e); process.exit(1); });
