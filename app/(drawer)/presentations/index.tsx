@@ -10,7 +10,7 @@ import { expoFiles } from "@/lib/presentation/expo-files";
 import { fetchAutoData } from "@/lib/presentation/fetch-data";
 import { createDeckStore, type DeckSummary } from "@/lib/presentation/storage";
 import { newId } from "@/lib/presentation/model";
-import { buildDeck, carryOver, DEPARTMENT } from "@/lib/presentation/templates";
+import { buildDeck, carryOver, departmentLine } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Copy, CopyPlus, FilePlus2, Pencil, Presentation, Trash2 } from "lucide-react-native";
@@ -88,7 +88,7 @@ export default function PresentationsScreen() {
         try {
             let auto;
             try {
-                auto = await fetchAutoData(utils, orgId, month);
+                auto = { ...(await fetchAutoData(utils, orgId, month)), orgName: membership?.orgName };
             } catch (e) {
                 console.warn("Presentation report data failed to load", e);
                 toast.error(LOAD_ERROR);
@@ -105,7 +105,7 @@ export default function PresentationsScreen() {
                 deck = buildDeck({
                     month,
                     officerName: session?.user?.name ?? "",
-                    department: session?.user?.branchName ? `${DEPARTMENT}, ${session.user.branchName} Branch` : DEPARTMENT,
+                    department: departmentLine(membership?.orgName, session?.user?.branchName),
                     themeId: "newhope",
                     auto,
                     targets: { ...storedTargets, ...typed },

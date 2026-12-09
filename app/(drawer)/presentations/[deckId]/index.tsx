@@ -176,7 +176,7 @@ export default function SlideSorterScreen() {
         }
         setRefreshing(true);
         try {
-            const auto = await fetchAutoData(utils, orgId, deck.month);
+            const auto = { ...(await fetchAutoData(utils, orgId, deck.month)), orgName: membership?.orgName };
             commit((d) => {
                 // Same month, so manual slides are only re-id'd; automatic slides are rebuilt in place
                 // with the deck's own DOC targets. id, title and createdAt stay.

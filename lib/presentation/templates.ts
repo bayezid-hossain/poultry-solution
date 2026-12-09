@@ -16,11 +16,15 @@ export type AutoData = {
     active: Parameters<typeof G.runningStock>[0];
     farmers: { items: FarmerItem[] };
     policies: PolicyRow[];
+    orgName?: string | null;   // the officer's organization (own row of the policy table)
     placedThisMonth: number;
 };
 
 // Department line on the title slide.
-export const DEPARTMENT = "CBF Department, New Hope Farms BD Ltd";
+// Title-slide department line from the officer's account: "CBF Department, <organization>, <branch> Branch".
+export function departmentLine(orgName?: string | null, branch?: string | null): string {
+    return ["CBF Department", orgName?.trim(), branch?.trim() ? `${branch.trim()} Branch` : null].filter(Boolean).join(", ");
+}
 
 export type Season = "Summer" | "Monsoon" | "Winter";
 // Mar–Jun Summer, Jul–Oct Monsoon, Nov–Feb Winter. `month` is "YYYY-MM".
@@ -35,7 +39,9 @@ export const SECTIONS = contentsItems("2026-01").map((t) => (t === "Winter Manag
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const COMPETITORS = ["CP", "ACI", "Paragon", "Alal 71", "Suguna", "Kazi", "Mars", "Agro Get", "Biswash", "Abir", "Towa", "Other"];
-export const POLICY_COMPANIES = ["C.P Company", "Paragon", "New Hope", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"];
+// Competitors listed under the officer's own organization (first row) in the policy table.
+export const POLICY_COMPETITORS = ["C.P Company", "Paragon", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"];
+const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
 const EQUIPMENT_HEAD = ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"];
 const TARGETS_TEXT = "1. Keep mortality under 5%\n2. Achieve FCR under 1.55\n3. Ensure 100% farmer brooding training.\n4. Improve documentation & farm management.\n5. Clear feed stock batch wise.\n6. Select good farmers and avoid bad farmers.\n7. Maintain target DOC, feed and sale properly.";
 const WORK_PLAN_TEXT = "1. Search and develop new farmers to expand the business.\n2. Motivate farmers to do business with us.\n3. Ensure maximum supervision for every farm.\n4. Keep farm mortality as low as possible.\n5. Develop regular parties/traders who take our ready broiler continuously.\n6. Increase supervision so that illegal loss of chickens does not occur at farmer level.\n7. Fulfil my target every month.";
@@ -144,7 +150,12 @@ const manual = {
     customers: (t: Theme) => tableSlides({ title: "Broiler Customer List", rows: rowsOf(["Farmer Name", "Quantity/Pcs/Day", "Location", "Mobile", "Remark"], 3), headerRow: true }, t),
     companyPolicy: (t: Theme, auto: AutoData, month: string) => {
         const p = latestPolicy(auto.policies ?? [], month);
-        const rows = POLICY_COMPANIES.map((c) => (c === "New Hope" && p ? [c, bdt(p.docPricePerBird), bdt(p.feedPricePerBag), bdt(p.baseSellPrice)] : [c, "", "", ""]));
+        // Own organization first (filled from the officer's price policy), then the competitors; a competitor
+        // whose name matches the organization is not listed twice.
+        const own = auto.orgName?.trim() || "Our company";
+        const ownRow = p ? [own, bdt(p.docPricePerBird), bdt(p.feedPricePerBag), bdt(p.baseSellPrice)] : [own, "", "", ""];
+        const others = POLICY_COMPETITORS.filter((c) => !norm(own).includes(norm(c)) && !norm(c).includes(norm(own)));
+        const rows = [ownRow, ...others.map((c) => [c, "", "", ""])];
         return tableSlides({ title: "Broiler Contract Farming Other Companies Policy", rows: [["Company Name", "DOC Price/Pcs", "Feed Price/Bag", "Ready Broiler Price/Kg"], ...rows], headerRow: true }, t);
     },
     farmVisit: (t: Theme, month: string) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
-import { buildDeck, carryOver, farmerAreas, type AutoData } from "../lib/presentation/templates";
+import { buildDeck, carryOver, departmentLine, farmerAreas, type AutoData } from "../lib/presentation/templates";
 import { photosSlide, sectionSlide } from "../lib/presentation/layouts";
 import { seasonContent } from "../lib/presentation/season-content";
 import { getTheme } from "../lib/presentation/themes";
@@ -214,7 +214,7 @@ const policyFixture = [
     { effectiveFrom: "2026-10-01T00:00:00Z", baseSellPrice: "151.50", docPricePerBird: "52.00", feedPricePerBag: "4050.00" },
     { effectiveFrom: "2027-01-01T00:00:00Z", baseSellPrice: "999", docPricePerBird: "99", feedPricePerBag: "9999" },
 ];
-const rich = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: locFarmers, policies: policyFixture }, targets: {} });
+const rich = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: locFarmers, policies: policyFixture, orgName: "New Hope Farms BD Ltd" }, targets: {} });
 const wa = byTitle(rich, "Working Area");
 assert.equal(wa.source, undefined, "working area is manual");
 assert.ok(tx(wa).includes("This year my working area was:\n1. Bhaluka\n2. Trishal"), "working area: " + JSON.stringify(tx(wa)));
@@ -248,11 +248,20 @@ assert.equal(byTitle(rich, "Total Farm List and Equipment").source, undefined);
 assert.deepEqual(tableOf(byTitle(rich, "Own Farms Equipment"))!.rows, [["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"], ["", "", "", "", "", ""]]);
 assert.equal(tableOf(byTitle(rich, "Broiler Customer List"))!.rows.length, 4, "header + 3 empty rows");
 
-// other companies' policy: company names, New Hope from the policy effective in the deck month
+// other companies' policy: the officer's own organization first (from their price policy), then competitors
 const pol = tableOf(byTitle(rich, "Broiler Contract Farming Other Companies Policy"))!;
-assert.deepEqual(pol.rows.map((r) => r[0]), ["Company Name", "C.P Company", "Paragon", "New Hope", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"]);
-assert.deepEqual(pol.rows.find((r) => r[0] === "New Hope"), ["New Hope", "52 BDT", "4050 BDT", "151.5 BDT"]);
-assert.deepEqual(tableOf(byTitle(built, "Broiler Contract Farming Other Companies Policy"))!.rows.find((r) => r[0] === "New Hope"), ["New Hope", "", "", ""], "no policy: blank");
+assert.deepEqual(pol.rows.map((r) => r[0]), ["Company Name", "New Hope Farms BD Ltd", "C.P Company", "Paragon", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"]);
+assert.deepEqual(pol.rows[1], ["New Hope Farms BD Ltd", "52 BDT", "4050 BDT", "151.5 BDT"]);
+assert.deepEqual(tableOf(byTitle(built, "Broiler Contract Farming Other Companies Policy"))!.rows[1], ["Our company", "", "", ""], "no org name, no policy: generic blank row");
+// an organization that is also in the competitor list is not listed twice
+const paragonDeck = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, orgName: "Paragon Poultry Ltd" }, targets: {} });
+const paragonRows = tableOf(byTitle(paragonDeck, "Broiler Contract Farming Other Companies Policy"))!.rows.map((r) => r[0]);
+assert.equal(paragonRows[1], "Paragon Poultry Ltd");
+assert.ok(!paragonRows.includes("Paragon"), "own organization not repeated as a competitor");
+// department line from the account
+assert.equal(departmentLine("New Hope Farms BD Ltd", "Mymensingh"), "CBF Department, New Hope Farms BD Ltd, Mymensingh Branch");
+assert.equal(departmentLine(null, null), "CBF Department");
+assert.equal(departmentLine("  Acme Feeds ", ""), "CBF Department, Acme Feeds");
 
 // farm visit chart
 const visit = byTitle(rich, "Month Wise Daily Avg. Farm Visit");
