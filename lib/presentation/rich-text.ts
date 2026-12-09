@@ -6,7 +6,9 @@ import type { TextElement, TextRun } from "./model";
 
 export type { TextRun };
 export type RunStyle = Omit<TextRun, "t">;
-export type RunKey = keyof RunStyle;
+// `cr` (the theme role of `c`, see themes.ts) is not a format of its own: it goes with `c` and is dropped
+// whenever `c` changes.
+export type RunKey = Exclude<keyof RunStyle, "cr">;
 // A value of null (or undefined) removes the override, so the element's own style shows again.
 export type RunPatch = { b?: boolean | null; i?: boolean | null; u?: boolean | null; c?: string | null };
 
@@ -20,9 +22,10 @@ const styleOf = (r: TextRun | undefined): RunStyle => {
     if (r.i !== undefined) s.i = r.i;
     if (r.u !== undefined) s.u = r.u;
     if (r.c !== undefined) s.c = r.c;
+    if (r.c !== undefined && r.cr !== undefined) s.cr = r.cr;
     return s;
 };
-const sameStyle = (a: TextRun, b: TextRun) => a.b === b.b && a.i === b.i && a.u === b.u && a.c === b.c;
+const sameStyle = (a: TextRun, b: TextRun) => a.b === b.b && a.i === b.i && a.u === b.u && a.c === b.c && a.cr === b.cr;
 const plainRun = (r: TextRun) => r.b === undefined && r.i === undefined && r.u === undefined && r.c === undefined;
 
 export function runsOf(el: Pick<TextElement, "text" | "runs">): TextRun[] {
@@ -66,6 +69,7 @@ function patchRun(r: TextRun, patch: RunPatch): TextRun {
     const out: TextRun = { ...r };
     for (const k of KEYS) {
         if (!(k in patch)) continue;
+        if (k === "c") delete out.cr;
         const v = patch[k];
         if (v == null) delete out[k];
         else (out as Record<RunKey, unknown>)[k] = v;

@@ -4,7 +4,7 @@ import { coverCrop, newImageElement } from "./images";
 import { tableSlides } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import { setPlainText } from "./rich-text";
-import type { Theme } from "./themes";
+import { themed, themedRun, type Theme } from "./themes";
 
 export const INSIGHTS_HEADING = "Key insights";
 
@@ -31,7 +31,7 @@ export function textHeight(lines: string[], w: number, fontSize: number): number
 
 function panelText(bullets: string[], theme: Theme): { text: string; runs: TextRun[] } {
     const rest = bullets.map((b) => `\n• ${b}`).join("");
-    return { text: INSIGHTS_HEADING + rest, runs: [{ t: INSIGHTS_HEADING, b: true, c: theme.accent2 }, { t: rest }] };
+    return { text: INSIGHTS_HEADING + rest, runs: [themedRun(theme, INSIGHTS_HEADING, "accent2", { b: true }), { t: rest }] };
 }
 
 const MAX_BULLET = 160;
@@ -71,7 +71,7 @@ export function applyInsights(slide: Slide, input: Bullet[], theme: Theme): Slid
     const z = existing?.z ?? Math.max(0, ...slide.elements.map((e) => e.z)) + 1;
     const make = (r: { x: number; y: number; w: number; h: number }, f: { text: string; runs: TextRun[]; fontSize: number }): TextElement => ({
         id: existing?.id ?? newId(), kind: "text", text: f.text, runs: f.runs, aiRole: "insights", ...r, rotation: 0, z,
-        style: { fontSize: f.fontSize, color: theme.bodyColor, fill: theme.tableStripe, borderColor: "#D7E6D2", radius: 16 },
+        style: { fontSize: f.fontSize, radius: 16, ...themed(theme, { color: "bodyColor", fill: "tableStripe", borderColor: "cardBorder" }) }, slot: "insights",
     });
 
     const chart = largest(rest.filter((e): e is ChartElement => e.kind === "chart"));
@@ -168,7 +168,7 @@ export function applyImageToCard(deck: Deck, slideId: string, cardId: string, ph
     const crop = coverCrop(photo.naturalW, photo.naturalH, card);
     const next: SlideElement = card.kind === "image"
         ? { ...card, uri: photo.uri, naturalW: photo.naturalW, naturalH: photo.naturalH, crop, flipH: false, flipV: false }
-        : { ...newImageElement(photo, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop };
+        : { ...newImageElement(photo, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop, ...(card.slot ? { slot: card.slot } : {}), ...(card.animation ? { animation: card.animation } : {}) };
     return updateSlide(deck, slideId, { elements: slide.elements.map((e) => (e.id === cardId ? next : e)) });
 }
 

@@ -75,8 +75,8 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             if (!rows.length) return;
             slide.addTable(rows, {
                 x: box.x, y: box.y, w: box.w, rowH: box.h / rows.length,
-                fontSize: el.style.fontSize ?? 12, fontFace: theme.bodyFont, color: hex(el.style.color ?? theme.bodyColor),
-                border: { type: "solid", pt: 0.5, color: "D7E0D9" }, autoPage: false, align: "center", valign: "middle",
+                fontSize: el.style.fontSize ?? 12, fontFace: theme.bodyFont, color: hex(theme.bodyColor), // tables follow the theme, like SlideCanvas
+                border: { type: "solid", pt: 0.5, color: hex(theme.tableBorder) }, autoPage: false, align: "center", valign: "middle",
                 margin: 0.04, // inches (values < 1 are inches for table cells)
             });
             return;
@@ -116,7 +116,7 @@ function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
         text,
         options: i === 0 && el.headerRow
             ? { bold: true, color: hex(theme.tableHeaderColor), fill: { color: hex(theme.tableHeaderFill)! } }
-            : { fill: { color: i % 2 === 0 ? hex(theme.tableStripe)! : "FFFFFF" } },
+            : { fill: { color: hex(i % 2 === 0 ? theme.tableStripe : theme.tableRow)! } },
     })));
 }
 
@@ -137,7 +137,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
         catAxisLabelFontFace: theme.bodyFont, valAxisLabelFontFace: theme.bodyFont, dataLabelFontFace: theme.bodyFont, legendFontFace: theme.bodyFont,
         showLegend: el.series.length > 1, legendPos: "t", legendFontSize: fs, legendColor: hex(theme.bodyColor),
         catAxisLabelFontSize: fs, valAxisLabelFontSize: fs, catAxisLabelColor: hex(theme.mutedColor), valAxisLabelColor: hex(theme.mutedColor),
-        valGridLine: { color: "E3E9E4", size: 0.5 }, catAxisLineShow: true,
+        valGridLine: { color: hex(theme.gridColor)!, size: 0.5 }, catAxisLineShow: true,
         displayBlanksAs: "gap", chartColors: colors,
     };
     if (el.chartType === "barTarget" && data.length >= 2) {

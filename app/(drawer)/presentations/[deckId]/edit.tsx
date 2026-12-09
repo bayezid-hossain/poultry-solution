@@ -13,7 +13,7 @@ import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateEl
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
-import { getTheme, type Theme } from "@/lib/presentation/themes";
+import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -491,15 +491,15 @@ export default function SlideEditorScreen() {
     };
     const addText = () => add({
         id: newId(), kind: "text", text: "New text", x: 440, y: 310, w: 400, h: 80, rotation: 0, z: topZ,
-        style: { fontSize: 20, color: onDark ? "#FFFFFF" : theme.bodyColor },
+        style: { fontSize: 20, ...themed(theme, { color: onDark ? "onTitle" : "bodyColor" }) },
     });
     const addTable = () => add({
         id: newId(), kind: "table", rows: [["Column 1", "Column 2", "Column 3"], ["", "", ""], ["", "", ""]], headerRow: true,
-        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, color: theme.bodyColor },
+        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, ...themed(theme, { color: "bodyColor" }) },
     });
     const addShape = () => add({
         id: newId(), kind: "shape", shape: "roundRect", x: 540, y: 260, w: 200, h: 200, rotation: 0, z: topZ,
-        style: { fill: theme.accent, radius: 16 },
+        style: { radius: 16, ...themed(theme, { fill: "accent" }) },
     });
 
     // With a photo card (rounded rectangle) selected the photo takes the card's exact place, cropped to
@@ -511,7 +511,8 @@ export default function SlideEditorScreen() {
             const p = await importPhoto(source);
             if (!p) return;
             const img = card
-                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card) }
+                // the photo takes the card's place in the layout too (slot), so layout changes move it
+                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card), ...(card.slot ? { slot: card.slot } : {}), ...(card.animation ? { animation: card.animation } : {}) }
                 : newImageElement(p, fitRect(p.naturalW, p.naturalH, { x: 240, y: 140, w: 800, h: 480 }), topZ);
             commit((d) => {
                 const base = card ? removeElement(d, slide.id, card.id) : d;

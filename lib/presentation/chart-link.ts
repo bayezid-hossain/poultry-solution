@@ -1,7 +1,7 @@
 // Charts and the tables that mirror their data. A table with `linkedChartId` is rewritten from that
 // chart every time the chart's data is saved, so the two never disagree. Pure functions on a slide.
 import { newId, SLIDE_H, type ChartElement, type ChartSeries, type Slide, type TableElement } from "./model";
-import type { Theme } from "./themes";
+import { themed, type Theme } from "./themes";
 
 const ROW_H = 38;
 const GAP = 20;
@@ -47,7 +47,7 @@ export function toggleTableLink(slide: Slide, chartId: string, theme: Theme): Sl
     const table: TableElement = {
         id: newId(), kind: "table", rows, headerRow: true, linkedChartId: chartId,
         x: chart.x, y, w: chart.w, h: Math.max(ROW_H, Math.min(SLIDE_H - y - 10, ROW_H * rows.length)),
-        rotation: 0, z: Math.max(0, ...slide.elements.map((e) => e.z)) + 1, style: { fontSize: 10, color: theme.bodyColor },
+        rotation: 0, z: Math.max(0, ...slide.elements.map((e) => e.z)) + 1, style: { fontSize: 10, ...themed(theme, { color: "bodyColor" }) }, slot: "table",
     };
     return { ...slide, elements: [...slide.elements, table] };
 }

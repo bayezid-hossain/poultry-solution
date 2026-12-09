@@ -11,7 +11,7 @@ import {
 import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
 import { importPhoto } from "@/lib/presentation/photos";
 import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
-import { themeSwatches, type Theme } from "@/lib/presentation/themes";
+import { pickColor, themeSwatches, type Theme } from "@/lib/presentation/themes";
 import type { LucideIcon } from "lucide-react-native";
 import {
     AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, BarChart3, Bold, Camera, Copy, Crop as CropIcon, Eye, EyeOff,
@@ -86,6 +86,12 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
     const boxStyle = (s: Partial<SlideElement["style"]>, key: RunKey) => {
         if (el.kind !== "text" || !el.runs) return style(s);
         patch({ style: { ...el.style, ...s }, runs: compactRuns(clearRunKey(runsOf(el), key)) });
+    };
+    // A colour picked from the swatches is the officer's own: it stays when the deck's theme changes.
+    const setColour = (prop: "color" | "fill", c: string) => {
+        const s = pickColor(el, prop, c, theme, slide);
+        if (prop === "color") boxStyle(s, "c");
+        else patch({ style: s });
     };
 
     const common = (
@@ -207,7 +213,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     {swatches.map((c) => {
                         const current = ((el.kind === "shape" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
                         return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => (el.kind === "shape" ? style({ fill: c }) : boxStyle({ color: c }, "c"))}
+                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(el.kind === "shape" ? "fill" : "color", c)}
                                 style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
                         );
                     })}

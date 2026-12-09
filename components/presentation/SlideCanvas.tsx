@@ -136,11 +136,11 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
                     {el.rows.map((r, i) => {
                         const header = i === 0 && el.headerRow;
                         return (
-                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : "#FFFFFF" }}>
+                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : theme.tableRow }}>
                                 {r.map((c, j) => (
                                     <Text key={j} numberOfLines={2}
                                         style={{ flex: 1, textAlign: "center", textAlignVertical: "center", fontSize: px(el.style.fontSize ?? 12), fontWeight: header ? "700" : "400",
-                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: "#D7E0D9", paddingHorizontal: 2 * scale }}>
+                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: theme.tableBorder, paddingHorizontal: 2 * scale }}>
                                         {c}
                                     </Text>
                                 ))}
