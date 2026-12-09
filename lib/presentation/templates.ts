@@ -56,7 +56,7 @@ const cleanLoc = (l?: string | null) => (l ?? "").trim().replace(/\s+/g, " ");
 export function farmerAreas(f: { items: FarmerItem[] }): { name: string; count: number }[] {
     const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
     for (const x of f.items) {
-        const sp = cleanLoc(x.location);
+        const sp = G.realLocation(x.location);   // "Nothing", "None", "-" ... are not areas
         if (!sp) continue;
         const k = sp.toLowerCase();
         const g = groups.get(k) ?? { count: 0, spellings: new Map<string, number>() };

@@ -134,7 +134,7 @@ export const ActionSheet = memo(function ActionSheet({ open, title, subtitle, ac
                         className="flex-row items-center gap-3 p-3 rounded-2xl border border-border/50 bg-card active:opacity-80"
                     >
                         <View className={`w-10 h-10 rounded-xl items-center justify-center ${a.destructive ? "bg-destructive/10" : "bg-primary/10"}`}>
-                            {a.icon ? <Icon as={a.icon} size={20} className={a.destructive ? "text-destructive" : "text-primary"} /> : null}
+                            <Icon as={a.icon} size={20} className={a.destructive ? "text-destructive" : "text-primary"} />
                         </View>
                         <View className="flex-1">
                             <Text className={`text-base font-bold ${a.destructive ? "text-destructive" : "text-foreground"}`}>{a.label}</Text>

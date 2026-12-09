@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
-import { buildDeck, carryOver, type AutoData } from "../lib/presentation/templates";
+import { buildDeck, carryOver, farmerAreas, type AutoData } from "../lib/presentation/templates";
 import { sectionSlide } from "../lib/presentation/layouts";
 import { getTheme } from "../lib/presentation/themes";
 
@@ -303,6 +303,28 @@ const jan = carryOver(dec, { month: "2027-01", auto, targets: {} });
 assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2027"));
 assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December - 2027"));
 assert.ok(jan.slides.some((s) => s.title === "Doc Placement January - 2027"));
+
+// placeholder locations ("Nothing", "None", "-", ...) are not working areas
+assert.equal(G.isPlaceholderLocation(" Nothing "), true);
+for (const v of ["", "-", "--", "none", "NONE", "n/a", "N/A", "na", "null", "unknown", "nil", "No", "0", null, undefined]) assert.equal(G.isPlaceholderLocation(v), true, `placeholder: ${v}`);
+for (const v of ["Bhaluka", "Nothingpur", "No. 4 Road", "10 Mile"]) assert.equal(G.isPlaceholderLocation(v), false, `real place: ${v}`);
+const junkFarmers = { items: [
+    { id: "j1", name: "A", location: "Nothing", activeCyclesCount: 1 },
+    { id: "j2", name: "B", location: " none ", activeCyclesCount: 1 },
+    { id: "j3", name: "C", location: "N/A", activeCyclesCount: 1 },
+    { id: "j4", name: "D", location: "Trishal", activeCyclesCount: 1 },
+    { id: "j5", name: "E", location: "-", activeCyclesCount: 1 },
+] };
+assert.deepEqual(farmerAreas(junkFarmers), [{ name: "Trishal", count: 1 }], "only real places are areas");
+const junkDeck = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: junkFarmers }, targets: {} });
+assert.ok(tx(byTitle(junkDeck, "Working Area")).includes("This year my working area was:\n1. Trishal"), "working area: " + JSON.stringify(tx(byTitle(junkDeck, "Working Area"))));
+assert.ok(!tx(byTitle(junkDeck, "Working Area")).some((t) => /Nothing|none|N\/A/i.test(t)));
+assert.deepEqual(chartOf(byTitle(junkDeck, "My Area-Based Farmer No & Capacity"))!.categories, ["Trishal", "Total"]);
+const junkArea = G.areaVolume({ farmers: junkFarmers.items.map((f, i) => ({ farmerId: f.id, totalDoc: 100 * (i + 1) })) }, junkFarmers, { placed: 1500, target: 0 }, theme)
+    .elements.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.text : "")).join("\n");
+assert.match(junkArea, /Unknown area: 1100 Pcs/, "placeholders count as unknown area: " + junkArea);
+assert.match(junkArea, /Trishal: 400 Pcs/);
+assert.ok(!/Nothing|none|N\/A|^-:/im.test(junkArea), junkArea);
 
 // carry over keeps per-word formatting while relabelling the month
 const styled = structuredClone(rich);

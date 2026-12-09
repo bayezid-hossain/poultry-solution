@@ -14,7 +14,7 @@ import { useDeck } from "@/lib/presentation/use-deck";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, ChevronLeft, ChevronRight, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, ChevronLeft, ChevronRight, Eye, EyeOff, Image as ImageIcon, MoreVertical, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -330,6 +330,7 @@ export default function SlideEditorScreen() {
                 },
                 {
                     label: slide.hidden ? "Show slide" : "Hide slide",
+                    icon: slide.hidden ? Eye : EyeOff,
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
             ]} />

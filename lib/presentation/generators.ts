@@ -27,6 +27,12 @@ const ddmmyyyy = (iso?: string | Date | null) => {
     return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 };
 
+// Values officers type when a farmer has no location; they are not places.
+const PLACEHOLDER_LOCATIONS = new Set(["", "-", "--", "none", "nothing", "n/a", "na", "null", "unknown", "nil", "no", "0"]);
+export const isPlaceholderLocation = (l?: string | null) => PLACEHOLDER_LOCATIONS.has((l ?? "").trim().toLowerCase());
+// Location with spaces tidied, or "" when it is empty or a placeholder.
+export const realLocation = (l?: string | null) => (isPlaceholderLocation(l) ? "" : (l ?? "").trim().replace(/\s+/g, " "));
+
 export function contents(items: string[], theme: Theme): Slide {
     return contentsSlide({ items }, theme);
 }
@@ -99,7 +105,7 @@ export function emptyFarmers(f: Farmers, theme: Theme): Slide[] {
 export function areaVolume(placements: { farmers: { farmerId: string; totalDoc: number }[] }, f: Farmers, p: { placed: number; target: number }, theme: Theme): Slide {
     // Group "Bhaluka", " bhaluka ", "BHALUKA" together; show the spelling used most (ties: first seen).
     const keyOf = (l: string) => l.trim().replace(/\s+/g, " ").toLowerCase();
-    const loc = new Map(f.items.map((x) => [x.id, (x.location || "").trim().replace(/\s+/g, " ")]));
+    const loc = new Map(f.items.map((x) => [x.id, realLocation(x.location)]));
     const groups = new Map<string, { total: number; spellings: Map<string, number> }>();
     for (const x of placements.farmers) {
         const spelling = loc.get(x.farmerId) || "Unknown area";
