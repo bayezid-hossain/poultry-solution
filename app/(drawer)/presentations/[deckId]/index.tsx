@@ -1,0 +1,347 @@
+import { RotationCover } from "@/components/presentation/RotationCover";
+import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
+import { SlideCanvas } from "@/components/presentation/SlideCanvas";
+import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
+import { ScreenHeader } from "@/components/screen-header";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { Text } from "@/components/ui/text";
+import { exportDeck, isSharingUnavailable } from "@/lib/presentation/export";
+import { fetchAutoData } from "@/lib/presentation/fetch-data";
+import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } from "@/lib/presentation/layouts";
+import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { afterNextPaint, lockBeforeNavigating, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
+import { carryOver } from "@/lib/presentation/templates";
+import { getTheme, type Theme } from "@/lib/presentation/themes";
+import { useDeck } from "@/lib/presentation/use-deck";
+import { trpc } from "@/lib/trpc";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import {
+    ArrowDown, ArrowLeft, ArrowUp, BarChart3, Copy, Eye, EyeOff, FileText, Heading, Image as ImageIcon, MoreHorizontal, Pencil, Play, Plus,
+    RefreshCw, Share2, Square, Table2, Trash2, Undo2,
+} from "lucide-react-native";
+import { memo, useCallback, useRef, useState } from "react";
+import { ActivityIndicator, PixelRatio, Pressable, useWindowDimensions, View } from "react-native";
+import { toast } from "sonner-native";
+
+const PAD = 16;
+const GAP = 16;
+const LABEL_GAP = 4; // space between a thumbnail and its label
+
+// One sorter cell. Memoized: a deck change re-renders only the slides whose object changed (model updates
+// are immutable), and rotating or reloading with the same deck re-renders none.
+// Tap opens the slide, press and hold drags it (SortableGrid), the "..." button opens the slide menu.
+const Thumbnail = memo(function Thumbnail({ slide, index, theme, width, labelH, onOpen, onMenu, onDrag }: {
+    slide: Slide; index: number; theme: Theme; width: number; labelH: number;
+    onOpen: (index: number) => void; onMenu: (index: number) => void; onDrag: (index: number) => void;
+}) {
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Slide ${index + 1}${slide.title ? `, ${slide.title}` : ""}${slide.hidden ? ", hidden" : ""}`}
+            accessibilityHint="Press and hold to move it"
+            onPress={() => onOpen(index)}
+            onLongPress={() => onDrag(index)}
+            delayLongPress={DRAG_DELAY}
+            style={{ width }}
+            className="active:opacity-80"
+        >
+            <View pointerEvents="none" className="rounded-lg overflow-hidden border border-border" style={{ opacity: slide.hidden ? 0.4 : 1 }}>
+                <SlideCanvas slide={slide} theme={theme} width={width - 2} thumbnail />
+            </View>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Slide ${index + 1} options`}
+                onPress={() => onMenu(index)}
+                hitSlop={6}
+                className="absolute top-1 right-1 w-8 h-8 items-center justify-center rounded-full bg-background/90 border border-border active:opacity-70"
+            >
+                <Icon as={MoreHorizontal} size={18} className="text-foreground" />
+            </Pressable>
+            {/* Fixed height so every row has the same, known height (getItemLayout). */}
+            <View className="flex-row items-center gap-1" style={{ marginTop: LABEL_GAP, height: labelH }}>
+                <Text className="text-xs font-bold text-foreground">{index + 1}</Text>
+                {slide.hidden && <Icon as={EyeOff} size={12} className="text-muted-foreground" />}
+                <Text variant="muted" className="text-xs flex-1" numberOfLines={1}>{slide.title ?? ""}</Text>
+            </View>
+        </Pressable>
+    );
+});
+
+
+type NewSlideKind = "text" | "table" | "chartTable" | "photos1" | "photos2" | "photos3" | "photos4" | "section" | "blank";
+
+function buildSlide(kind: NewSlideKind, theme: Theme): Slide {
+    switch (kind) {
+        case "text": return textSlide({ title: "New slide", body: "Write here" }, theme);
+        case "table": return tableSlides({ title: "Table", rows: [["Column 1", "Column 2", "Column 3"], ["", "", ""], ["", "", ""]], headerRow: true }, theme)[0];
+        case "chartTable": return chartTableSlide({ title: "Chart", chartType: "bar", categories: ["Jan", "Feb", "Mar"], series: [{ name: "Series 1", values: [10, 20, 15] }] }, theme);
+        case "photos1": return photosSlide({ title: "Photos", count: 1 }, theme);
+        case "photos2": return photosSlide({ title: "Photos", count: 2 }, theme);
+        case "photos3": return photosSlide({ title: "Photos", count: 3 }, theme);
+        case "photos4": return photosSlide({ title: "Photos", count: 4 }, theme);
+        case "section": return sectionSlide({ title: "Section title" }, theme);
+        case "blank": return { id: newId(), type: "custom", layoutId: "blank", title: "Blank", transition: "fade", elements: [] };
+    }
+}
+
+export default function SlideSorterScreen() {
+    const { deckId } = useLocalSearchParams<{ deckId: string }>();
+    const router = useRouter();
+    const utils = trpc.useUtils();
+    const { data: membership } = trpc.auth.getMyMembership.useQuery();
+    const { deck, error, loading, commit, reload, flush, undo, canUndo } = useDeck(deckId);
+    const gate = useOrientationGate("portrait");
+    const { width: winW, height: winH } = useWindowDimensions();
+    // The sorter is portrait-only: size thumbnails from the short side, so the window turning landscape
+    // under the editor does not re-render every thumbnail at a new width.
+    const thumbW = Math.floor((Math.min(winW, winH) - 48) / 2);
+    const thumbH = Math.ceil(((thumbW - 2) * SLIDE_H) / SLIDE_W) + 2; // canvas + 1 px border top and bottom
+    const labelH = Math.ceil(18 * PixelRatio.getFontScale());          // one line of text-xs at the user's font scale
+    const rowH = thumbH + LABEL_GAP + labelH;
+    const [headerH, setHeaderH] = useState(0);
+
+    const [menuFor, setMenuFor] = useState<number | null>(null);
+    const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
+    const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
+    const [refreshing, setRefreshing] = useState(false);
+    const [exporting, setExporting] = useState(false);
+
+    const onExport = async (d: Deck) => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            await flush();
+            const { skippedImages } = await exportDeck(d);
+            if (skippedImages > 0) toast.warning(`${skippedImages} photo(s) could not be added and were left out`);
+        } catch (e: any) {
+            console.warn("Export failed", e);
+            toast.error(isSharingUnavailable(e) ? "Sharing is not available on this device." : "Could not create the PowerPoint file. Try again.");
+        } finally {
+            setExporting(false);
+        }
+    };
+
+    // Coming back from the editor: pick up what it saved. The first focus is covered by the hook's own load.
+    const focused = useRef(false);
+    const navigating = useRef(false);
+    // Loading cover drawn over the list before rotating into the editor ("screen" background) or the
+    // presenter ("black"); cleared when the list is focused again.
+    const [opening, setOpening] = useState<null | "screen" | "black">(null);
+    const scheme = useColorScheme();
+    useFocusEffect(
+        useCallback(() => {
+            if (focused.current) reload();
+            focused.current = true;
+            navigating.current = false;
+            setOpening(null);
+            return () => { flush(); };
+        }, [reload, flush]),
+    );
+
+    const theme = getTheme(deck?.themeId ?? "");
+
+    // The editor and presenter are landscape: lock first, then push (they appear without an animation and
+    // show a plain background until the rotation has settled). A second tap meanwhile is ignored.
+    // The presenter reads the deck from disk, so it waits for the save; the editor's own load does that.
+    const openLandscape = useCallback(async (path: string, waitForSave: boolean) => {
+        if (navigating.current) return;
+        navigating.current = true;
+        setOpening(waitForSave ? "black" : "screen");
+        const saved = flush();
+        await afterNextPaint();
+        if (waitForSave) await saved;
+        await setRotationBackground(waitForSave ? "black" : "screen", scheme);
+        await lockBeforeNavigating("landscape");
+        router.push(path as any);
+    }, [flush, router, scheme]);
+
+    const openEditor = useCallback((index: number) => {
+        openLandscape(`/presentations/${deckId}/edit?slide=${index}`, false);
+    }, [openLandscape, deckId]);
+
+    const renderItem = useCallback((item: Slide, index: number, drag: (index: number) => void) => (
+        <Thumbnail slide={item} index={index} theme={theme} width={thumbW} labelH={labelH} onOpen={openEditor} onMenu={setMenuFor} onDrag={drag} />
+    ), [theme, thumbW, labelH, openEditor]);
+    // Dropping a dragged slide: one undo step.
+    const onMove = useCallback((from: number, to: number) => commit((d) => moveSlide(d, from, to)), [commit]);
+
+    const refresh = async () => {
+        const orgId = membership?.orgId;
+        if (!deck || loading) return;
+        if (!orgId) {
+            toast.error("Your organization is still loading. Try again in a moment.");
+            return;
+        }
+        setRefreshing(true);
+        try {
+            const auto = { ...(await fetchAutoData(utils, orgId, deck.month)), orgName: membership?.orgName };
+            commit((d) => {
+                // Same month, so manual slides are only re-id'd; automatic slides are rebuilt in place
+                // with the deck's own DOC targets. id, title and createdAt stay.
+                const fresh = carryOver(d, { month: d.month, auto, targets: {} });
+                return { ...d, slides: fresh.slides, targets: fresh.targets, updatedAt: fresh.updatedAt };
+            });
+            toast.success("Slides updated from your reports");
+        } catch (e: any) {
+            console.warn("Could not refresh presentation data", e);
+            toast.error("Could not refresh the data. Check your connection and try again.");
+        } finally {
+            setRefreshing(false);
+        }
+    };
+
+    const back = (
+        <Pressable accessibilityLabel="Back to presentations" accessibilityRole="button" onPress={() => router.navigate("/presentations" as any)}
+            className="w-10 h-10 items-center justify-center rounded-lg active:bg-accent mr-2">
+            <Icon as={ArrowLeft} size={22} className="text-foreground" />
+        </Pressable>
+    );
+
+    if (!gate.ready) return <RotationCover />;
+
+    // Returning from a landscape screen: cover the list until the window is portrait again (it stays
+    // mounted, so the scroll position is kept).
+    const cover = opening ? <RotationCover overlay className={opening === "black" ? "bg-black" : "bg-background"} dark={opening === "black"} />
+        : gate.visible ? null : <RotationCover overlay />;
+
+    if (!deck) {
+        return (
+            <View className="flex-1 bg-background">
+                <ScreenHeader title="Presentation" leftElement={back} />
+                <View className="flex-1 items-center justify-center p-6">
+                    {error ? <Text variant="muted" className="text-center">{error}</Text> : <ActivityIndicator />}
+                </View>
+                {cover}
+            </View>
+        );
+    }
+
+    const menuSlide = menuFor != null ? deck.slides[menuFor] : undefined;
+    const menuActions: SheetAction[] = menuSlide && menuFor != null ? [
+        { label: "Edit", icon: Pencil, onPress: () => openEditor(menuFor) },
+        { label: "Duplicate", icon: Copy, onPress: () => commit((d) => duplicateSlide(d, menuSlide.id)) },
+        { label: menuSlide.hidden ? "Show slide" : "Hide slide", icon: menuSlide.hidden ? Eye : EyeOff, onPress: () => commit((d) => updateSlide(d, menuSlide.id, { hidden: !menuSlide.hidden })) },
+        ...(menuFor > 0 ? [{ label: "Move up", icon: ArrowUp, onPress: () => commit((d) => moveSlide(d, menuFor, menuFor - 1)) }] : []),
+        ...(menuFor < deck.slides.length - 1 ? [{ label: "Move down", icon: ArrowDown, onPress: () => commit((d) => moveSlide(d, menuFor, menuFor + 1)) }] : []),
+        { label: "Add slide after this", icon: Plus, onPress: () => setAddAt(menuFor + 1) },
+        {
+            label: "Delete", icon: Trash2, destructive: true, onPress: () =>
+                setConfirm({ kind: "deleteSlide", slideId: menuSlide.id, index: menuFor }),
+        },
+    ] : [];
+
+    const insert = (kind: NewSlideKind) => {
+        const at = addAt ?? deck.slides.length;
+        const slide = buildSlide(kind, theme);
+        commit((d) => addSlide(d, slide, Math.min(at, d.slides.length)));
+    };
+    const addActions: SheetAction[] = [
+        { label: "Text", icon: FileText, onPress: () => insert("text") },
+        { label: "Table", icon: Table2, onPress: () => insert("table") },
+        { label: "Chart + table", icon: BarChart3, onPress: () => insert("chartTable") },
+        { label: "Photos: 1", icon: ImageIcon, onPress: () => insert("photos1") },
+        { label: "Photos: 2", icon: ImageIcon, onPress: () => insert("photos2") },
+        { label: "Photos: 3", icon: ImageIcon, onPress: () => insert("photos3") },
+        { label: "Photos: 4", icon: ImageIcon, onPress: () => insert("photos4") },
+        { label: "Section divider", icon: Heading, onPress: () => insert("section") },
+        { label: "Blank", icon: Square, onPress: () => insert("blank") },
+    ];
+
+    const hasVisible = deck.slides.some((s) => !s.hidden);
+    const actions = (
+        <View className="gap-3 pb-4" onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}>
+            <View className="flex-row gap-3">
+                <Button className="flex-1 h-11 rounded-xl" disabled={loading || !hasVisible} onPress={() => openLandscape(`/presentations/${deckId}/present`, true)}>
+                    <View className="flex-row items-center gap-2">
+                        <Icon as={Play} size={18} className="text-primary-foreground" />
+                        <Text className="font-bold">Present</Text>
+                    </View>
+                </Button>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || exporting || !hasVisible} onPress={() => onExport(deck)}>
+                    <View className="flex-row items-center gap-2">
+                        {exporting ? <ActivityIndicator size="small" /> : <Icon as={Share2} size={18} className="text-foreground" />}
+                        <Text className="font-bold">Export</Text>
+                    </View>
+                </Button>
+            </View>
+            <View className="flex-row gap-3">
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading} onPress={() => setAddAt(deck.slides.length)}>
+                    <View className="flex-row items-center gap-2">
+                        <Icon as={Plus} size={18} className="text-foreground" />
+                        <Text className="font-bold">Add slide</Text>
+                    </View>
+                </Button>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() => setConfirm({ kind: "refresh" })}>
+                    {refreshing ? <ActivityIndicator /> : (
+                        <View className="flex-row items-center gap-2">
+                            <Icon as={RefreshCw} size={18} className="text-foreground" />
+                            <Text className="font-bold">Refresh data</Text>
+                        </View>
+                    )}
+                </Button>
+            </View>
+            <Text variant="muted" className="text-xs">Tap a slide to edit it. Press and hold to drag it to a new place. Tap ⋯ for more options.</Text>
+        </View>
+    );
+
+    return (
+        <View className="flex-1 bg-background">
+            <ScreenHeader title={deck.title} leftElement={back} rightElement={
+                <Pressable accessibilityLabel="Undo" accessibilityRole="button" accessibilityState={{ disabled: !canUndo }} disabled={!canUndo} onPress={undo}
+                    className={`w-10 h-10 items-center justify-center rounded-lg active:bg-accent ${canUndo ? "" : "opacity-30"}`}>
+                    <Icon as={Undo2} size={20} className="text-foreground" />
+                </Pressable>
+            } />
+            <SortableGrid
+                data={deck.slides}
+                columns={2}
+                cellW={thumbW}
+                cellH={rowH}
+                gapX={GAP}
+                gapY={GAP}
+                left={PAD}
+                top={PAD + headerH}
+                contentContainerStyle={{ padding: PAD, paddingBottom: 40 }}
+                ListHeaderComponent={actions}
+                ListEmptyComponent={<Text variant="muted" className="text-center mt-6">No slides. Add one above.</Text>}
+                renderItem={renderItem}
+                onMove={onMove}
+                floatingClassName="bg-background rounded-lg"
+                // Weak phones: draw few thumbnails per batch and keep a small window around the screen.
+                initialNumToRender={4}
+                maxToRenderPerBatch={4}
+                windowSize={5}
+                removeClippedSubviews
+            />
+
+            <ActionSheet open={menuFor != null} title={menuFor != null ? `Slide ${menuFor + 1}` : ""} actions={menuActions} onClose={() => setMenuFor(null)} />
+            <ActionSheet open={addAt != null} title="Add slide" subtitle="Choose a layout for the new slide" actions={addActions} onClose={() => setAddAt(null)} />
+            <ConfirmSheet
+                open={confirm?.kind === "deleteSlide"}
+                title="Delete slide?"
+                description={confirm?.kind === "deleteSlide" ? `Slide ${confirm.index + 1} will be removed. You can undo this.` : ""}
+                confirmLabel="Delete"
+                icon={Trash2}
+                destructive
+                onCancel={() => setConfirm(null)}
+                onConfirm={() => {
+                    const c = confirm;
+                    setConfirm(null);
+                    if (c?.kind === "deleteSlide") commit((d) => removeSlide(d, c.slideId));
+                }}
+            />
+            <ConfirmSheet
+                open={confirm?.kind === "refresh"}
+                title="Refresh report data?"
+                description="Report slides are rebuilt from the latest data, and changes you made on those slides will be replaced. Your own slides stay as they are. You can undo this."
+                confirmLabel="Refresh"
+                icon={RefreshCw}
+                onCancel={() => setConfirm(null)}
+                onConfirm={() => { setConfirm(null); refresh(); }}
+            />
+            {cover}
+        </View>
+    );
+}

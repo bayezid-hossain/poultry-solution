@@ -115,6 +115,21 @@ export default function TabsDrawerLayout() {
             headerShown: false
           }}
         />
+        <Drawer.Screen
+          name="presentations/index"
+          options={{
+            drawerItemStyle: { display: "none" },
+            headerShown: false
+          }}
+        />
+        <Drawer.Screen
+          name="presentations/[deckId]"
+          options={{
+            drawerItemStyle: { display: "none" },
+            headerShown: false,
+            swipeEnabled: false
+          }}
+        />
 
       </Drawer>
       <PricePromptSheet />

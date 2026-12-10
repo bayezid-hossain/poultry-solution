@@ -1,0 +1,155 @@
+import { ChartView } from "@/components/presentation/ChartView";
+import { LOGO_URI } from "@/lib/presentation/layouts";
+import { SLIDE_H, SLIDE_W, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
+import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
+import type { Theme } from "@/lib/presentation/themes";
+import { Image } from "expo-image";
+import { memo, useMemo, type ReactNode } from "react";
+import { Pressable, Text, View, type TextStyle } from "react-native";
+
+const LOGO = require("@/assets/presentation/new-hope-logo.png");
+const PT_TO_UNITS = SLIDE_H / 540; // 540 pt per slide height
+
+type SlideCanvasProps = {
+    slide: Slide;
+    theme: Theme;
+    width: number;
+    selectedId?: string | null;
+    onSelect?: (id: string | null) => void;
+    renderOverlay?: (el: SlideElement, scale: number, origin: number) => ReactNode;
+    pad?: number;
+    thumbnail?: boolean;
+};
+
+// `pad` (px, default 0) surrounds the slide with that much empty space inside the outer container
+// (outer size = slide + 2 * pad, slide at (pad, pad)). Android hit-tests a touch against every ancestor's
+// bounds, so handles and the rotate knob drawn outside the slide only receive touches when the overlay's
+// parent is this padded area. The overlay layer therefore covers the whole padded container, and
+// renderOverlay gets `origin` (= pad): the overlay must draw at origin + slide px (ElementHandles' `origin`).
+// The editor should pass pad ~= 48 (the rotate knob sits 40 px above the box); thumbnails keep 0.
+// `thumbnail`: small, static rendering (sorter) - photos may be decoded at view size.
+//
+// Memoized with a shallow prop comparison: model updates are immutable, so an unchanged slide keeps its
+// identity. Callers must pass stable onSelect / renderOverlay callbacks (useCallback) for this to help.
+// Each element is memoized on its own object too, so moving one element re-renders only that element.
+export const SlideCanvas = memo(function SlideCanvas({ slide, theme, width, selectedId, onSelect, renderOverlay, pad = 0, thumbnail = false }: SlideCanvasProps) {
+    const scale = width / SLIDE_W;
+    const height = SLIDE_H * scale;
+    const bg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
+    const selected = selectedId && renderOverlay ? slide.elements.find((e) => e.id === selectedId) : undefined;
+    const sorted = useMemo(() => [...slide.elements].sort((a, b) => a.z - b.z), [slide.elements]);
+    return (
+        <View style={{ width: width + 2 * pad, height: height + 2 * pad, padding: pad }}>
+            <View style={{ width, height }}>
+                <Pressable disabled={!onSelect} onPress={() => onSelect?.(null)} style={{ width, height, backgroundColor: bg, overflow: "hidden" }}>
+                    {sorted.map((el) => (
+                        <ElementItem key={el.id} el={el} theme={theme} scale={scale} onSelect={onSelect} thumbnail={thumbnail} />
+                    ))}
+                </Pressable>
+            </View>
+            {/* The overlay sits outside the clipped slide so handles on the slide edge are not cut off. */}
+            {selected && (
+                <View pointerEvents="box-none" style={{ position: "absolute", left: 0, top: 0, width: width + 2 * pad, height: height + 2 * pad }}>
+                    {renderOverlay?.(selected, scale, pad)}
+                </View>
+            )}
+        </View>
+    );
+});
+
+const ElementItem = memo(function ElementItem({ el, theme, scale, onSelect, thumbnail }: {
+    el: SlideElement; theme: Theme; scale: number; onSelect?: (id: string | null) => void; thumbnail: boolean;
+}) {
+    return (
+        <Pressable disabled={!onSelect || el.locked} onPress={() => onSelect?.(el.id)}
+            style={{ position: "absolute", left: el.x * scale, top: el.y * scale, width: el.w * scale, height: el.h * scale, transform: [{ rotate: `${el.rotation}deg` }] }}>
+            <ElementBody el={el} theme={theme} scale={scale} thumbnail={thumbnail} />
+        </Pressable>
+    );
+});
+
+// Formatted words as nested Text: the parent Text carries the element style, each run only its overrides.
+// Lines are split at line breaks so bullets can start each one.
+function RichRuns({ el }: { el: TextElement }) {
+    const lines = splitRunLines(runsOf(el));
+    const nodes: ReactNode[] = [];
+    lines.forEach((line, li) => {
+        if (li > 0) nodes.push("\n");
+        if (el.style.bullets) nodes.push("• ");
+        line.forEach((r, k) => {
+            if (r.b === undefined && r.i === undefined && r.u === undefined && r.c === undefined) nodes.push(r.t);
+            else nodes.push(<Text key={`${li}-${k}`} style={runStyle(r)}>{r.t}</Text>);
+        });
+    });
+    return <>{nodes}</>;
+}
+
+export function runStyle(r: TextRun): TextStyle {
+    const s: TextStyle = {};
+    if (r.b !== undefined) s.fontWeight = r.b ? "700" : "400";
+    if (r.i !== undefined) s.fontStyle = r.i ? "italic" : "normal";
+    if (r.u) s.textDecorationLine = "underline";
+    if (r.c) s.color = r.c;
+    return s;
+}
+
+const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: { el: SlideElement; theme: Theme; scale: number; thumbnail: boolean }) {
+    const px = (pt?: number) => (pt ?? 18) * PT_TO_UNITS * scale;
+    switch (el.kind) {
+        case "text":
+            return (
+                <View style={{ flex: 1, backgroundColor: el.style.fill, borderRadius: (el.style.radius ?? 0) * scale, padding: 6 * scale }}>
+                    <Text style={{ fontSize: px(el.style.fontSize), fontWeight: el.style.bold ? "700" : "400", fontStyle: el.style.italic ? "italic" : "normal", color: el.style.color ?? theme.bodyColor, textAlign: el.style.align ?? "left" }}>
+                        {el.runs?.length ? <RichRuns el={el} /> : el.style.bullets ? el.text.split("\n").map((l) => `• ${l}`).join("\n") : el.text}
+                    </Text>
+                </View>
+            );
+        case "image": {
+            const visW = Math.max(0.01, 1 - el.crop.l - el.crop.r), visH = Math.max(0.01, 1 - el.crop.t - el.crop.b);
+            const fullW = (el.w * scale) / visW, fullH = (el.h * scale) / visH;
+            // Crop is in the photo's own coordinates; the flip mirrors the cropped box (as PowerPoint does),
+            // so it goes on the clipping view, not on the image.
+            // expo-image never downscales with contentFit "fill" (it decodes the whole photo). In a thumbnail whose box
+            // has the photo's own aspect ratio, "cover" draws the same picture and lets it decode at view size.
+            // The editor keeps "fill": a downscaled image would be decoded again on every resize step.
+            const sameRatio = el.naturalW > 0 && el.naturalH > 0 && Math.abs((fullW / fullH) / (el.naturalW / el.naturalH) - 1) < 0.02;
+            return (
+                <View style={{ flex: 1, overflow: "hidden", transform: [{ scaleX: el.flipH ? -1 : 1 }, { scaleY: el.flipV ? -1 : 1 }] }}>
+                    <Image source={el.uri === LOGO_URI ? LOGO : { uri: el.uri }} contentFit={thumbnail && sameRatio ? "cover" : "fill"}
+                        recyclingKey={el.id} cachePolicy={thumbnail ? "memory-disk" : undefined}
+                        style={{ position: "absolute", width: fullW, height: fullH, left: -el.crop.l * fullW, top: -el.crop.t * fullH }} />
+                </View>
+            );
+        }
+        case "shape":
+            if (el.shape === "line") {
+                const color = el.style.borderColor ?? el.style.fill ?? theme.accent;
+                return <View style={{ flex: 1, justifyContent: "center" }}><View style={{ height: Math.max(1, 2 * scale), backgroundColor: color }} /></View>;
+            }
+            return (
+                <View style={{ flex: 1, backgroundColor: el.style.fill, borderRadius: el.shape === "ellipse" ? 9999 : (el.style.radius ?? 0) * scale,
+                    borderWidth: el.style.borderColor ? 1 : 0, borderColor: el.style.borderColor }} />
+            );
+        case "table":
+            return (
+                <View style={{ flex: 1 }}>
+                    {el.rows.map((r, i) => {
+                        const header = i === 0 && el.headerRow;
+                        return (
+                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : "#FFFFFF" }}>
+                                {r.map((c, j) => (
+                                    <Text key={j} numberOfLines={2}
+                                        style={{ flex: 1, textAlign: "center", textAlignVertical: "center", fontSize: px(el.style.fontSize ?? 12), fontWeight: header ? "700" : "400",
+                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: "#D7E0D9", paddingHorizontal: 2 * scale }}>
+                                        {c}
+                                    </Text>
+                                ))}
+                            </View>
+                        );
+                    })}
+                </View>
+            );
+        case "chart":
+            return <ChartView el={el} theme={theme} width={el.w * scale} height={el.h * scale} scale={scale} />;
+    }
+});

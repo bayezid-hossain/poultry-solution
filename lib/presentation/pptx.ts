@@ -1,0 +1,179 @@
+import PptxGenJS from "pptxgenjs";
+import { seriesColor } from "./chart-link";
+import { LOGO_URI } from "./layouts";
+import type { ChartElement, Deck, ElementStyle, Slide, SlideElement, TableElement, TextRun } from "./model";
+import { runsOf, splitRunLines } from "./rich-text";
+import { getTheme, type Theme } from "./themes";
+
+// Slide space is 1280 x 720 units on a 13.333 x 7.5 in slide: 96 units per inch.
+const inch = (u: number) => u / 96;
+type Box = { x: number; y: number; w: number; h: number };
+
+// "#RRGGBB" -> "RRGGBB"; "#RRGGBBAA" keeps only the colour (see fillOf for the alpha).
+const hex = (c?: string) => (c ? c.replace("#", "").slice(0, 6).toUpperCase() : undefined);
+
+// pptxgenjs fill: alpha byte -> transparency percent (0 = opaque).
+function fillOf(c?: string): PptxGenJS.ShapeFillProps | undefined {
+    if (!c) return undefined;
+    const h = c.replace("#", "");
+    const alpha = h.length === 8 ? parseInt(h.slice(6, 8), 16) : 255;
+    const transparency = Math.round((1 - alpha / 255) * 100);
+    return transparency > 0 ? { color: h.slice(0, 6).toUpperCase(), transparency } : { color: h.slice(0, 6).toUpperCase() };
+}
+
+function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, theme: Theme, images: Record<string, string>, logo?: string) {
+    const box: Box = { x: inch(el.x), y: inch(el.y), w: inch(el.w), h: inch(el.h) };
+    const rotate = el.rotation ? el.rotation : undefined;
+    switch (el.kind) {
+        case "text": {
+            const rounded = !!el.style.radius && !!el.style.fill;
+            const color = hex(el.style.color) ?? hex(theme.bodyColor);
+            const runs = runsOf(el);
+            // Formatted words: one text object per run, paragraphs split at line breaks. Every run carries its full
+            // bold/italic/colour because pptxgenjs fills a falsy run option from the box options (so a word could
+            // not be un-bolded in a bold box); the box options below therefore leave those keys out.
+            const rich = !!el.runs?.length && runs === el.runs;   // runsOf returns el.runs only when they match the text
+            slide.addText(rich ? richText(runs, el.style, color) : el.text, {
+                ...box, rotate,
+                fontSize: el.style.fontSize ?? 18,
+                ...(rich ? {} : { bold: el.style.bold, italic: el.style.italic, color, bullet: el.style.bullets ? true : undefined }),
+                align: el.style.align ?? "left",
+                // filled cards (contents items) centre their text vertically like the app does
+                valign: el.style.fill ? "middle" : "top",
+                fontFace: el.style.font === "title" ? theme.titleFont : theme.bodyFont,
+                fill: fillOf(el.style.fill),
+                line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1 } : undefined,
+                shape: rounded ? pptx.ShapeType.roundRect : undefined,
+                rectRadius: rounded ? inch(el.style.radius!) : undefined, // inches in 3.12 (despite the 0-1 doc)
+                margin: el.style.fill ? [4, 12, 4, 12] : 4, // points
+            });
+            return;
+        }
+        case "image": {
+            const data = el.uri === LOGO_URI ? logo : images[el.id];
+            if (data) slide.addImage({ ...box, rotate, data });
+            return;
+        }
+        case "shape": {
+            const type = el.shape === "ellipse" ? pptx.ShapeType.ellipse : el.shape === "line" ? pptx.ShapeType.line : el.shape === "roundRect" ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
+            if (el.shape === "line") {
+                slide.addShape(type, { ...box, rotate, line: { color: hex(el.style.borderColor ?? el.style.fill ?? theme.accent)!, width: 2 } });
+                return;
+            }
+            slide.addShape(type, {
+                ...box, rotate,
+                fill: fillOf(el.style.fill) ?? { color: "FFFFFF", transparency: 100 },
+                line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1 } : { type: "none" },
+                rectRadius: el.shape === "roundRect" && el.style.radius ? inch(el.style.radius) : undefined,
+            });
+            return;
+        }
+        case "table": {
+            const rows = tableRows(el, theme);
+            if (!rows.length) return;
+            slide.addTable(rows, {
+                x: box.x, y: box.y, w: box.w, rowH: box.h / rows.length,
+                fontSize: el.style.fontSize ?? 12, fontFace: theme.bodyFont, color: hex(el.style.color ?? theme.bodyColor),
+                border: { type: "solid", pt: 0.5, color: "D7E0D9" }, autoPage: false, align: "center", valign: "middle",
+                margin: 0.04, // inches (values < 1 are inches for table cells)
+            });
+            return;
+        }
+        case "chart":
+            addChart(pptx, slide, el, theme, box);
+            return;
+    }
+}
+
+// Runs -> pptxgenjs text objects. breakLine ends a paragraph; bullets are set on every run of a bulleted
+// paragraph (pptxgenjs writes paragraph properties per run). New option objects each time: pptxgenjs mutates them.
+function richText(runs: TextRun[], style: ElementStyle, color: string | undefined): PptxGenJS.TextProps[] {
+    const lines = splitRunLines(runs);
+    const out: PptxGenJS.TextProps[] = [];
+    lines.forEach((line, li) => {
+        const parts = line.length ? line : [{ t: "" }];
+        parts.forEach((r, k) => {
+            out.push({
+                text: r.t,
+                options: {
+                    bold: r.b ?? !!style.bold,
+                    italic: r.i ?? !!style.italic,
+                    underline: r.u ? { style: "sng" } : undefined,
+                    color: hex(r.c) ?? color,
+                    bullet: style.bullets ? true : undefined,
+                    breakLine: k === parts.length - 1 && li < lines.length - 1 ? true : undefined,
+                },
+            });
+        });
+    });
+    return out;
+}
+
+function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
+    return el.rows.map((r, i) => r.map((text) => ({
+        text,
+        options: i === 0 && el.headerRow
+            ? { bold: true, color: hex(theme.tableHeaderColor), fill: { color: hex(theme.tableHeaderFill)! } }
+            : { fill: { color: i % 2 === 0 ? hex(theme.tableStripe)! : "FFFFFF" } },
+    })));
+}
+
+function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, theme: Theme, box: Box) {
+    // pptxgenjs throws while writing the chart workbook for an empty chart; leave it out instead.
+    if (!el.series.length || !el.categories.length) return;
+    // null stays null: pptxgenjs writes an empty point and displayBlanksAs "gap" leaves a hole
+    // instead of a zero bar / a dip to zero.
+    const data = el.series.map((s) => ({ name: s.name, labels: el.categories, values: s.values.map((v) => (v == null ? null : v)) as number[] }));
+    // One colour per series, like ChartView. A single-series chart gets a one-entry list: with more entries
+    // pptxgenjs colours every bar differently (varyColors).
+    const colors = el.series.map((_, i) => hex(seriesColor(el, i, theme.chartColors))!);
+    const fs = el.style.fontSize ?? 10;
+    const common: PptxGenJS.IChartOpts = {
+        ...box, // chart frames cannot be rotated in PowerPoint; rotation is ignored for charts
+        showValue: el.showValues, dataLabelFontSize: Math.max(7, fs - 1), dataLabelColor: hex(theme.bodyColor),
+        dataLabelFormatCode: "General", // the default "#,##0" rounds 69.7 -> 70 and FCR 1.56 -> 2
+        catAxisLabelFontFace: theme.bodyFont, valAxisLabelFontFace: theme.bodyFont, dataLabelFontFace: theme.bodyFont, legendFontFace: theme.bodyFont,
+        showLegend: el.series.length > 1, legendPos: "t", legendFontSize: fs, legendColor: hex(theme.bodyColor),
+        catAxisLabelFontSize: fs, valAxisLabelFontSize: fs, catAxisLabelColor: hex(theme.mutedColor), valAxisLabelColor: hex(theme.mutedColor),
+        valGridLine: { color: "E3E9E4", size: 0.5 }, catAxisLineShow: true,
+        displayBlanksAs: "gap", chartColors: colors,
+    };
+    if (el.chartType === "barTarget" && data.length >= 2) {
+        // Combo chart: actual = clustered bars, target = dashed line with markers over the bars, same axes.
+        // Target values are not labelled (they collide with the bar labels; the table below lists them).
+        const types: PptxGenJS.IChartMulti[] = [
+            { type: pptx.ChartType.bar, data: [data[0]], options: { barDir: "col", barGapWidthPct: 60, chartColors: [colors[0]] } },
+            { type: pptx.ChartType.line, data: data.slice(1), options: { showValue: false, chartColors: [colors[1]], lineSize: 2, lineDash: "dash", lineDataSymbol: "dash", lineDataSymbolSize: 14, lineDataSymbolLineColor: colors[1] } },
+        ];
+        // Multi-type signature: addChart(types, options). The options go in the `data` slot (pptxgenjs reads
+        // `data || options`); passing them in both slots also gets `_type` set on the object it uses.
+        slide.addChart(types, common as any, common);
+        return;
+    }
+    if (el.chartType === "line") {
+        slide.addChart(pptx.ChartType.line, data, { ...common, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 7 });
+        return;
+    }
+    slide.addChart(pptx.ChartType.bar, data, { ...common, barDir: "col", barGapWidthPct: 60 });
+}
+
+function addSlide(pptx: PptxGenJS, s: Slide, theme: Theme, images: Record<string, string>, logo?: string) {
+    const slide = pptx.addSlide();
+    slide.background = { color: hex(s.type === "title" || s.type === "section" ? theme.titleBackground : theme.background)! };
+    // Slide transitions: pptxgenjs 3.12 has no transition API, so they are not exported.
+    for (const el of [...s.elements].sort((a, b) => a.z - b.z)) addElement(pptx, slide, el, theme, images, logo);
+}
+
+/**
+ * Deck -> .pptx as base64. `images` maps image element ids to data URLs with crop and flip already applied.
+ * The logo (LOGO_URI) comes from `opts.logoDataUrl`.
+ */
+export async function buildPptxBase64(deck: Deck, images: Record<string, string>, opts: { logoDataUrl?: string } = {}): Promise<string> {
+    const pptx = new PptxGenJS();
+    pptx.layout = "LAYOUT_WIDE"; // 13.333 x 7.5 in
+    pptx.title = deck.title;
+    pptx.author = deck.officerName;
+    const theme = getTheme(deck.themeId);
+    for (const s of deck.slides) if (!s.hidden) addSlide(pptx, s, theme, images, opts.logoDataUrl);
+    return (await pptx.write({ outputType: "base64", compression: true })) as string;
+}
