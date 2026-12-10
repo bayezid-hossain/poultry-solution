@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Monthly Presentations (officers, Pro): build your monthly review deck on the phone. Report slides (DOC placement, targets, area volume, running stock, empty farmers, production record, Jan-Dec performance, feed, FCR, prices, seasonal management) are filled from your data; the rest come with the standard text ready to edit
 - Presentation editor: edit text with bold, italic, underline and colour per word; tables and chart data with row and column tools; photos from gallery or camera with move, resize, stretch, rotate, crop and flip; slide sidebar with drag to reorder; pinch to zoom; undo and redo
 - Present slides full screen and export a PowerPoint (.pptx) file to share
+- AI in presentations: write key insights from your numbers, draft Targets, Work Plan and Problems, rewrite or translate text (English or Bangla), and generate pictures for photo cards; on one element, one slide or the whole deck, always as a preview you accept (20 text and 5 image uses a day)
 
 ### Fixed
 - AI features (farmer and order extraction, risk assessment, supply prediction) work again after the AI provider retired the old models (needs the backend update)

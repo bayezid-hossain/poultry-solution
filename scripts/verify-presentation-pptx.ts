@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { applyInsights } from "../lib/presentation/ai-apply";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { buildDeck } from "../lib/presentation/templates";
+import { getTheme } from "../lib/presentation/themes";
 
 const row = (monthNumber: number, chicksIn: number, feedConsumption: number, fcr: number, averagePrice: number) =>
     ({ month: "", monthNumber, chicksIn, chicksSold: chicksIn - 500, averageAge: 31.2, totalBirdWeight: 64174, feedConsumption, survivalRate: 93.5, epi: 333, fcr, averagePrice, totalRevenue: 0 });
@@ -37,6 +39,15 @@ const deck = buildDeck({
         body.runs = [{ t: "1. " }, { t: "Search", b: true }, { t: " and develop new " }, { t: "farmers", c: "#FF0000", u: true }, { t: body.text.slice(head.length) }];
         assert.equal(body.runs.map((r) => r.t).join(""), body.text);
     }
+
+    // an AI "Key insights" panel beside the narrowed month-wise DOC chart
+    const di = deck.slides.findIndex((s) => s.source === "docByMonth");
+    deck.slides[di] = applyInsights(deck.slides[di], [
+        "DOC placement peaked in Jun at 42100 Pcs, above the 42000 target",
+        "Mar placed 41200 Pcs, beating the 40000 target",
+        "Nov placed only 1200 Pcs against a 40000 target",
+    ], getTheme("newhope"));
+    console.log("insights panel on slide", di + 1);
 
     const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);

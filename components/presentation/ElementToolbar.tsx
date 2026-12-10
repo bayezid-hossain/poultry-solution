@@ -1,11 +1,14 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { elementJob } from "@/components/presentation/ai-jobs";
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
 import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
     addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, updateElement, updateSlide,
-    type ChartElement, type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
+    type ChartElement, type ChartType, type Deck, type ElementPatch, type ImageElement, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
+import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
 import { importPhoto } from "@/lib/presentation/photos";
 import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
 import { themeSwatches, type Theme } from "@/lib/presentation/themes";
@@ -13,39 +16,16 @@ import type { LucideIcon } from "lucide-react-native";
 import {
     AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, BarChart3, Bold, Camera, Copy, Crop as CropIcon, Eye, EyeOff,
     FlipHorizontal2, FlipVertical2, ImageIcon, Italic, List, Lock, Palette, Pencil, Proportions, RotateCw, Rows3, SendToBack,
-    BringToFront, Link2, Link2Off, Table2, Trash2, Undo2,
+    BringToFront, Link2, Link2Off, Sparkles, Table2, Trash2, Undo2,
 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { toast } from "sonner-native";
 
-const NO_CROP: Crop = { l: 0, t: 0, r: 0, b: 0 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-// Crop that fills `box` with the photo without stretching it (centred, like "cover").
-export function coverCrop(naturalW: number, naturalH: number, box: { w: number; h: number }): Crop {
-    const img = naturalW / naturalH, target = box.w / box.h;
-    if (!Number.isFinite(img) || !Number.isFinite(target) || img <= 0 || target <= 0) return NO_CROP;
-    if (img > target) {
-        const cut = (1 - target / img) / 2;
-        return { l: cut, r: cut, t: 0, b: 0 };
-    }
-    const cut = (1 - img / target) / 2;
-    return { l: 0, r: 0, t: cut, b: cut };
-}
-
-// Largest rect with the photo's ratio that fits inside `box`, centred.
-export function fitRect(naturalW: number, naturalH: number, box: Rect): Rect {
-    const ratio = naturalH / naturalW;
-    if (!Number.isFinite(ratio) || ratio <= 0) return box;
-    let w = box.w, h = w * ratio;
-    if (h > box.h) { h = box.h; w = h / ratio; }
-    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
-}
-
-export function newImageElement(p: { uri: string; naturalW: number; naturalH: number }, rect: Rect, z: number): ImageElement {
-    return { id: newId(), kind: "image", uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: NO_CROP, flipH: false, flipV: false, ...rect, rotation: 0, z, style: {} };
-}
+// Photo geometry lives in lib/presentation/images.ts; re-exported for existing imports.
+export { coverCrop, fitRect, newImageElement };
 
 // Moves one element a step up or down in the drawing order and renumbers z 0..n-1.
 function reorder(slide: Slide, id: string, dir: 1 | -1): SlideElement[] {
@@ -90,6 +70,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
 }) {
     const [modal, setModal] = useState<null | "text" | "table" | "chart" | "replace">(null);
     const [colours, setColours] = useState(false);
+    const ai = useAiFlow();
     const patch = (p: ElementPatch) => commit((d) => updateElement(d, slide.id, el.id, p));
     // Changes that touch several elements of this slide (chart data + its linked table).
     const editSlide = (fn: (s: Slide) => Slide) => commit((d) => {
@@ -207,6 +188,15 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         );
     }
 
+    // ✨ AI for this element (text, unlinked table, chart, photo card or image); the answer is applied in one commit.
+    const aiTool = (el.kind === "text" || (el.kind === "table" && !el.linkedChartId) || el.kind === "chart" || el.kind === "image"
+        || (el.kind === "shape" && el.shape === "roundRect"))
+        ? <ToolButton label="AI" icon={Sparkles} onPress={() => {
+            const job = elementJob({ utils: ai.utils, el, slide, theme, commit });
+            if (job) ai.start(job);
+        }} />
+        : null;
+
     const swatches = themeSwatches(theme);
     const slideBg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
 
@@ -237,6 +227,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 );
             })}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 8, alignItems: "center" }}>
+                {aiTool}
                 {tools}
                 {tools ? <Divider /> : null}
                 {common}
@@ -260,6 +251,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     { label: "Take a photo", icon: Camera, onPress: () => replaceImage(el, "camera", patch) },
                 ]} />
             )}
+            {ai.sheets}
         </View>
     );
 }

@@ -25,7 +25,8 @@ type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyl
 // b/i/u: bold/italic/underline on (true) or off (false); c: colour "#RRGGBB". A missing key = the element's style.
 export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: string };
 // `text` is always the plain text. `runs` (optional) splits it into formatted pieces: their `t` joined === text.
-export type TextElement = Base & { kind: "text"; text: string; runs?: TextRun[] };
+// aiRole "insights": the AI "Key insights" panel (ai-apply.ts); re-running insights replaces only this element.
+export type TextElement = Base & { kind: "text"; text: string; runs?: TextRun[]; aiRole?: "insights" };
 export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number; naturalH: number; crop: Crop; flipH: boolean; flipV: boolean };
 // linkedChartId: the table mirrors that chart's data (rewritten whenever the chart data is saved).
 export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string };
