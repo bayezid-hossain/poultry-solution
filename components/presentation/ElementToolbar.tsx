@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { elementJob } from "@/components/presentation/ai-jobs";
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
-import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
+import { applyChartData, chartFromTable, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
@@ -128,6 +128,10 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         </>
     );
 
+    // An infographic icon is coloured by its line colour (style.color), not a fill.
+    const isIcon = el.kind === "shape" && el.shape === "icon";
+    const colourProp: "color" | "fill" = el.kind === "shape" && !isIcon ? "fill" : "color";
+
     let tools: React.ReactNode = null;
     if (el.kind === "text") {
         const size = el.style.fontSize ?? 18;
@@ -182,13 +186,21 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="+ Row" icon={Rows3} onPress={() => patch({ rows: [...el.rows, Array(cols).fill("")] })} />
                 <ToolButton label="+ Col" icon={Table2} onPress={() => patch({ rows: el.rows.map((r) => [...r, ...Array(cols - r.length).fill(""), ""]) })} />
                 <ToolButton label="Header" icon={el.headerRow ? Eye : EyeOff} active={el.headerRow} onPress={() => patch({ headerRow: !el.headerRow })} />
+                <ToolButton label="Make chart" icon={BarChart3} onPress={() => {
+                    // A chart of this table's numbers, linked to it (one undo step).
+                    const made = chartFromTable(slide, el.id);
+                    if (!made) { toast("This table has no numbers to chart."); return; }
+                    editSlide(() => made.slide);
+                    onSelect(made.chartId);
+                    toast(made.replaced ? "Chart made from the table and linked to it. It replaces the drawn chart." : "Chart made from the table and linked to it.");
+                }} />
             </>
         );
     } else if (el.kind === "shape") {
         tools = (
             <>
                 {el.shape === "roundRect" && onAddPhoto && <ToolButton label="Photo" icon={ImageIcon} onPress={onAddPhoto} />}
-                <ToolButton label="Fill" icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
+                <ToolButton label={isIcon ? "Colour" : "Fill"} icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
             </>
         );
     } else if (el.kind === "chart") {
@@ -242,9 +254,9 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             {(el.kind === "text" || el.kind === "shape") && colours && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 10, paddingVertical: 6 }}>
                     {swatches.map((c) => {
-                        const current = ((el.kind === "shape" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
+                        const current = ((colourProp === "fill" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
                         return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(el.kind === "shape" ? "fill" : "color", c)}
+                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(colourProp, c)}
                                 style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
                         );
                     })}
@@ -300,6 +312,8 @@ async function replaceImage(el: ImageElement, source: "library" | "camera", patc
         if (!p) return;
         patch({ uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: coverCrop(p.naturalW, p.naturalH, el), flipH: false, flipV: false });
     } catch (e: any) {
-        toast.error(e?.message ?? "Could not add the photo");
+        console.warn("Could not replace photo", e);
+        const msg = String(e?.message ?? "");
+        toast.error(msg.startsWith("Camera permission") ? msg : "Could not add the photo. Try again.");
     }
 }

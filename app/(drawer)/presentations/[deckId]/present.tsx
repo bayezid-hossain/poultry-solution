@@ -86,10 +86,13 @@ export default function PresentScreen() {
         router.back();
     }, [scheme]);
     // Android back button / back gesture: leave through close() too, so the loading cover is up before rotating.
-    useEffect(() => {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
-        return () => sub.remove();
-    }, [close]);
+    // Registered only while focused, so it never runs alongside another presentation screen's handler.
+    useFocusEffect(
+        useCallback(() => {
+            const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(); return true; });
+            return () => sub.remove();
+        }, [close]),
+    );
 
     const slides = useMemo(() => (deck ? deck.slides.filter((s) => !s.hidden) : []), [deck]);
     const theme = useMemo(() => getTheme(deck?.themeId ?? ""), [deck?.themeId]);
@@ -314,7 +317,7 @@ export default function PresentScreen() {
             ) : !slide ? (
                 <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
                     <Text style={{ color: "#fff", fontSize: 16, textAlign: "center" }}>
-                        {error ? `Could not open this presentation.\n${error}` : "This presentation has no visible slides."}
+                        {error ?? "This presentation has no visible slides."}
                     </Text>
                 </View>
             ) : (

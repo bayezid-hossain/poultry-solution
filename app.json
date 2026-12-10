@@ -48,7 +48,14 @@
       ],
       "./plugins/withTransparentSplashIconFix.js",
       "@react-native-community/datetimepicker",
-      "@react-native-firebase/app"
+      "@react-native-firebase/app",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Poultry Solution to use the microphone so you can speak slide text and tables in the presentation builder.",
+          "recordAudioAndroid": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

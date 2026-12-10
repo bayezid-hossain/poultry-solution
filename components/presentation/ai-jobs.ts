@@ -4,13 +4,23 @@ import type { ReviewItem } from "@/components/presentation/AiReviewSheet";
 import { PHOTO_NOTE, type AiAction, type AiRunOptions } from "@/components/presentation/AiSheet";
 import type { AiJob, AiResult } from "@/components/presentation/AiFlow";
 import { applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, normalizePhotoRows, photoRowsForTable, photoTableSlides } from "@/lib/presentation/ai-apply";
-import { discardImage, runDraft, runImage, runInsights, runRewrite, runTableFromPhoto, type AiLang, type AiUtils, type RewriteRequest } from "@/lib/presentation/ai-client";
+import {
+    aiErrorMessage, discardImage, runDraft, runImage, runInfographic, runInsights, runRewrite, runTableFromPhoto, runTranscribe, runVoiceToContent,
+    type AiLang, type AiUtils, type RewriteRequest, type VoiceResult,
+} from "@/lib/presentation/ai-client";
 import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
+import { infographicSlide, infographicTopics } from "@/lib/presentation/infographic-layouts";
+import { LOGO_URI } from "@/lib/presentation/layouts";
+import { tablePhotoFromImage } from "@/lib/presentation/photos";
+import { readRecording } from "@/lib/presentation/recording";
+import { seasonOf } from "@/lib/presentation/templates";
+import { imageToTable, isPairsTable, voiceHeaders, voiceRowsForTable, voiceText, voiceTextBox, type VoiceTarget } from "@/lib/presentation/voice-apply";
+import { toast } from "sonner-native";
 import { coverCrop, newImageElement } from "@/lib/presentation/images";
-import { addElement, addSlide, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement } from "@/lib/presentation/model";
+import { addElement, addSlide, monthLabel, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "@/lib/presentation/model";
 import { setPlainText } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
-import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, Lightbulb, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
+import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, LayoutDashboard, Lightbulb, Mic, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
 
 type Commit = (fn: (d: Deck) => Deck) => void;
 const TEXT_CAP = 3000;
@@ -107,6 +117,93 @@ export function photoTableJob(p: { utils: AiUtils; theme: Theme; commit: Commit;
     };
 }
 
+// ---- voice to slide
+
+const SPEAK_HINT = "Speak in the language chosen above. Up to one minute.";
+const voiceAction = (key: string, label: string, description: string): AiAction => ({ key, label, description: `${description}. ${SPEAK_HINT}`, icon: Mic, kind: "voice" });
+
+// The recording -> text (one recording use; the file is deleted by AiFlow), then the text -> `target` (one text use).
+// The review shows what was heard; "Structure again" re-runs only the second step. When the second step fails the
+// transcript is still shown, so it can be corrected and structured again.
+async function voiceFor(utils: AiUtils, opts: AiRunOptions, target: VoiceTarget, headers: string[] | undefined,
+    build: (r: VoiceResult) => ReviewItem[] | null, apply: (sel: ReviewItem[]) => void): Promise<AiResult | null> {
+    if (!opts.audio) return null;
+    const audio = await readRecording(opts.audio.uri);
+    const heard = (await runTranscribe(utils, audio, opts.lang, opts.audio.durationMs)).text?.trim() ?? "";
+    if (!heard) throw new Error("AI_NOTHING_HEARD");
+    const restructure = async (t: string) => build(await runVoiceToContent(utils, t, target, opts.lang, headers));
+    let items: ReviewItem[] = [];
+    try {
+        items = (await restructure(heard)) ?? [];
+    } catch (e) {
+        console.warn("[ai] voice structure failed", e);
+        toast.error(aiErrorMessage(e, "text"));
+    }
+    return { items, apply, transcript: { text: heard, restructure } };
+}
+
+// Spoken rows into an existing table (header kept; rows that do not fit go to "(continued)" slides). Problems &
+// Solution tables take problem / solution pairs.
+function voiceTableJob(utils: AiUtils, el: TableElement, slide: Slide, opts: AiRunOptions, theme: Theme, commit: Commit): Promise<AiResult | null> {
+    const sid = slide.id;
+    const pairs = isPairsTable(slide, el);
+    const headers = pairs ? undefined : voiceHeaders(el);
+    return voiceFor(utils, opts, pairs ? "pairs" : "rows", headers, (r) => {
+        if (!r.rows?.length) return null;
+        const rows = voiceRowsForTable(el, r.rows, pairs ? "pairs" : "rows", !!headers);
+        const body = rows.length - (el.headerRow ? 1 : 0);
+        return body > 0 ? [{ id: el.id, title: `Spoken ${pairs ? "problems and solutions" : "rows"}: ${rowCount(body)}`, rows, editableRows: true, note: "Replaces the rows under the header." }] : null;
+    }, ([it]) => commit((d) => {
+        const s = slideOf(d, sid);
+        if (!s || !it?.rows?.length) return d;
+        const { slide: next, extra } = applyPhotoRows(s, el.id, it.rows, theme);
+        return insertSlidesAfter(updateSlide(d, sid, { elements: next.elements }), sid, extra);
+    }));
+}
+
+// ---- infographics
+
+// The deck's month and season, so the content fits the time of year.
+const deckContext = (deck: Pick<Deck, "month">) => (deck.month ? `This presentation is for ${monthLabel(deck.month)} (${seasonOf(deck.month)} season) in Bangladesh.` : undefined);
+
+const infographicAction = (deck: Pick<Deck, "month">, description: string): AiAction => ({
+    key: "infographic", label: "Make an infographic", description, icon: LayoutDashboard, kind: "infographic",
+    placeholder: "Topic, e.g. Brooding management", suggestions: infographicTopics(deck.month ? seasonOf(deck.month) : "Season"),
+});
+
+// A new infographic slide (and optionally a generated background photo behind it), inserted by `place`.
+async function infographicFor(utils: AiUtils, deck: Pick<Deck, "month">, opts: AiRunOptions, theme: Theme, commit: Commit, place: (d: Deck, slide: Slide) => Deck): Promise<AiResult | null> {
+    const topic = opts.prompt?.trim();
+    if (!topic) return null;
+    const g = await runInfographic(utils, topic, opts.lang, opts.layout, deckContext(deck));
+    let photo: { uri: string; naturalW: number; naturalH: number } | null = null;
+    if (opts.background) {
+        try {
+            photo = await runImage(utils, `${topic}: a calm poultry farm scene, soft light, plain background, no text, no letters, no signs`, "photo", "slide");
+        } catch (e) {
+            console.warn("[ai] infographic background failed", e);
+            toast.error(`No background photo: ${aiErrorMessage(e, "image")}`);
+        }
+    }
+    const slide = infographicSlide(g, theme, photo ? { background: photo } : {});
+    return {
+        items: [{ id: slide.id, title: `Infographic: ${short(g.title, 50)}`, slide, theme }],
+        apply: () => commit((d) => place(d, slide)),
+        discard: photo ? () => { discardImage(photo!.uri); } : undefined,
+    };
+}
+
+// A job with only "Make an infographic": the slide sorter's Add slide sheet. The slide goes in at `at`.
+export function infographicJob(p: { utils: AiUtils; deck: Deck; theme: Theme; commit: Commit; at: number }): AiJob {
+    const { utils, deck, theme, commit, at } = p;
+    return {
+        title: "Make an infographic",
+        subtitle: "Pick a topic; AI writes a one-slide infographic you can edit",
+        actions: [infographicAction(deck, "A new slide here")],
+        run: (_key, opts) => infographicFor(utils, deck, opts, theme, commit, (d, slide) => addSlide(d, slide, Math.min(at, d.slides.length))),
+    };
+}
+
 // A one-slide deck for the ai-facts payload builders (they only read `slides`). `onlyChartId`: that chart is
 // the one described (ai-facts takes the largest chart of a slide).
 function oneSlideDeck(slide: Slide, onlyChartId?: string): Deck {
@@ -156,8 +253,18 @@ export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; 
     if (el.kind === "text") {
         return {
             title: "AI: this text",
-            actions: TEXT_ACTIONS,
+            actions: [...TEXT_ACTIONS, voiceAction("speak", "Speak", "Say the points; AI writes them as bullets here")],
             run: async (key, opts) => {
+                if (key === "speak") {
+                    return voiceFor(utils, opts, "bullets", undefined, (r) => (r.text?.trim() ? [{
+                        id: el.id, title: "Spoken points", text: r.text.trim(),
+                        choice: { options: [{ key: "replace", label: "Replace the text" }, { key: "append", label: "Add below" }], value: el.text.trim() ? "append" : "replace" },
+                    }] : null), ([it]) => commit((d) => {
+                        const cur = elementOf(d, sid, el.id, "text");
+                        if (!cur || !it?.text?.trim()) return d;
+                        return setText(d, sid, el.id, voiceText(cur, it.text, it.choice?.value === "replace" ? "replace" : "append"));
+                    }));
+                }
                 const r = await runRewrite(utils, textRequest(key, opts, el.text.slice(0, TEXT_CAP)), opts.lang);
                 const out = r.text?.trim();
                 if (!out) return null;
@@ -178,12 +285,16 @@ export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; 
             { key: "fill", label: "Fill empty cells", description: "From the other columns where the answer is clear", icon: Table2, kind: "text" },
             { key: "custom", label: "Rewrite as…", description: "Your own instruction", icon: PenLine, kind: "text", needsPrompt: true, placeholder: "e.g. write areas in capitals" },
             photoAction("Fill from photo", "Rows from a photo of a register or list; keeps the header"),
+            isPairsTable(slide, el)
+                ? voiceAction("speak", "Speak problems and solutions", "Say each problem and its solution; they become the rows")
+                : voiceAction("speak", "Speak rows", "Say the rows; they fill this table under its header"),
         ];
         return {
             title: "AI: this table",
             actions,
             run: async (key, opts) => {
                 if (key === "photo") return fillFromPhoto(utils, el, sid, opts, theme, commit);
+                if (key === "speak") return voiceTableJob(utils, el, slide, opts, theme, commit);
                 const input = rewriteInput(el);
                 if (!("rows" in input)) return null;
                 const rows = key === "headers" ? input.rows.slice(0, 1) : input.rows;
@@ -234,13 +345,42 @@ export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; 
     }
 
     if ((el.kind === "shape" && el.shape === "roundRect") || el.kind === "image") {
+        const picture = el.kind === "image" && el.uri !== LOGO_URI ? el : null;
         return {
             title: "AI: image",
-            actions: [imageAction("Generate image", "Describe it in a few words; it fills this card")],
-            run: (_key, opts) => imageFor(utils, opts, "card", "Generated image", (d, photo) => applyImageToCard(d, sid, el.id, photo), commit),
+            actions: [
+                imageAction("Generate image", "Describe it in a few words; it fills this card"),
+                ...(picture ? [{ key: "convert", label: "Convert to table", description: "A picture of a table becomes a table you can edit, in its place", icon: Table2, kind: "vision" as const, ownPhoto: true }] : []),
+            ],
+            run: async (key, opts) => {
+                if (key === "convert" && picture) return convertToTable(utils, picture, sid, opts, theme, commit);
+                return imageFor(utils, opts, "card", "Generated image", (d, photo) => applyImageToCard(d, sid, el.id, photo), commit);
+            },
         };
     }
     return null;
+}
+
+// "Convert to table": the picture's visible part is read (vision use) and, after review, replaced by a table at
+// its place; rows that do not fit go to "(continued)" slides. One commit.
+async function convertToTable(utils: AiUtils, el: ImageElement, sid: string, opts: AiRunOptions, theme: Theme, commit: Commit): Promise<AiResult | null> {
+    const photo = await tablePhotoFromImage(el);
+    let rows: string[][];
+    try {
+        rows = normalizePhotoRows((await runTableFromPhoto(utils, photo.base64, opts.lang)).rows ?? []);
+    } finally {
+        photo.discard();
+    }
+    if (!rows.length) return null;
+    return {
+        items: [{ id: el.id, title: `Table from picture: ${rowCount(Math.max(0, rows.length - 1))}`, rows, editableRows: true, note: `The picture is replaced by this table. ${PHOTO_NOTE}` }],
+        apply: ([it]) => commit((d) => {
+            const s = slideOf(d, sid);
+            if (!s || !it?.rows?.length) return d;
+            const { slide: next, extra } = imageToTable(s, el.id, it.rows, theme);
+            return insertSlidesAfter(updateSlide(d, sid, { elements: next.elements }), sid, extra);
+        }),
+    };
 }
 
 function chartSummary(slide: Slide, c: ChartElement): string {
@@ -291,6 +431,7 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
     const texts = improvable(slide);
     const cards = slide.elements.filter((e) => e.kind === "shape" && e.shape === "roundRect").sort((x, y) => x.y - y.y || x.x - y.x);
     const background = !cards.length && ["title", "section", "image", "custom", "text"].includes(slide.type);
+    const table = slide.elements.filter((e): e is TableElement => e.kind === "table" && !e.linkedChartId).sort((a, b) => b.w * b.h - a.w * a.h)[0];
 
     const actions: AiAction[] = [
         ...(hasInsights ? [{ key: "insights", label: "Write insights", description: "2-3 key points from this slide's numbers", icon: Lightbulb, kind: "text" as const }] : []),
@@ -299,6 +440,10 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         ...(cards.length ? [imageAction("Generate an illustration", "Fills the first photo card on this slide")]
             : background ? [imageAction("Generate a background", "A picture behind everything on this slide")] : []),
         photoAction("Table from photo", "A new table slide after this one, read from a photo"),
+        voiceAction("speakText", "Speak bullet points", "A new text box on this slide"),
+        table ? voiceAction("speakRows", isPairsTable(slide, table) ? "Speak problems and solutions" : "Speak rows", "They fill this slide's table under its header")
+            : voiceAction("speakRows", "Speak a table", "A new table slide after this one"),
+        infographicAction(deck, "A new slide after this one"),
     ];
 
     return {
@@ -309,6 +454,24 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         run: async (key, opts) => {
             if (key === "insights") return insightsFor(utils, oneSlideDeck(slide), opts, theme, commit);
             if (key === "photo") return photoSlidesFor(utils, opts, theme, commit, (d, slides) => insertSlidesAfter(d, sid, slides));
+            if (key === "infographic") return infographicFor(utils, deck, opts, theme, commit, (d, s) => insertSlidesAfter(d, sid, [s]));
+            if (key === "speakText") {
+                return voiceFor(utils, opts, "bullets", undefined, (r) => (r.text?.trim() ? [{ id: "voice-text", title: "New text box", text: r.text.trim() }] : null),
+                    ([it]) => commit((d) => {
+                        const s = slideOf(d, sid);
+                        return s && it?.text?.trim() ? addElement(d, sid, voiceTextBox(s, it.text, theme)) : d;
+                    }));
+            }
+            if (key === "speakRows") {
+                if (table) return voiceTableJob(utils, table, slide, opts, theme, commit);
+                return voiceFor(utils, opts, "rows", undefined, (r) => {
+                    const rows = normalizePhotoRows(r.rows ?? []);
+                    return rows.length ? [{ id: "voice-table", title: `New table: ${rowCount(Math.max(0, rows.length - 1))}`, rows, editableRows: true }] : null;
+                }, ([it]) => {
+                    const slides = photoTableSlides(it?.rows ?? [], theme);
+                    if (slides.length) commit((d) => insertSlidesAfter(d, sid, slides));
+                });
+            }
             if (key === "draft" && draft) {
                 const r = await runDraft(utils, { facts: draftFacts(deck), slides: [draft] }, opts.lang);
                 const s = r.slides.find((x) => x.slideId === sid) ?? r.slides[0];

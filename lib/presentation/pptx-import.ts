@@ -7,7 +7,7 @@ import { compactRuns } from "./rich-text";
 import { templateTitles } from "./templates";
 import { child, children, find, findAll, num, parseXml, path, type XNode } from "./xml";
 
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;   // the whole file is held in memory as base64 while importing
 export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 
 export type MediaInput = { path: string; ext: string; base64: string; width: number; height: number };
@@ -848,7 +848,7 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 /**
  * Reads a .pptx (base64 or bytes) into a deck with the app's default theme. Every slide becomes a "custom" slide;
  * `report[i]` lists what slide i could not bring over and the template report it matches (by title).
- * Throws ImportError("tooLarge") over 50 MB and ImportError("notPptx") for anything that is not a presentation.
+ * Throws ImportError("tooLarge") over 25 MB and ImportError("notPptx") for anything that is not a presentation.
  */
 export async function importPptx(input: string | Uint8Array, opts: ImportOptions): Promise<ImportResult> {
     const bytes = typeof input === "string" ? base64Bytes(input) : input.byteLength;

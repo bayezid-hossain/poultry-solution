@@ -48,7 +48,8 @@ export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
 export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
-export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" };
+// shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
+export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
 
 export type SlideType = "title" | "contents" | "section" | "text" | "table" | "chart" | "chartTable" | "photos" | "image" | "custom";
@@ -57,6 +58,7 @@ export type Slide = {
     type: SlideType;
     layoutId: string;
     source?: string;            // generator key for automatic slides
+    reportSource?: string;      // an imported slide recognised as this report but kept as imported ("Update from my data" rebuilds it)
     title?: string;             // used by the contents slide
     transition: Transition;
     elements: SlideElement[];
@@ -115,11 +117,21 @@ export function moveSlide(deck: Deck, from: number, to: number): Deck {
     return touch({ ...deck, slides });
 }
 
+// Gives a slide's elements new ids, keeping a table linked to its chart (linkedChartId follows the chart's new id).
+export function withNewIds<E extends SlideElement>(elements: E[]): E[] {
+    const ids = new Map(elements.map((e) => [e.id, newId()]));
+    return elements.map((e) => {
+        const out = { ...e, id: ids.get(e.id)! };
+        if (out.kind === "table" && out.linkedChartId) out.linkedChartId = ids.get(out.linkedChartId);
+        return out;
+    });
+}
+
 export function duplicateSlide(deck: Deck, slideId: string): Deck {
     const i = deck.slides.findIndex((s) => s.id === slideId);
     if (i < 0) return deck;
     const src = deck.slides[i];
-    const copy: Slide = { ...src, id: newId(), elements: (JSON.parse(JSON.stringify(src.elements)) as SlideElement[]).map((e) => ({ ...e, id: newId() })) };
+    const copy: Slide = { ...src, id: newId(), elements: withNewIds(JSON.parse(JSON.stringify(src.elements)) as SlideElement[]) };
     return addSlide(deck, copy, i + 1);
 }
 

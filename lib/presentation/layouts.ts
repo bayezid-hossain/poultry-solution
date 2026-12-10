@@ -13,7 +13,7 @@ const logo = (r = { x: 1160, y: 22, w: 92, h: 102 }): ImageElement =>
 
 // The title of a content slide (slot "title") and the logo top-right.
 export const HEADER_TITLE = { x: 64, y: 34, w: 1060, h: 72 };
-const header = (title: string, theme: Theme): SlideElement[] => [
+export const header = (title: string, theme: Theme): SlideElement[] => [
     text(title, HEADER_TITLE, { fontSize: 30, bold: true, font: "title", ...themed(theme, { color: "titleColor" }) }, 2, "title"),
     logo(),
 ];
