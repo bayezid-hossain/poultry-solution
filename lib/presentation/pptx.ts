@@ -1,9 +1,11 @@
 import PptxGenJS from "pptxgenjs";
 import { seriesColor } from "./chart-link";
+import { iconPoints } from "./infographic-layouts";
 import { LOGO_URI } from "./layouts";
 import { slideBackground, type ChartElement, type Deck, type ElementStyle, type Slide, type SlideElement, type TableElement, type TextRun } from "./model";
 import { injectAnimations, shapeName } from "./pptx-anim";
 import { runsOf, splitRunLines } from "./rich-text";
+import { mergesOf } from "./table-merge";
 import { getTheme, type Theme } from "./themes";
 
 // Slide space is 1280 x 720 units on a 13.333 x 7.5 in slide: 96 units per inch.
@@ -58,6 +60,16 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             return;
         }
         case "shape": {
+            if (el.shape === "icon") {
+                // The icon's lucide paths as one custom-geometry shape: outline only, stroke 2/24 of the box like the
+                // app (round caps and joins are added by pptx-anim.ts, which pptxgenjs cannot write).
+                const stroke = Math.max(0.75, (Math.min(el.w, el.h) * (2 / 24) * 72) / 96);
+                slide.addShape("custGeom" as PptxGenJS.ShapeType, { // missing from the 3.12 typings; written by pptxgenjs
+                    ...box, rotate, objectName, points: iconPoints(el.icon ?? "", box.w, box.h) as PptxGenJS.ShapeProps["points"],
+                    fill: { color: "FFFFFF", transparency: 100 }, line: { color: hex(el.style.color ?? theme.accent)!, width: stroke },
+                });
+                return;
+            }
             const type = el.shape === "ellipse" ? pptx.ShapeType.ellipse : el.shape === "line" ? pptx.ShapeType.line : el.shape === "roundRect" ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
             if (el.shape === "line") {
                 // The app draws the line through the middle of its box (SlideCanvas); a PowerPoint line runs corner
@@ -114,13 +126,28 @@ function richText(runs: TextRun[], style: ElementStyle, color: string | undefine
     return out;
 }
 
+// Merged cells: the top-left cell carries rowspan / colspan and the cells it covers are left out of the row
+// arrays (pptxgenjs adds the hMerge / vMerge cells itself), so a row can be shorter than the table.
 function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
-    return el.rows.map((r, i) => r.map((text) => ({
-        text,
-        options: i === 0 && el.headerRow
+    const merges = mergesOf(el);
+    const width = Math.max(1, ...el.rows.map((r) => r.length));
+    const rows = merges.length ? el.rows.map((r) => Array.from({ length: width }, (_, j) => r[j] ?? "")) : el.rows;
+    const span = new Map(merges.map((m) => [`${m.r},${m.c}`, m]));
+    const covered = new Set<string>();
+    for (const m of merges) for (let i = m.r; i < m.r + m.rowSpan; i++) for (let j = m.c; j < m.c + m.colSpan; j++) if (i !== m.r || j !== m.c) covered.add(`${i},${j}`);
+    return rows.map((r, i) => {
+        // new option objects per cell: pptxgenjs mutates them
+        const fill = () => i === 0 && el.headerRow
             ? { bold: true, color: hex(theme.tableHeaderColor), fill: { color: hex(theme.tableHeaderFill)! } }
-            : { fill: { color: hex(i % 2 === 0 ? theme.tableStripe : theme.tableRow)! } },
-    })));
+            : { fill: { color: hex(i % 2 === 0 ? theme.tableStripe : theme.tableRow)! } };
+        const out: PptxGenJS.TableCell[] = [];
+        r.forEach((text, j) => {
+            if (covered.has(`${i},${j}`)) return;
+            const m = span.get(`${i},${j}`);
+            out.push({ text, options: { ...fill(), ...(m && m.rowSpan > 1 ? { rowspan: m.rowSpan } : {}), ...(m && m.colSpan > 1 ? { colspan: m.colSpan } : {}) } });
+        });
+        return out;
+    });
 }
 
 function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, theme: Theme, box: Box) {

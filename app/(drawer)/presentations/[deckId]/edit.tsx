@@ -16,12 +16,14 @@ import { importPhoto } from "@/lib/presentation/photos";
 import { applyTransitionToAll, setTransition, TRANSITION_NAMES, TRANSITIONS } from "@/lib/presentation/animation";
 import { currentLayout, layoutVariants, nextLayout } from "@/lib/presentation/layout-variants";
 import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
+import { refreshSource, reportSourceOf } from "@/lib/presentation/templates";
+import { useReportData } from "@/components/presentation/use-report-data";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, RefreshCw, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -344,6 +346,28 @@ export default function SlideEditorScreen() {
         startAi(slideJob({ utils: aiUtils, deck: d, slide: s, theme: getTheme(d.themeId), commit }));
     }, [startAi, aiUtils, flushMove, commit]);
 
+    // "Update from my data": this report slide (and its "(continued)" slides) rebuilt from the officer's data
+    // for the deck's month, one undo step. The slide at this position afterwards is the fresh first one.
+    const reportData = useReportData();
+    const updating = useRef(false);
+    const updateFromData = useCallback(async () => {
+        const d = deckNow.current, s = slideRef.current;
+        const source = s ? reportSourceOf(s) : undefined;
+        if (!d || !source || updating.current) return;
+        updating.current = true;
+        setBusy(true);
+        try {
+            const auto = await reportData(d.month);
+            if (!auto) return;
+            select(null);
+            commit((x) => refreshSource(x, source, auto));
+            toast.success("Slide updated from your reports");
+        } finally {
+            updating.current = false;
+            setBusy(false);
+        }
+    }, [reportData, commit, select]);
+
     const { viewGesture, zoomGestures } = useMemo(() => {
         const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
         const pinch = Gesture.Pinch()
@@ -449,10 +473,13 @@ export default function SlideEditorScreen() {
         else router.replace(`/presentations/${deckId}` as any);
     }, [router, deckId, scheme]);
     // Android back button / back gesture: leave through done() too, so the loading cover is up before rotating.
-    useEffect(() => {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
-        return () => sub.remove();
-    }, [done]);
+    // Registered only while focused, so it never runs alongside another presentation screen's handler.
+    useFocusEffect(
+        useCallback(() => {
+            const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
+            return () => sub.remove();
+        }, [done]),
+    );
 
     const renderOverlay = useCallback((el: SlideElement, scale: number, origin: number) => (
         <ElementHandles
@@ -605,6 +632,12 @@ export default function SlideEditorScreen() {
                         <ToolButton label="Image" icon={ImageIcon} onPress={() => setSheet("image")} />
                         <ToolButton label="Table" icon={Table2} onPress={addTable} />
                         <ToolButton label="Shape" icon={Shapes} onPress={addShape} />
+                        {reportSourceOf(slide) && (
+                            <>
+                                <View className="w-px h-8 bg-border mx-1 self-center" />
+                                <ToolButton label="My data" icon={RefreshCw} disabled={busy} onPress={updateFromData} />
+                            </>
+                        )}
                     </View>
                 )}
             </View>
@@ -620,6 +653,12 @@ export default function SlideEditorScreen() {
                 { label: "Take a photo", icon: Camera, onPress: () => addImage("camera") },
             ]} />
             <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={closeSheet} actions={[
+                ...(reportSourceOf(slide) ? [{
+                    label: "Update from my data",
+                    description: "Rebuild this report slide from your reports for this month. Undo goes back.",
+                    icon: RefreshCw,
+                    onPress: updateFromData,
+                }] : []),
                 ...(layout && nextLayoutName ? [{
                     label: `Layout: ${layout.name}`,
                     description: `Tap to switch to ${nextLayoutName} (${layouts.map((l) => l.name).join(", ")}). Undo goes back.`,

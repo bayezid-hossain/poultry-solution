@@ -2,12 +2,13 @@
 // tsx tests. Pictures are handed to an injected `saveMedia` (the app writes them into the photos folder).
 // Works slide by slide and yields between slides so weak phones stay responsive.
 import JSZip from "jszip";
-import { newId, SLIDE_H, SLIDE_W, type ChartElement, type ChartSeries, type ChartType, type Crop, type Deck, type ElementStyle, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
+import { newId, SLIDE_H, SLIDE_W, type ChartElement, type ChartSeries, type ChartType, type Crop, type Deck, type ElementStyle, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TableMerge, type TextElement, type TextRun } from "./model";
 import { compactRuns } from "./rich-text";
+import { cleanMerges } from "./table-merge";
 import { templateTitles } from "./templates";
 import { child, children, find, findAll, num, parseXml, path, type XNode } from "./xml";
 
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;   // the whole file is held in memory as base64 while importing
 export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 
 export type MediaInput = { path: string; ext: string; base64: string; width: number; height: number };
@@ -763,6 +764,14 @@ class Converter {
         const width = Math.max(cols, ...trs.map((tr) => children(tr, "a:tc").length));
         const cells = trs.map((tr) => children(tr, "a:tc").map((tc) => ({ tc, info: tc.a.hMerge === "1" || tc.a.vMerge === "1" ? { text: "", bold: false } : this.cellText(tc) })));
         const rows = cells.map((r) => Array.from({ length: width }, (_, i) => r[i]?.info.text ?? ""));
+        // Merged cells: the top-left a:tc has gridSpan / rowSpan, the cells it covers hMerge / vMerge (text dropped).
+        const merges: TableMerge[] = [];
+        cells.forEach((r, i) => r.forEach(({ tc }, j) => {
+            if (tc.a.hMerge === "1" || tc.a.vMerge === "1") return;
+            const colSpan = Math.max(1, Math.floor(num(tc.a.gridSpan ?? "1")) || 1), rowSpan = Math.max(1, Math.floor(num(tc.a.rowSpan ?? "1")) || 1);
+            if (colSpan > 1 || rowSpan > 1) merges.push({ r: i, c: j, rowSpan, colSpan });
+        }));
+        const clean = cleanMerges(merges, rows.length, width);
         const tblPr = child(tbl, "a:tblPr");
         const firstFilled = cells[0].filter((c) => c.info.text.trim());
         const headerRow = tblPr?.a.firstRow === "1" || (cells.length > 1 && firstFilled.length > 0 && firstFilled.every((c) => c.info.bold));
@@ -770,7 +779,10 @@ class Converter {
         const sz = (body?.info.sz ?? 18) * this.geo.fontK;
         const r = this.rect(xf);
         const rowsH = trs.reduce((a, tr) => a + num(tr.a.h), 0) * this.geo.s;
-        return { id: newId(), kind: "table", rows, headerRow, x: r.x, y: r.y, w: r.w, h: Math.max(rowsH, 20), rotation: 0, z: 0, style: { fontSize: Math.round(sz * 10) / 10, ...(body?.info.color ? { color: body.info.color } : {}) } };
+        return {
+            id: newId(), kind: "table", rows, headerRow, x: r.x, y: r.y, w: r.w, h: Math.max(rowsH, 20), rotation: 0, z: 0,
+            style: { fontSize: Math.round(sz * 10) / 10, ...(body?.info.color ? { color: body.info.color } : {}) }, ...(clean.length ? { merges: clean } : {}),
+        };
     }
 
     private chart(part: Part, xf: Xf, st: SlideState, clr: ColorCtx): ChartElement | null {
@@ -848,7 +860,7 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 /**
  * Reads a .pptx (base64 or bytes) into a deck with the app's default theme. Every slide becomes a "custom" slide;
  * `report[i]` lists what slide i could not bring over and the template report it matches (by title).
- * Throws ImportError("tooLarge") over 50 MB and ImportError("notPptx") for anything that is not a presentation.
+ * Throws ImportError("tooLarge") over 25 MB and ImportError("notPptx") for anything that is not a presentation.
  */
 export async function importPptx(input: string | Uint8Array, opts: ImportOptions): Promise<ImportResult> {
     const bytes = typeof input === "string" ? base64Bytes(input) : input.byteLength;

@@ -84,9 +84,21 @@ export function renumberShapes(xml: string): { xml: string; byName: Map<string, 
     return { xml: out, byName };
 }
 
+// Icon shapes (shape "icon") get round line caps and joins, as lucide draws them; pptxgenjs writes flat ones.
+export function roundIconLines(xml: string, elements: Slide["elements"]): string {
+    const names = new Set(elements.filter((e) => e.kind === "shape" && e.shape === "icon").map((e) => shapeName(e.id)));
+    if (!names.size) return xml;
+    return xml.replace(/<p:sp>[\s\S]*?<\/p:sp>/g, (sp) => {
+        const name = /<p:cNvPr id="\d+" name="([^"]*)"/.exec(sp)?.[1];
+        if (!name || !names.has(name)) return sp;
+        return sp.replace(/<a:ln( w="\d+")?>/, (_m, w) => `<a:ln${w ?? ""} cap="rnd">`).replace(/<\/a:ln>/, "<a:round/></a:ln>");
+    });
+}
+
 // Transition + timing into one slide's XML (after <p:clrMapOvr>, before any <p:extLst>, as the schema orders them).
 export function injectSlide(xml: string, slide: Pick<Slide, "transition" | "elements">): string {
-    const { xml: renumbered, byName } = renumberShapes(xml);
+    const { xml: numbered, byName } = renumberShapes(xml);
+    const renumbered = roundIconLines(numbered, slide.elements);
     const groups = animationSteps(slide).map((ids) => ids.flatMap((id) => {
         const t = byName.get(shapeName(id));
         const el = slide.elements.find((e) => e.id === id);
@@ -108,7 +120,7 @@ export function injectSlide(xml: string, slide: Pick<Slide, "transition" | "elem
  * file order (hidden slides left out). Returns the file as base64; unchanged when there is nothing to add.
  */
 export async function injectAnimations(pptxBase64: string, slides: Pick<Slide, "transition" | "elements">[]): Promise<string> {
-    if (!slides.some((s) => (s.transition && s.transition !== "none") || s.elements.some((e) => e.animation))) return pptxBase64;
+    if (!slides.some((s) => (s.transition && s.transition !== "none") || s.elements.some((e) => e.animation || (e.kind === "shape" && e.shape === "icon")))) return pptxBase64;
     const zip = await JSZip.loadAsync(pptxBase64, { base64: true });
     for (let i = 0; i < slides.length; i++) {
         const path = `ppt/slides/slide${i + 1}.xml`;

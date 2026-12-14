@@ -1,5 +1,6 @@
 import { chartTableRows } from "./chart-link";
-import { newId, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
+import { normalizeTable, tablePage } from "./table-merge";
+import { newId, type TableMerge, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import { themed, themedRun, type Theme } from "./themes";
 
 // Logo asset key; the renderer and exporter resolve it (see SlideCanvas and export.ts).
@@ -13,7 +14,7 @@ const logo = (r = { x: 1160, y: 22, w: 92, h: 102 }): ImageElement =>
 
 // The title of a content slide (slot "title") and the logo top-right.
 export const HEADER_TITLE = { x: 64, y: 34, w: 1060, h: 72 };
-const header = (title: string, theme: Theme): SlideElement[] => [
+export const header = (title: string, theme: Theme): SlideElement[] => [
     text(title, HEADER_TITLE, { fontSize: 30, bold: true, font: "title", ...themed(theme, { color: "titleColor" }) }, 2, "title"),
     logo(),
 ];
@@ -53,15 +54,19 @@ export function contentsSlide(p: { items: string[] }, theme: Theme): Slide {
     return base("contents", "contents", "Contents", [...header("Contents", theme), ...items], "contents");
 }
 
-export function tableSlides(p: { title: string; rows: string[][]; headerRow: boolean; rowsPerSlide?: number; source?: string }, theme: Theme): Slide[] {
+// Table slides, `rowsPerSlide` body rows each, the header row repeated on every one. Merged cells (`merges`, see
+// table-merge.ts) crossing a page break are split, the text repeated on the next page's first row.
+export function tableSlides(p: { title: string; rows: string[][]; headerRow: boolean; rowsPerSlide?: number; source?: string; merges?: TableMerge[] }, theme: Theme): Slide[] {
     const per = p.rowsPerSlide ?? 14;
-    const head = p.headerRow ? p.rows.slice(0, 1) : [];
-    const body = p.headerRow ? p.rows.slice(1) : p.rows;
-    const pages = Math.max(1, Math.ceil(body.length / per));
+    const all = p.merges?.length ? normalizeTable(p.rows, p.merges) : { rows: p.rows, merges: [] };
+    const headN = p.headerRow ? Math.min(1, all.rows.length) : 0;
+    const bodyN = all.rows.length - headN;
+    const pages = Math.max(1, Math.ceil(bodyN / per));
     return Array.from({ length: pages }, (_, i) => {
         const title = i === 0 ? p.title : `${p.title} (continued)`;
-        const rows = [...head, ...body.slice(i * per, (i + 1) * per)];
-        const table: TableElement = { id: newId(), kind: "table", rows, headerRow: p.headerRow, x: 64, y: 130, w: 1152, h: Math.min(560, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 12, ...themed(theme, { color: "bodyColor" }) }, slot: "table" };
+        const page = all.merges.length ? tablePage(all, headN, i * per, (i + 1) * per) : { rows: [...all.rows.slice(0, headN), ...all.rows.slice(headN + i * per, headN + (i + 1) * per)], merges: [] };
+        const rows = page.rows;
+        const table: TableElement = { id: newId(), kind: "table", rows, headerRow: p.headerRow, x: 64, y: 130, w: 1152, h: Math.min(560, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 12, ...themed(theme, { color: "bodyColor" }) }, slot: "table", ...(page.merges.length ? { merges: page.merges } : {}) };
         return base("table", "table", title, [...header(title, theme), table], p.source);
     });
 }
