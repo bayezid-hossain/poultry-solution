@@ -3,6 +3,7 @@
 Updated 2026-12-09. Never merge, deploy, release or touch the production DB without asking the user.
 
 ## Done
+- 2026-12-14: RELEASED app v1.0.66 (GitHub release, app-release.apk). Backend #128–#132 merged and live on production (prod DB backed up, ai_usage + ai_global_usage created). Presentations (all phases so far), AI (insights/drafts/rewrites/images/beautify/infographics/voice/photo-to-table/convert), import, merged cells, auto-fill extras, target carry-forward.
 - AI sub-project 1 (text + images): app PR #17 (stacked on #16), backend PR new-hope#129 (+ #128). Deployed to the DEMO project only from branch demo/presentation-ai (= #129 + #128). Tested on the Pixel 2026-12-09.
 
 ## Next, in order
