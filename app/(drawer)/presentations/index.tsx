@@ -15,6 +15,7 @@ import { ImportError, importErrorCode, importPptx, type ImportResult } from "@/l
 import { type DeckSummary } from "@/lib/presentation/storage";
 import { deckStore as store, flushPendingSave, loadDeck } from "@/lib/presentation/use-deck";
 import { newId } from "@/lib/presentation/model";
+import { latestTarget, targetHistory } from "@/lib/presentation/targets";
 import { restyleDeck } from "@/lib/presentation/themes";
 import { buildDeck, carryOver, departmentLine, EMPTY_AUTO, type AutoData } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
@@ -57,7 +58,7 @@ export default function PresentationsScreen() {
     const [review, setReview] = useState<{ result: ImportResult; name: string; month: string } | null>(null);
     const [importCreating, setImportCreating] = useState(false);
     const creating = useRef(false);
-    // DOC targets stored in the newest deck; used to pre-fill the target and to seed a fresh deck.
+    // DOC targets typed in all saved decks (newer decks win): pre-fill / hint the target and seed a fresh deck.
     const [storedTargets, setStoredTargets] = useState<Record<string, number>>({});
     // Starting theme: the newest deck's until the officer picks one.
     const [themeId, setThemeId] = useState("newhope");
@@ -72,7 +73,7 @@ export default function PresentationsScreen() {
             .then(async (list) => {
                 setDecks(list);
                 const newest = list[0] ? await loadDeck(list[0].id).catch(() => null) : null;
-                setStoredTargets(newest?.targets ?? {});
+                setStoredTargets(targetHistory(list));
                 if (newest?.themeId && !themePicked.current) setThemeId(newest.themeId);
             })
             .catch(() => toast.error("Could not load presentations"));
@@ -80,11 +81,13 @@ export default function PresentationsScreen() {
 
     useFocusEffect(reload);
 
-    // Pre-fill the target when the newest deck already has one for the selected month.
+    // Pre-fill the target when a deck already has one typed for the selected month; otherwise the hint shows the
+    // target carried from an earlier month (typing a value overrides it from that month on).
     useEffect(() => {
         const t = storedTargets[month];
         if (t != null) setTarget(String(t));
     }, [month, storedTargets]);
+    const carried = isValidMonth(month) && storedTargets[month] == null ? latestTarget([storedTargets], month) : undefined;
 
     const monthOk = isValidMonth(month);
 
@@ -116,7 +119,7 @@ export default function PresentationsScreen() {
             if (fromLast && decks.length > 0) {
                 // The newest deck for an earlier month, or the most recently edited deck.
                 const prev = [...decks].filter((d) => d.month < month).sort((a, b) => b.month.localeCompare(a.month))[0] ?? decks[0];
-                deck = carryOver(await loadDeck(prev.id), { month, auto, targets: typed });
+                deck = carryOver(await loadDeck(prev.id), { month, auto: { ...auto, targetHistory: storedTargets }, targets: typed });
                 if (deck.themeId !== themeId) deck = restyleDeck(deck, themeId);
             } else {
                 deck = buildDeck({
@@ -124,7 +127,7 @@ export default function PresentationsScreen() {
                     officerName: session?.user?.name ?? "",
                     department: departmentLine(membership?.orgName, session?.user?.branchName),
                     themeId,
-                    auto,
+                    auto: { ...auto, targetHistory: storedTargets },
                     targets: { ...storedTargets, ...typed },
                 });
             }
@@ -191,7 +194,7 @@ export default function PresentationsScreen() {
             if (updateReports) {
                 const orgId = membership!.orgId!;
                 try {
-                    auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName };
+                    auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName, targetHistory: storedTargets };
                 } catch (e) {
                     console.warn("Presentation report data failed to load", e);
                     toast.error(LOAD_ERROR);
@@ -296,7 +299,7 @@ export default function PresentationsScreen() {
                         <Input
                             value={target}
                             onChangeText={(t) => setTarget(t.replace(/\D/g, ""))}
-                            placeholder="Optional"
+                            placeholder={carried != null ? `${carried.toLocaleString("en-US")} (from earlier)` : "Optional"}
                             keyboardType="number-pad"
                             editable={!busy}
                             className="h-11 rounded-xl"

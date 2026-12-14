@@ -10,7 +10,8 @@ export type FileAdapter = {
     list(dir: string): Promise<string[]>;           // names of the direct children of dir (files and folders)
 };
 
-export type DeckSummary = Pick<Deck, "id" | "title" | "month" | "updatedAt"> & { slideCount: number };
+// targets: the deck's typed DOC targets (cheap: the list reads every deck anyway), for carrying targets forward.
+export type DeckSummary = Pick<Deck, "id" | "title" | "month" | "updatedAt" | "targets"> & { slideCount: number };
 
 const isDeck = (d: unknown): d is Deck => !!d && typeof (d as Deck).id === "string" && Array.isArray((d as Deck).slides);
 const fileName = (uri: string) => uri.split(/[?#]/)[0].split("/").pop() ?? "";
@@ -91,7 +92,7 @@ export function createDeckStore(fs: FileAdapter) {
         async list(): Promise<DeckSummary[]> {
             await fs.ensureDir(fs.root);
             return (await allDecks())
-                .map((d) => ({ id: d.id, title: d.title, month: d.month, updatedAt: d.updatedAt, slideCount: d.slides.length }))
+                .map((d) => ({ id: d.id, title: d.title, month: d.month, updatedAt: d.updatedAt, slideCount: d.slides.length, ...(d.targets ? { targets: d.targets } : {}) }))
                 .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt));
         },
         async remove(id: string) {

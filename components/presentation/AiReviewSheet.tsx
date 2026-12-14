@@ -15,11 +15,11 @@ import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from
 
 // editableRows: cells can be corrected before applying (one text field at a time, for weak phones).
 // note: a short warning under the title.
-// slide + theme: a preview of a new slide. choice: a small either/or for how to apply (e.g. replace or add).
+// slide + theme: a preview of a new slide; with `before`, the slide before and after the change side by side. choice: a small either/or for how to apply (e.g. replace or add).
 // merges: merged cells of `rows` (table-merge.ts), shown merged and carried to apply.
 export type ReviewItem = {
     id: string; title: string; text?: string; rows?: string[][]; merges?: Merge[]; imageUri?: string; editableRows?: boolean; note?: string;
-    slide?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
+    slide?: Slide; before?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
 };
 
 const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the rest is counted
@@ -153,7 +153,18 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                     </View>
                                 )}
                                 {it.note ? <Text className="text-xs text-muted-foreground">{it.note}</Text> : null}
-                                {it.slide && it.theme && (
+                                {it.slide && it.before && it.theme ? (
+                                    <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }} className="flex-row gap-2">
+                                        {([["Before", it.before], ["After", it.slide]] as const).map(([label, sl]) => (
+                                            <View key={label} className="flex-1 gap-1">
+                                                <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{label}</Text>
+                                                <View className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel={`${label} preview`}>
+                                                    {previewW > 0 ? <SlideCanvas slide={sl} theme={it.theme!} width={Math.floor((previewW - 8) / 2) - 2} thumbnail /> : <View style={{ aspectRatio: 16 / 9 }} />}
+                                                </View>
+                                            </View>
+                                        ))}
+                                    </View>
+                                ) : it.slide && it.theme && (
                                     <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }}
                                         className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel="Slide preview">
                                         {previewW > 0 ? <SlideCanvas slide={it.slide} theme={it.theme} width={previewW - 2} thumbnail /> : <View style={{ aspectRatio: 16 / 9 }} />}

@@ -3,6 +3,7 @@
 // image description) opens a small form first; image actions add style chips. A photo action ("vision") opens
 // a camera / gallery choice with a reminder to check what was read ("Convert to table" reads the picture itself).
 // A voice action opens the recorder; the infographic action a topic form with suggestions, layout and background.
+// A beautify action opens its options: a checklist of slides (deck level) and "Add a background picture" when allowed.
 import { Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -19,17 +20,20 @@ export type AiAction = {
     label: string;
     description?: string;
     icon: LucideIcon;
-    kind: "text" | "image" | "vision" | "voice" | "infographic";
+    kind: "text" | "image" | "vision" | "voice" | "infographic" | "beautify";
     needsPrompt?: boolean;
     placeholder?: string;
     ownPhoto?: boolean;          // vision: the job reads its own picture (no camera / gallery)
     suggestions?: string[];      // infographic: topic ideas
+    choices?: { id: string; label: string }[];   // beautify: slides to pick (one text use each); none = this slide
+    allowBackground?: boolean;   // beautify: offer "Add a background picture" (title and section slides)
 };
 // photoSource: where a vision action takes its photo; photoBase64: that photo, filled in by AiFlow before `run`.
 // audio: a finished recording (voice); layout / background: the infographic's layout (none = AI picks) and photo.
 export type AiRunOptions = {
     lang: AiLang; prompt?: string; style?: ImageStyle; photoSource?: "camera" | "library"; photoBase64?: string;
     audio?: Recording; layout?: InfographicLayout; background?: boolean;
+    slideIds?: string[];         // beautify: the ticked slides
 };
 
 export const PHOTO_NOTE = "Phone numbers read from photos can be wrong — please check them.";
@@ -75,6 +79,7 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
     const [style, setStyle] = useState<ImageStyle>("photo");
     const [layout, setLayout] = useState<InfographicLayout | null>(null);
     const [background, setBackground] = useState(false);
+    const [ticked, setTicked] = useState<Set<string>>(() => new Set());
     const quotaQuery = trpc.ai.presentation.quota.useQuery(undefined, { enabled: open, retry: false, staleTime: 0 });
     const quota = quotaQuery.data as AiQuota | undefined;
 
@@ -84,12 +89,13 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
         setPrompt("");
         setLayout(null);
         setBackground(false);
+        setTicked(new Set());
         loadAiLang().then(setLang);
     }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const pickLang = (l: AiLang) => { setLang(l); saveAiLang(l); };
     const hasImage = actions.some((a) => a.kind === "image");
-    const hasText = actions.some((a) => a.kind === "text");
+    const hasText = actions.some((a) => a.kind === "text" || a.kind === "beautify");
     const hasVision = actions.some((a) => a.kind === "vision");
     const hasVoice = actions.some((a) => a.kind === "voice");
     const hasInfographic = actions.some((a) => a.kind === "infographic");
@@ -100,10 +106,11 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
         onRun(a.key, {
             lang, prompt: p, style: a.kind === "image" ? style : undefined, photoSource, audio,
             ...(a.kind === "infographic" ? { layout: layout ?? undefined, background } : {}),
+            ...(a.kind === "beautify" ? { background: !!a.allowBackground && background, slideIds: a.choices ? [...ticked] : undefined } : {}),
         });
     };
     const choose = (a: AiAction) => {
-        if (a.needsPrompt || a.kind === "voice" || a.kind === "infographic" || (a.kind === "vision" && !a.ownPhoto)) { setPicked(a); setPrompt(""); }
+        if (a.needsPrompt || a.kind === "voice" || a.kind === "infographic" || (a.kind === "beautify" && (a.choices || a.allowBackground)) || (a.kind === "vision" && !a.ownPhoto)) { setPicked(a); setPrompt(""); }
         else run(a);
     };
     const minPrompt = picked?.kind === "image" || picked?.kind === "infographic" ? 3 : 2;
@@ -134,7 +141,42 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
                 </View>
             </View>
 
-            {picked?.kind === "voice" ? (
+            {picked?.kind === "beautify" ? (
+                <>
+                    <ScrollView className="grow-0" contentContainerStyle={{ paddingHorizontal: 24, gap: 8 }}>
+                        {picked.choices ? (
+                            <>
+                                <View className="flex-row items-center justify-between">
+                                    <Text className="text-xs text-muted-foreground flex-1">One AI use per slide{quota ? ` · ${left(quota.text)} left today` : ""}</Text>
+                                    <Pressable accessibilityRole="button" onPress={() => setTicked(ticked.size ? new Set() : new Set(picked.choices!.slice(0, quota ? left(quota.text) : 10).map((c) => c.id)))} className="px-2 py-1 active:opacity-70">
+                                        <Text className="text-xs font-bold text-primary">{ticked.size ? "Clear" : "Tick all"}</Text>
+                                    </Pressable>
+                                </View>
+                                {picked.choices.map((c) => {
+                                    const on = ticked.has(c.id);
+                                    return (
+                                        <Pressable key={c.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={c.label}
+                                            onPress={() => setTicked((cur) => { const n = new Set(cur); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })}
+                                            className="flex-row items-center gap-2 py-1.5 active:opacity-70">
+                                            <Icon as={on ? SquareCheck : Square} size={22} className={on ? "text-primary" : "text-muted-foreground"} />
+                                            <Text className="text-sm text-foreground flex-1" numberOfLines={1}>{c.label}</Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </>
+                        ) : null}
+                        {picked.allowBackground ? (
+                            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: background, disabled: !imageLeft }} disabled={!imageLeft}
+                                onPress={() => setBackground(!background)} className={`flex-row items-center gap-2 py-1 active:opacity-70 ${imageLeft ? "" : "opacity-40"}`}>
+                                <Icon as={background ? SquareCheck : Square} size={22} className={background ? "text-primary" : "text-muted-foreground"} />
+                                <Text className="text-sm text-foreground flex-1">Add a background picture{quota ? ` (uses 1 of ${left(quota.image)} images left)` : ""}</Text>
+                            </Pressable>
+                        ) : null}
+                    </ScrollView>
+                    <SheetButtons cancelLabel="Back" onCancel={() => setPicked(null)} onConfirm={() => run(picked)} confirmLabel="Beautify"
+                        disabled={noneLeft(picked) || (!!picked.choices && ticked.size === 0) || (!!picked.choices && !!quota && ticked.size > left(quota.text))} />
+                </>
+            ) : picked?.kind === "voice" ? (
                 <>
                     <VoiceRecorder hint={picked.description} disabled={noneLeft(picked)} cancelLabel={sole ? "Cancel" : "Back"}
                         onCancel={sole ? onClose : () => setPicked(null)} onDone={(rec) => run(picked, undefined, undefined, rec)} />

@@ -105,7 +105,7 @@ const autoFor = (jan: number): AutoData => ({
     assert.equal(gotTitle.style.bold, true);
     assert.equal(gotTitle.style.color?.toUpperCase(), srcTitle.style.color?.toUpperCase());
     // recognised report slides
-    const auto = new Set(["docByMonth", "targetVsAchievement", "areaVolume", "runningStock", "emptyFarmers", "productionRecord", "annualPerformance", "feedByMonth", "fcrByMonth", "priceSummary", "seasonManagement"]);
+    const auto = new Set(["docByMonth", "targetVsAchievement", "areaVolume", "runningStock", "emptyFarmers", "productionRecord", "annualPerformance", "feedByMonth", "fcrByMonth", "priceSummary", "seasonManagement", "farmerCapacity", "farmList", "customers", "farmVisit", "problemsByMonth", "additions", "cancellations"]);
     deck.slides.forEach((s, i) => assert.equal(r.report[i].recognisedSource, s.source && auto.has(s.source) ? s.source : undefined, `recognised source of slide ${i + 1} (${s.title})`));
     assert.equal(r.report.every((x) => x.skipped.length === 0), true, `nothing skipped in our own file: ${JSON.stringify(r.report.filter((x) => x.skipped.length))}`);
 

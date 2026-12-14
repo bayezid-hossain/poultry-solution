@@ -9,7 +9,10 @@ import {
     type AiLang, type AiUtils, type RewriteRequest, type VoiceResult,
 } from "@/lib/presentation/ai-client";
 import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
+import { backgroundPrompt, beautifyInput, beautifySlide, canHaveBackground, describeActions, withBackground } from "@/lib/presentation/beautify";
+import { runBeautify } from "@/lib/presentation/extras-client";
 import { infographicSlide, infographicTopics } from "@/lib/presentation/infographic-layouts";
+import { layoutName } from "@/lib/presentation/layout-variants";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { tablePhotoFromImage } from "@/lib/presentation/photos";
 import { readRecording } from "@/lib/presentation/recording";
@@ -21,7 +24,7 @@ import { addElement, addSlide, monthLabel, SLIDE_H, SLIDE_W, updateElement, upda
 import { setPlainText } from "@/lib/presentation/rich-text";
 import type { Merge } from "@/lib/presentation/table-merge";
 import type { Theme } from "@/lib/presentation/themes";
-import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, LayoutDashboard, Lightbulb, Mic, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
+import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, LayoutDashboard, Lightbulb, Mic, PenLine, Scissors, SpellCheck, Table2, Type, WandSparkles } from "lucide-react-native";
 
 type Commit = (fn: (d: Deck) => Deck) => void;
 const TEXT_CAP = 3000;
@@ -416,6 +419,56 @@ export function selectionJob(p: { utils: AiUtils; text: string; range: [number, 
     };
 }
 
+// ---- beautify
+
+const BEAUTIFY_HINT = "Tidies alignment and spacing; AI picks a layout, highlights and icons. Numbers and names stay.";
+
+// Each slide: one AI design pass (one text use each, one after the other), applied with the tidy rules on a copy.
+// A slide whose request fails is skipped (said once); when every one fails the error is shown. `background`: a
+// generated picture behind a title / section slide (one image use). The review shows before / after; Apply
+// changes every ticked slide in ONE commit (one undo step).
+async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, theme: Theme, commit: Commit, label: (s: Slide) => string): Promise<AiResult | null> {
+    const items: ReviewItem[] = [];
+    const photos: string[] = [];
+    let firstError: unknown = null, failed = 0;
+    for (const slide of slides) {
+        try {
+            const r = await runBeautify(utils, beautifyInput(slide), opts.lang);
+            const done = beautifySlide(slide, r.actions, theme);
+            let after = done.slide;
+            let note = describeActions(done.actions, layoutName);
+            if (opts.background && canHaveBackground(slide)) {
+                try {
+                    const photo = await runImage(utils, backgroundPrompt(slide), "photo", "slide");
+                    photos.push(photo.uri);
+                    after = withBackground(after, photo, theme);
+                    note += " · background picture";
+                } catch (e) {
+                    console.warn("[ai] beautify background failed", e);
+                    toast.error(`No background picture: ${aiErrorMessage(e, "image")}`);
+                }
+            }
+            items.push({ id: slide.id, title: label(slide), note, slide: after, before: slide, theme });
+        } catch (e) {
+            console.warn("[ai] beautify failed", e);
+            firstError ??= e;
+            failed++;
+        }
+    }
+    if (!items.length && firstError) throw firstError;
+    if (failed) toast.error(`${failed} slide${failed > 1 ? "s" : ""} could not be beautified: ${aiErrorMessage(firstError, "text")}`);
+    const used = new Set<string>();
+    return {
+        items,
+        apply: (sel) => {
+            for (const it of sel) if (it.slide) it.slide.elements.forEach((e) => { if (e.kind === "image") used.add(e.uri); });
+            for (const uri of photos) if (!used.has(uri)) discardImage(uri);
+            commitAll(commit, sel, (d, it) => (it.slide && slideOf(d, it.id) ? updateSlide(d, it.id, { elements: it.slide.elements, layoutId: it.slide.layoutId }) : d));
+        },
+        discard: photos.length ? () => { for (const uri of photos) discardImage(uri); } : undefined,
+    };
+}
+
 // ---- slide level (✨ in the editor's right rail)
 
 // Text boxes "Improve all text" rewrites: not the title, not the AI insights panel, not empty.
@@ -446,6 +499,7 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         table ? voiceAction("speakRows", isPairsTable(slide, table) ? "Speak problems and solutions" : "Speak rows", "They fill this slide's table under its header")
             : voiceAction("speakRows", "Speak a table", "A new table slide after this one"),
         infographicAction(deck, "A new slide after this one"),
+        { key: "beautify", label: "Beautify this slide", description: BEAUTIFY_HINT, icon: WandSparkles, kind: "beautify", allowBackground: canHaveBackground(slide) },
     ];
 
     return {
@@ -455,6 +509,7 @@ export function slideJob(p: { utils: AiUtils; deck: Deck; slide: Slide; theme: T
         empty: "Nothing for AI on this slide yet. Add text, a table or a chart.",
         run: async (key, opts) => {
             if (key === "insights") return insightsFor(utils, oneSlideDeck(slide), opts, theme, commit);
+            if (key === "beautify") return beautifyFor(utils, [slide], opts, theme, commit, (s) => `Beautify: ${short(s.title ?? "slide", 50)}`);
             if (key === "photo") return photoSlidesFor(utils, opts, theme, commit, (d, slides) => insertSlidesAfter(d, sid, slides));
             if (key === "infographic") return infographicFor(utils, deck, opts, theme, commit, (d, s) => insertSlidesAfter(d, sid, [s]));
             if (key === "speakText") {
@@ -536,12 +591,21 @@ export function deckJob(p: { utils: AiUtils; deck: Deck; theme: Theme; commit: C
     const actions: AiAction[] = [
         ...(data.length ? [{ key: "insights", label: "Insights for all data slides", description: `${data.length} slide${data.length > 1 ? "s" : ""}, one AI use`, icon: Lightbulb, kind: "text" as const }] : []),
         ...(drafts.slides.length ? [{ key: "drafts", label: "Draft all narrative slides", description: "Targets, Work Plan, Problems; one AI use", icon: FileText, kind: "text" as const }] : []),
+        ...(deck.slides.length ? [{
+            key: "beautify", label: "Beautify slides…", description: "Pick slides; one AI use each. " + BEAUTIFY_HINT, icon: WandSparkles, kind: "beautify" as const,
+            choices: deck.slides.filter((s) => !s.hidden).map((s) => ({ id: s.id, label: `${index.get(s.id)}. ${short(s.title || "Untitled slide", 50)}` })),
+        }] : []),
     ];
     return {
         title: "AI: whole presentation",
         actions,
-        empty: "No data or narrative slides in this presentation.",
+        empty: "No slides in this presentation.",
         run: async (key, opts) => {
+            if (key === "beautify") {
+                const pick = new Set(opts.slideIds ?? []);
+                const slides = deck.slides.filter((s) => pick.has(s.id));
+                return beautifyFor(utils, slides, opts, theme, commit, (s) => `Slide ${index.get(s.id) ?? "?"}: ${short(s.title || "Untitled slide", 50)}`);
+            }
             if (key === "insights") {
                 const r = await insightsFor(utils, deck, opts, theme, commit);
                 if (r) r.items = r.items.map((it) => ({ ...it, title: `Slide ${index.get(it.id) ?? "?"}: ${it.title.replace(/^Key insights: /, "")}` }));
