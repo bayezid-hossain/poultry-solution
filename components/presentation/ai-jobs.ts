@@ -434,21 +434,24 @@ async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, 
     for (const slide of slides) {
         try {
             const r = await runBeautify(utils, beautifyInput(slide), opts.lang);
-            const done = beautifySlide(slide, r.actions, theme);
+            const done = beautifySlide(slide, r.actions, theme, r.textCap);
             let after = done.slide;
             let note = describeActions(done.actions, layoutName);
+            let changed = done.changed;
             if (opts.background && canHaveBackground(slide)) {
                 try {
                     const photo = await runImage(utils, backgroundPrompt(slide), "photo", "slide");
                     photos.push(photo.uri);
                     after = withBackground(after, photo, theme);
                     note += " · background picture";
+                    changed = true;
                 } catch (e) {
                     console.warn("[ai] beautify background failed", e);
                     toast.error(`No background picture: ${aiErrorMessage(e, "image")}`);
                 }
             }
-            items.push({ id: slide.id, title: label(slide), note, slide: after, before: slide, theme });
+            // nothing to see: not offered (two identical previews looked like Beautify did nothing)
+            if (changed) items.push({ id: slide.id, title: label(slide), note, slide: after, before: slide, theme });
         } catch (e) {
             console.warn("[ai] beautify failed", e);
             firstError ??= e;
@@ -460,6 +463,7 @@ async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, 
     const used = new Set<string>();
     return {
         items,
+        empty: slides.length > 1 ? "These slides already look good. Nothing to change." : "This slide already looks good. Nothing to change.",
         apply: (sel) => {
             for (const it of sel) if (it.slide) it.slide.elements.forEach((e) => { if (e.kind === "image") used.add(e.uri); });
             for (const uri of photos) if (!used.has(uri)) discardImage(uri);

@@ -6,7 +6,7 @@
 import { ICON_PATHS, type IconName } from "./infographic-icons";
 import { header, HEADER_TITLE } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
-import { contrastRatio, themed, themedRun, type ColorRole, type Theme } from "./themes";
+import { contrastRatio, themed, themedRun, washRole, type ColorRole, type Theme } from "./themes";
 
 export const INFOGRAPHIC_LAYOUTS = ["cycle", "steps", "timeline", "comparison", "tableCards"] as const;
 export type InfographicLayout = (typeof INFOGRAPHIC_LAYOUTS)[number];
@@ -300,7 +300,9 @@ export function infographicSlide(g: Infographic, theme: Theme, opts: { backgroun
         const img = p.naturalW / p.naturalH, target = SLIDE_W / SLIDE_H;
         const cut = img > target ? { l: (1 - target / img) / 2, r: (1 - target / img) / 2, t: 0, b: 0 } : { l: 0, r: 0, t: (1 - img / target) / 2, b: (1 - img / target) / 2 };
         const photo: ImageElement = { id: newId(), kind: "image", uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: cut, flipH: false, flipV: false, x: 0, y: 0, w: SLIDE_W, h: SLIDE_H, rotation: 0, z: -2, style: {}, slot: "background" };
-        back.push(photo, { ...shape("rect", { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H }, themed(theme, { fill: "background@D0" })), z: -1, slot: "wash" });
+        // the lightest wash that keeps the slide's dark text readable over a mid-tone photo (was a fixed 82%, which
+        // hid the photo); the cards carry their own fill
+        back.push(photo, { ...shape("rect", { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H }, themed(theme, { fill: washRole(theme, "background", [theme.bodyColor, theme.titleColor]) })), z: -1, slot: "wash", locked: true });
     }
     return { id: newId(), type: "custom", layoutId: `infographic:${g.layout}`, title: g.title, transition: "fade", elements: [...back, ...els, ...body, ...foot] };
 }

@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { slideJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
-import { ActionSheet } from "@/components/presentation/EditModals";
+import { ActionSheet, ConfirmSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
 import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
@@ -9,7 +9,7 @@ import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid
 import { clampPan, clampZoom, FIT_MS, zoomAbout } from "@/components/presentation/zoom";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ElementPatch, type Slide, type SlideElement } from "@/lib/presentation/model";
+import { addElement, indexAfterDelete, moveSlide, newId, removeElement, removeSlide, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ElementPatch, type Slide, type SlideElement } from "@/lib/presentation/model";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
@@ -23,7 +23,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, RefreshCw, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, RefreshCw, Shapes, Sparkles, Table2, Trash2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -167,7 +167,7 @@ export default function SlideEditorScreen() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
     const [area, setArea] = useState({ w: 0, h: 0 });
-    const [sheet, setSheet] = useState<null | "more" | "image" | "transition">(null);
+    const [sheet, setSheet] = useState<null | "more" | "image" | "transition" | "delete">(null);
     const [busy, setBusy] = useState(false);
 
     // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
@@ -247,6 +247,17 @@ export default function SlideEditorScreen() {
         select(null);
         setIndex(to);
     }, [count, select]);
+
+    // Delete the slide on screen (More > Delete slide, after the confirm sheet): one undo step; the editor goes to the
+    // slide that took its place (or the new last one). The last remaining slide is never deleted.
+    const deleteSlide = useCallback(() => {
+        setSheet(null);
+        if (!slideId || count <= 1) { toast("A presentation needs at least one slide"); return; }
+        flushMove();
+        select(null);
+        commit((d) => (d.slides.length > 1 ? removeSlide(d, slideId) : d));
+        setIndex(indexAfterDelete(i, count));
+    }, [slideId, count, i, flushMove, select, commit]);
 
     // A slide dropped at a new place in the sidebar: one undo step; the editor stays on the slide it shows.
     const onMoveSlide = useCallback((from: number, to: number) => {
@@ -695,7 +706,20 @@ export default function SlideEditorScreen() {
                     icon: slide.hidden ? Eye : EyeOff,
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
+                {
+                    label: "Delete slide",
+                    description: count > 1 ? "Removes this slide. Undo brings it back." : "The only slide can't be deleted",
+                    icon: Trash2,
+                    destructive: true,
+                    onPress: () => {
+                        if (count <= 1) { toast("A presentation needs at least one slide"); return; }
+                        // The More sheet closes first; the confirm sheet opens after it.
+                        setTimeout(() => setSheet("delete"), 250);
+                    },
+                },
             ]} />
+            <ConfirmSheet open={sheet === "delete"} title="Delete slide?" description={`Slide ${i + 1}${slide.title ? ` (${slide.title})` : ""} will be removed. You can undo this.`}
+                confirmLabel="Delete" icon={Trash2} destructive onCancel={closeSheet} onConfirm={deleteSlide} />
             <ActionSheet open={sheet === "transition"} title="Slide transition" subtitle={`Slide ${i + 1}: ${TRANSITION_NAMES[slide.transition ?? "none"]}`} onClose={closeSheet} actions={[
                 ...TRANSITIONS.map((t) => ({
                     label: TRANSITION_NAMES[t] + (t === (slide.transition ?? "none") ? " (current)" : ""),

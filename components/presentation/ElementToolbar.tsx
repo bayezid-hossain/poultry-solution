@@ -283,7 +283,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
             </ScrollView>
 
             {el.kind === "text" && (
-                <TextEditModal open={modal === "text"} text={el.text} runs={el.runs} swatches={swatches} background={el.style.fill ?? slideBg}
+                <TextEditModal open={modal === "text"} text={el.text} runs={el.runs} swatches={swatches} background={el.style.fill ?? slideBg} darkBackground={theme.titleBackground}
                     base={{ bold: !!el.style.bold, italic: !!el.style.italic, color: el.style.color ?? theme.bodyColor }}
                     onCancel={() => setModal(null)} onSave={(v) => { setModal(null); patch({ text: v.text, runs: v.runs }); }} />
             )}

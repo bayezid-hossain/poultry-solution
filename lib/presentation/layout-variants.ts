@@ -44,6 +44,25 @@ const reading = <T extends Rect>(a: T[]) => [...a].sort((p, q) => (Math.abs(p.y 
 const isHeaderTitle = (s: Slide, e: SlideElement) => e.kind === "text" && (e.text === s.title || (e.y < 110 && (e.style.fontSize ?? 0) >= 22));
 const isPhoto = (e: SlideElement) => (e.kind === "shape" && e.shape === "roundRect") || (e.kind === "image" && !isLogo(e));
 
+// An imported (or other free-form) slide that is laid out like a text slide: a header title, one main text box and
+// at most two other small texts, a logo (small picture) or thin decoration lines, and nothing else (no table, chart,
+// photo or card).
+// It gets the text slide's layouts (Beautify and the Layout button).
+export function isTextLike(slide: Slide): boolean {
+    if (slide.type === "text") return true;
+    if (slide.type !== "custom" || slide.layoutId.startsWith("infographic") || slide.layoutId === "keyPoints" || slide.layoutId === "brooding") return false;
+    const els = slide.elements.filter((e) => !isLogo(e) && !isDeco(e) && e.slot !== "background" && e.slot !== "wash");
+    // small pictures (an imported logo) may stay where they are; a photo makes it a photo slide
+    if (els.some((e) => e.kind === "table" || e.kind === "chart" || (e.kind === "image" && area(e) > SLIDE_W * SLIDE_H * 0.05))) return false;
+    if (els.some((e) => e.kind === "shape" && Math.min(e.w, e.h) > 12)) return false;
+    const texts = els.filter((e): e is TextElement => e.kind === "text" && !!e.text.trim());
+    const title = texts.find((e) => isHeaderTitle(slide, e));
+    const rest = bySize(texts.filter((e) => e !== title));
+    if (!title || !rest.length || rest.length > 3) return false;
+    const body = rest[0];
+    return area(body) >= SLIDE_W * SLIDE_H * 0.2 && rest.slice(1).every((e) => area(e) < area(body) / 4);
+}
+
 // slot of every element that has one: recorded, or guessed from the slide type and the element.
 export function slotMap(slide: Slide): Map<string, string> {
     const m = new Map<string, string>();
@@ -56,7 +75,7 @@ export function slotMap(slide: Slide): Map<string, string> {
     const texts = free.filter((e): e is TextElement => e.kind === "text");
     const has = (slot: string) => [...m.values()].includes(slot);
     const set = (e: SlideElement | undefined, slot: string) => { if (e && !m.has(e.id) && !has(slot)) m.set(e.id, slot); };
-    switch (slide.type) {
+    switch (isTextLike(slide) ? "text" : slide.type) {
         case "title": {
             const order = ["title", "subtitle", "presenterLabel", "presenter", "department"];
             reading(texts).forEach((e, i) => order[i] && set(e, order[i]));
@@ -352,6 +371,7 @@ export function layoutVariants(slide: Slide): LayoutVariant[] {
         case "title": return v("title", "titleCentered", "titleSplit");
         case "section": return v("section", "sectionCentered", "sectionBand");
         case "text": return v("text", "textCard", "textTitleLeft");
+        case "custom": return isTextLike(slide) ? v("text", "textCard", "textTitleLeft") : [];
         case "chartTable": {
             const m = slotMap(slide);
             const kpi = [...m.values()].includes("kpi");

@@ -40,7 +40,7 @@ assert.deepEqual(feedChart.kind === "chart" && feedChart.series[0].values.slice(
 const perf = G.annualPerformance(annual, theme);
 const perfTable = perf[0].elements.find((e) => e.kind === "table")!;
 assert.equal(perfTable.kind === "table" && perfTable.rows[1][0], "January");
-assert.equal(perfTable.kind === "table" && perfTable.rows[1][5], "100.0", "feed tons with one decimal");
+assert.equal(perfTable.kind === "table" && perfTable.rows[1][5], "100.00", "feed tons with two decimals (bags x 50 / 1000)");
 
 const fcr = G.fcrByMonth(annual, theme);
 assert.ok(fcr.elements.some((e) => e.kind === "chart" && e.chartType === "line"));
@@ -60,10 +60,10 @@ const active = { items: [
 ] };
 const running = G.runningStock(active, theme);
 const runTable = running[0].elements.find((e) => e.kind === "table")!;
-assert.deepEqual(runTable.kind === "table" && runTable.rows[1], ["MAIMUNA POULTRY", "1200", "1", "186.00", "29/11/2026"]);
-assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle: farmer cells covered");
-assert.deepEqual(runTable.kind === "table" && runTable.merges, [{ r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 3, rowSpan: 2, colSpan: 1 }, { r: 1, c: 4, rowSpan: 2, colSpan: 1 }],
-    "farmer name, main stock and last update merged over the farmer's cycles");
+assert.deepEqual(runTable.kind === "table" && runTable.rows[1], ["MAIMUNA POULTRY", "1200", "1", "186.00"]);
+assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", ""], "same farmer's next cycle: farmer cells covered");
+assert.deepEqual(runTable.kind === "table" && runTable.merges, [{ r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 3, rowSpan: 2, colSpan: 1 }],
+    "farmer name and main stock merged over the farmer's cycles (no last-update column)");
 
 // invalid dates and non-finite numbers render as blanks, never "Invalid Date"/"NaN"
 const badRun = G.runningStock({ items: [{ farmerId: "z", farmerName: "Z", doc: 10, age: 2, farmerMainStock: Number.NaN, mainStockUpdatedAt: "garbage" }] }, theme)[0].elements.find((e) => e.kind === "table")!;
@@ -185,7 +185,7 @@ assert.deepEqual(built.slides.map((s) => s.title), [
     "Monthly Presentation", "Contents", "Doc Placement November - 2026", "Working Area", "Area Wise Other Company Capacity",
     "Monthly Target and Achievement", "Area Wise Volume This Month", "My Area-Based Farmer No & Capacity", "This Year Month Wise Doc Placement",
     "Doc and Feed Stock and Running Doc Input In This Month", "Empty Farmer List", "Total Farm List and Equipment", "Own Farms Equipment",
-    "Broiler Customer List", "Broiler Contract Farming Other Companies Policy", "Month Wise Daily Avg. Farm Visit",
+    "Broiler Customer List", "Regular Customers", "Broiler Contract Farming Other Companies Policy", "Month Wise Daily Avg. Farm Visit",
     "Analysis of Production Record", "This Month Production Record", "Jan To Dec Broiler Performance", "Other Company Production Record In This Month",
     "Monthly Feed Sale (Ton)", "Faced with problems from Jan To Dec - 2026", "Jan – Dec Addition Farm List", "Jan – Dec Cancelation Farm List",
     "Yearly FCR record", "My Area Yearly Price Summary", "Problems and Winter Management", "Winter Management: Key to Success for Local Broiler Farms", "Brooding Management Is Everything in Winter", "Problems & Solution",
@@ -243,10 +243,10 @@ assert.deepEqual(chartOf(fno)!.series[0].values, [3, 1, 5], "counts per area, to
 assert.deepEqual(chartOf(fno)!.series[1].values, [null, null, null]);
 assert.deepEqual(chartOf(byTitle(noLoc, "My Area-Based Farmer No & Capacity"))!.categories, ["Area 1", "Area 2", "Total"]);
 
-// equipment table: farm names + locations prefilled, active farmers first, by name
+// equipment table: farms with a running cycle only (no empty farms), names + locations prefilled, by name
 const eq = tableOf(byTitle(rich, "Total Farm List and Equipment"))!;
 assert.deepEqual(eq.rows[0], ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"]);
-assert.deepEqual(eq.rows.slice(1).map((r) => r[0]), ["ALPHA FARM", "BETA FARM", "DELTA FARM", "GAMMA FARM", "ZED POULTRY"]);
+assert.deepEqual(eq.rows.slice(1).map((r) => r[0]), ["ALPHA FARM", "BETA FARM", "DELTA FARM"], "only farms with an active cycle");
 assert.deepEqual(eq.rows[1], ["ALPHA FARM", "", "bhaluka", "", "", ""]);
 assert.equal(byTitle(rich, "Total Farm List and Equipment").source, "farmList");
 assert.deepEqual(tableOf(byTitle(rich, "Own Farms Equipment"))!.rows, [["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"], ["", "", "", "", "", ""]]);

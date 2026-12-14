@@ -17,6 +17,7 @@ export type AiResult = {
     items: ReviewItem[];
     apply: (selected: ReviewItem[]) => void;
     discard?: () => void;              // nothing applied (Discard, nothing ticked, sheet closed): e.g. delete a generated file
+    empty?: string;                    // said when there are no items (default: "AI had nothing to suggest here")
     // voice: what was heard; `restructure` turns an edited transcript into new items (one more text use).
     transcript?: { text: string; restructure: (text: string) => Promise<ReviewItem[] | null> };
 };
@@ -88,7 +89,7 @@ export function useAiFlow(screen: Orientation = "landscape") {
             if (!r || (r.items.length === 0 && !r.transcript)) {
                 r?.discard?.();
                 setStage(null);
-                toast("AI had nothing to suggest here. Try another action.");
+                toast(r?.empty ?? "AI had nothing to suggest here. Try another action.");
                 return;
             }
             setRes(r);

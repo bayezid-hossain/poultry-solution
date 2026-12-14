@@ -11,7 +11,7 @@ import { tableSlides, textSlide } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { roundIconLines, shapeName } from "../lib/presentation/pptx-anim";
-import { getTheme, listThemes, restyleDeck, roleColor } from "../lib/presentation/themes";
+import { getTheme, listThemes, restyleDeck, roleColor, washRole } from "../lib/presentation/themes";
 import { applyVoiceRows, bulletLines, imageToTable, isPairsTable, voiceHeaders, voiceRowsForTable, voiceText, voiceTextBox } from "../lib/presentation/voice-apply";
 import { BANGLA_INFOGRAPHIC, LONG_INFOGRAPHIC, SAMPLE_INFOGRAPHICS } from "./infographic-samples";
 
@@ -108,7 +108,9 @@ for (const t of listThemes()) {
     assert.equal(sorted[0].kind, "image");
     assert.deepEqual([sorted[0].x, sorted[0].y, sorted[0].w, sorted[0].h], [0, 0, SLIDE_W, SLIDE_H]);
     assert.ok((sorted[0] as ImageElement).crop.t > 0, "square photo cropped to 16:9");
-    assert.equal(sorted[1].style.roles?.fill, "background@D0");
+    // the lightest wash that keeps the text readable over a mid-tone photo (was a fixed D0, which hid the photo)
+    assert.equal(sorted[1].style.roles?.fill, washRole(theme, "background", [theme.bodyColor, theme.titleColor]));
+    assert.ok(parseInt(sorted[1].style.fill!.slice(7, 9), 16) < 0xd0);
     // theme switch: every role follows
     const dark = restyleDeck(deckOf([infographicSlide(SAMPLE_INFOGRAPHICS[0], theme)]), "dark");
     const dt = getTheme("dark");

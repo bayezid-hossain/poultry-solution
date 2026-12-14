@@ -8,7 +8,8 @@ import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
 import type { ChartSeries, TextRun } from "@/lib/presentation/model";
 import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, Trash2, Underline, Ungroup } from "lucide-react-native";
+import { contrastRatio, dominantColor, editorBackground } from "@/lib/presentation/themes";
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Check, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, Trash2, Underline, Ungroup } from "lucide-react-native";
 import { deleteColT, deleteRowT, insertColT, insertRowT, mergeAt, mergeCells, moveColT, moveRowT, normalizeTable, unmergeCell, visibleCells, type Merge, type MergedTable } from "@/lib/presentation/table-merge";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text as RNText, ScrollView, TextInput, View } from "react-native";
@@ -128,9 +129,10 @@ export type TextBase = { bold: boolean; italic: boolean; color: string };
 // applyTextEdit so the formatting follows the text. B / I / U / colour / Clear act on the selection; with no
 // selection, on the word around the caret, or (caret between words) on what is typed next.
 // `base`: the element's own bold / italic / colour, shown where a run has no override. `background`: the slide
-// behind the box, so white or light text stays readable.
-export const TextEditModal = memo(function TextEditModal({ open, text: initialText, runs: initialRuns, base, background, swatches, onCancel, onSave }: {
-    open: boolean; text: string; runs?: TextRun[]; base: TextBase; background: string; swatches: string[];
+// behind the box. The typing box uses it when the text reads on it; otherwise it turns dark for light text
+// (`darkBackground`, the theme's title background) or white for dark text, following colour changes as they happen.
+export const TextEditModal = memo(function TextEditModal({ open, text: initialText, runs: initialRuns, base, background, darkBackground, swatches, onCancel, onSave }: {
+    open: boolean; text: string; runs?: TextRun[]; base: TextBase; background: string; darkBackground?: string; swatches: string[];
     onCancel: () => void; onSave: (v: { text: string; runs: TextRun[] | undefined }) => void;
 }) {
     const [runs, setRuns] = useState<TextRun[]>(() => runsOf({ text: initialText, runs: initialRuns }));
@@ -210,6 +212,8 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
         }));
     };
 
+    // what is typed next counts too (a colour picked with the caret in empty space)
+    const inputBg = editorBackground(dominantColor(pending?.patch.c ? [...runs, { t: "x", c: pending.patch.c }] : runs, base.color), background, darkBackground);
     const runFull = (r: TextRun) => ({
         fontWeight: (r.b ?? base.bold) ? ("700" as const) : ("400" as const),
         fontStyle: (r.i ?? base.italic) ? ("italic" as const) : ("normal" as const),
@@ -227,9 +231,15 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
                 <View className="w-px h-7 bg-border mx-1" />
                 {swatches.map((c) => {
                     const current = colour === c.toUpperCase();
+                    // the chosen colour: a blue ring around it and a tick inside, drawn in black or white, whichever reads on it
+                    const tick = contrastRatio("#FFFFFF", c) >= contrastRatio("#111827", c) ? "#FFFFFF" : "#111827";
                     return (
                         <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => setColour(c)}
-                            style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
+                            style={{ width: 34, height: 34, borderRadius: 17, borderWidth: current ? 3 : 0, borderColor: "#3B82F6", alignItems: "center", justifyContent: "center" }}>
+                            <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: c, borderWidth: 1, borderColor: "#9CA3AF", alignItems: "center", justifyContent: "center" }}>
+                                {current ? <Check size={16} color={tick} strokeWidth={3} /> : null}
+                            </View>
+                        </Pressable>
                     );
                 })}
                 <View className="w-px h-7 bg-border mx-1" />
@@ -246,7 +256,7 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
                     autoFocus
                     disableFullscreenUI
                     textAlignVertical="top"
-                    style={{ backgroundColor: background, color: base.color, fontWeight: base.bold ? "700" : "400", fontStyle: base.italic ? "italic" : "normal" }}
+                    style={{ backgroundColor: inputBg, color: base.color, fontWeight: base.bold ? "700" : "400", fontStyle: base.italic ? "italic" : "normal" }}
                     className="flex-1 rounded-xl border border-border p-3 text-base"
                 >
                     {runs.map((r, k) => <RNText key={k} style={runFull(r)}>{r.t}</RNText>)}

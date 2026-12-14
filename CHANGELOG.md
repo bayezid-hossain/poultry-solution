@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Presentations: a Regular Customers slide (buyers on 3 or more sale days this month) right after the Broiler Customer List; decks from earlier months get it next month
+- Presentation editor: Delete slide in the More menu (asks first, one undo step; the last slide can't be deleted)
+
+### Fixed
+- Presentations: Empty Farmer List shows only farms that have been empty for at most 60 days
+- Presentations: Total Farm List and Equipment lists only farms with a running cycle
+- Presentations: Monthly Feed Sale (Ton) keeps tons exact (bags x 50 / 1000, two decimals instead of one) and its table has a year Total column
+- Presentations: My Area Yearly Price Summary is a bar chart (our price next to the average price)
+- Presentations: the running stock slide no longer has the Last Stock Updated column
+- Presentations: month names in titles and text follow the new month in "From last month" and imports, also written as "November, 2026", "Nov 2026", without a year ("Doc Placement October") or misspelt; month-by-month lists and table cells are left alone
+- Presentations: background pictures from Beautify and AI infographics are visible now (the colour wash over them was almost opaque); the wash stays strong only behind the text and fades out beside it, in the app and in PowerPoint
+- Presentation editor: the text box turns dark while typing white or light text (and white for dark text), and the chosen colour shows a tick
+- Presentations: Beautify visibly changes text slides (a Card layout when the AI picks none, numbered lists become bullets, long texts up to 600 characters can be rewritten, imported text slides get the text layouts) and says "already looks good" instead of showing an unchanged preview
+
 ## [v1.0.66] - 2026-12-14
 
 ### Added

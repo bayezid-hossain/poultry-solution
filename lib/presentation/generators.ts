@@ -56,14 +56,18 @@ export function targetVsAchievement(p: { placed: number; target: number }, theme
 
 // Feed sold = feed delivered to the officer's farmers (stock RESTOCK logs) when the server sends it; older servers:
 // feed the farms consumed (annual report), as before.
+// Tons = bags x 50 kg / 1000, kept to 2 decimals (one bag is 0.05 ton, so nothing is lost). The linked table has a
+// Total column (the year's tons).
+export const bagsToTons = (bags: number) => round((bags * KG_PER_BAG) / 1000, 2);
 export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationExtras, "feedSalesByMonth">): Slide {
     const tons = extras
         ? MONTHS_SHORT.map((_, i) => {
-            const t = extras.feedSalesByMonth.filter((r) => r.month === i + 1).reduce((n, r) => n + r.tons, 0);
-            return t > 0 ? round(t, 1) : null;
+            // from the bags when the server sends them (the server's tons are the same number, rounded)
+            const t = extras.feedSalesByMonth.filter((r) => r.month === i + 1).reduce((n, r) => n + (r.bags > 0 ? (r.bags * KG_PER_BAG) / 1000 : r.tons), 0);
+            return t > 0 ? round(t, 2) : null;
         })
-        : byMonth(a, (r) => round((r.feedConsumption * KG_PER_BAG) / 1000, 1));
-    return chartTableSlide({ title: "Monthly Feed Sale (Ton)", chartType: "bar", categories: MONTHS_SHORT, series: [{ name: "Ton", values: tons }], source: "feedByMonth" }, theme);
+        : byMonth(a, (r) => bagsToTons(r.feedConsumption));
+    return chartTableSlide({ title: "Monthly Feed Sale (Ton)", chartType: "bar", categories: MONTHS_SHORT, series: [{ name: "Ton", values: tons }], source: "feedByMonth", tableTotal: true }, theme);
 }
 
 export function fcrByMonth(a: Annual, theme: Theme): Slide {
@@ -76,7 +80,7 @@ export function priceSummary(a: Annual, policies: { effectiveFrom: string | Date
         const p = policies.filter((x) => new Date(x.effectiveFrom) <= endOfMonth).sort((x, y) => +new Date(y.effectiveFrom) - +new Date(x.effectiveFrom))[0];
         return p ? Number(p.baseSellPrice) : null;
     });
-    return chartTableSlide({ title: "My Area Yearly Price Summary", chartType: "line", categories: MONTHS_SHORT, series: [{ name: "Our Price", values: ours }, { name: "Avg Price", values: byMonth(a, (r) => round(r.averagePrice)) }], source: "priceSummary" }, theme);
+    return chartTableSlide({ title: "My Area Yearly Price Summary", chartType: "bar", categories: MONTHS_SHORT, series: [{ name: "Our Price", values: ours }, { name: "Avg Price", values: byMonth(a, (r) => round(r.averagePrice)) }], source: "priceSummary" }, theme);
 }
 
 export function annualPerformance(a: Annual, theme: Theme): Slide[] {
@@ -84,7 +88,7 @@ export function annualPerformance(a: Annual, theme: Theme): Slide[] {
     const rows = [["Month", "Chicks In", "Chicks Sold", "Age (days)", "Bird Weight", "Feed (Ton)", "Survival %", "EPI", "FCR", "Price"]];
     for (const r of [...a.monthlyData].sort((x, y) => x.monthNumber - y.monthNumber)) {
         if (!r.chicksIn && !r.chicksSold) continue;
-        rows.push([names[r.monthNumber] ?? "", fmt(r.chicksIn), fmt(r.chicksSold), fmt(r.averageAge, 2), fmt(r.totalBirdWeight, 0), fmt((r.feedConsumption * KG_PER_BAG) / 1000, 1), fmt(r.survivalRate, 2), fmt(r.epi, 0), fmt(r.fcr, 2), fmt(r.averagePrice, 2)]);
+        rows.push([names[r.monthNumber] ?? "", fmt(r.chicksIn), fmt(r.chicksSold), fmt(r.averageAge, 2), fmt(r.totalBirdWeight, 0), fmt(bagsToTons(r.feedConsumption), 2), fmt(r.survivalRate, 2), fmt(r.epi, 0), fmt(r.fcr, 2), fmt(r.averagePrice, 2)]);
     }
     return tableSlides({ title: "Jan To Dec Broiler Performance", rows, headerRow: true, rowsPerSlide: 13, source: "annualPerformance" }, theme);
 }
@@ -96,19 +100,20 @@ export function productionRecord(rows: { farmerName: string; doc: number; surviv
 
 type Active = { items: { farmerId: string; farmerName: string; farmerLocation?: string | null; doc: number; age: number; farmerMainStock?: number | null; mainStockUpdatedAt?: string | Date | null }[] };
 // One row per running cycle, sorted by farmer then age. A farmer with several cycles has the farmer-level cells
-// (name, main stock, last stock update) merged down over their cycle rows, as in the officers' own reports.
+// (name, main stock) merged down over their cycle rows, as in the officers' own reports. No "last stock update"
+// column (officers asked for it to go).
 export function runningStock(active: Active, theme: Theme): Slide[] {
     const sorted = [...active.items].sort((a, b) => a.farmerName.localeCompare(b.farmerName) || a.age - b.age);
-    const rows = [["Farmer", "DOC", "Age", "Main Stock (bags)", "Last Stock Updated"]];
+    const rows = [["Farmer", "DOC", "Age", "Main Stock (bags)"]];
     const merges: TableMerge[] = [];
     let start = 1;
     sorted.forEach((c, i) => {
         const first = i === 0 || sorted[i - 1].farmerId !== c.farmerId;
         if (first) start = rows.length;
-        rows.push([first ? c.farmerName : "", fmt(c.doc), fmt(c.age), first ? fmt(Number(c.farmerMainStock ?? 0), 2) : "", first ? ddmmyyyy(c.mainStockUpdatedAt) : ""]);
+        rows.push([first ? c.farmerName : "", fmt(c.doc), fmt(c.age), first ? fmt(Number(c.farmerMainStock ?? 0), 2) : ""]);
         const last = i === sorted.length - 1 || sorted[i + 1].farmerId !== c.farmerId;
         const span = rows.length - start;
-        if (last && span > 1) for (const col of [0, 3, 4]) merges.push({ r: start, c: col, rowSpan: span, colSpan: 1 });
+        if (last && span > 1) for (const col of [0, 3]) merges.push({ r: start, c: col, rowSpan: span, colSpan: 1 });
     });
     return tableSlides({ title: "Doc and Feed Stock and Running Doc Input In This Month", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock", merges }, theme);
 }
@@ -120,12 +125,17 @@ const tonsOfBags = (bags: unknown) => {
     const n = Number(bags);
     return bags == null || bags === "" || !Number.isFinite(n) ? null : (n * KG_PER_BAG) / 1000;
 };
-// Farms with no running cycle. With the extra report data: capacity, when the last cycle ended, feed left and days
-// empty, longest empty first. Older servers: the same columns from the farmer list (feed left from main stock).
+// Farms empty longer than this are not listed (officers want the farms that only just finished a cycle).
+export const EMPTY_FARM_MAX_DAYS = 60;
+// Inactive farms (no running cycle) that have been empty at most EMPTY_FARM_MAX_DAYS days: since their last cycle
+// ended, or since they were registered when they never had one (the server counts daysEmpty that way). With the
+// extra report data: capacity, when the last cycle ended, feed left and days empty, longest empty first. The server
+// sends every empty farm; the 60-day cut is made here so older servers get it too. Older servers without the extra
+// data: the farmer list cannot tell how long a farm has been empty, so every farm without a running cycle is listed.
 export function emptyFarmers(f: Farmers, theme: Theme, extras?: Pick<PresentationExtras, "emptyFarmers" | "farmCapacity">): Slide[] {
     let body: string[][];
     if (extras) {
-        const list = [...extras.emptyFarmers].sort((a, b) => (b.daysEmpty ?? -1) - (a.daysEmpty ?? -1) || a.name.localeCompare(b.name));
+        const list = extras.emptyFarmers.filter((x) => x.daysEmpty != null && x.daysEmpty <= EMPTY_FARM_MAX_DAYS).sort((a, b) => (b.daysEmpty ?? -1) - (a.daysEmpty ?? -1) || a.name.localeCompare(b.name));
         body = list.map((x, i) => [String(i + 1), x.name, fmt(x.capacity || null), realLocation(x.location) || "-", ddmmyyyy(x.lastCycleEnd), fmt(x.feedLeftTons, 2), x.daysEmpty == null ? "" : String(Math.round(x.daysEmpty))]);
     } else {
         const empty = f.items.filter((x) => x.activeCyclesCount === 0).sort((a, b) => a.name.localeCompare(b.name));
@@ -170,11 +180,11 @@ export function farmerCapacity(f: Farmers, theme: Theme, extras?: Pick<Presentat
 }
 
 export const EQUIPMENT_HEAD = ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"];
-// Every farm (running first), Quantity = its capacity. Fan, sprinkler and generator are typed by the officer
-// (kept by farm name when the slide is regenerated, see templates.ts keepTypedCells).
+// Farms with a running cycle only, by name, Quantity = its capacity. Fan, sprinkler and generator are typed by the
+// officer (kept by farm name when the slide is regenerated, see templates.ts keepTypedCells).
 export function farmList(f: Farmers, theme: Theme, extras?: Pick<PresentationExtras, "farmCapacity">): Slide[] {
     const cap = capacityMap(extras);
-    const farms = [...f.items].sort((a, b) => Number(b.activeCyclesCount > 0) - Number(a.activeCyclesCount > 0) || a.name.localeCompare(b.name));
+    const farms = f.items.filter((x) => x.activeCyclesCount > 0).sort((a, b) => a.name.localeCompare(b.name));
     const rows = farms.length ? farms.map((x) => [x.name, fmt(cap.get(x.id) || null), (x.location ?? "").trim().replace(/\s+/g, " "), "", "", ""]) : [EQUIPMENT_HEAD.map(() => "")];
     return tableSlides({ title: "Total Farm List and Equipment", rows: [EQUIPMENT_HEAD, ...rows], headerRow: true, source: "farmList" }, theme);
 }
@@ -256,6 +266,19 @@ export function customers(theme: Theme, extras?: Pick<PresentationExtras, "custo
         ? list.map((c) => [c.party, fmt(Math.round(c.perDay)), realLocation(c.location), "", c.saleDays >= 3 ? "regular" : ""])
         : Array.from({ length: 3 }, () => CUSTOMER_HEAD.map(() => ""));
     return tableSlides({ title: "Broiler Customer List", rows: [CUSTOMER_HEAD, ...rows], headerRow: true, source: "customers" }, theme);
+}
+
+export const REGULAR_CUSTOMER_DAYS = 3;
+export const REGULAR_CUSTOMER_HEAD = ["Customer Name", "Sale Days", "Total Birds", "Quantity/Pcs/Day", "Location", "Mobile"];
+// Regular customers: parties who bought on at least REGULAR_CUSTOMER_DAYS days in the deck month, most sale days
+// first. Its own slide, after the customer list. Location (when missing) and Mobile are typed by the officer.
+export function regularCustomers(theme: Theme, extras?: Pick<PresentationExtras, "customers">): Slide[] {
+    const list = (extras?.customers ?? []).filter((c) => c.saleDays >= REGULAR_CUSTOMER_DAYS)
+        .sort((a, b) => b.saleDays - a.saleDays || b.birds - a.birds || a.party.localeCompare(b.party));
+    const rows = list.length
+        ? list.map((c) => [c.party, String(c.saleDays), fmt(Math.round(c.birds)), fmt(Math.round(c.perDay)), realLocation(c.location), ""])
+        : Array.from({ length: 3 }, () => REGULAR_CUSTOMER_HEAD.map(() => ""));
+    return tableSlides({ title: "Regular Customers", rows: [REGULAR_CUSTOMER_HEAD, ...rows], headerRow: true, source: "regularCustomers" }, theme);
 }
 
 export function areaVolume(placements: { farmers: { farmerId: string; totalDoc: number }[] }, f: Farmers, p: { placed: number; target: number }, theme: Theme): Slide {

@@ -2,7 +2,8 @@ import type { PresentationExtras } from "./extras";
 import * as G from "./generators";
 import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
 import { monthLabel, newDeck, newId, withNewIds, type Deck, type Slide, type TableElement, type TextElement } from "./model";
-import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
+import { monthEdits } from "./month-label";
+import { applyTextEdit, compactRuns, replaceInRuns, runsOf } from "./rich-text";
 import { seasonContent } from "./season-content";
 import { effectiveTargets } from "./targets";
 import { getTheme, type Theme } from "./themes";
@@ -113,6 +114,7 @@ function autoSlides(month: string, auto: AutoData, targets: Record<string, numbe
         farmerCapacity: [G.farmerCapacity(auto.farmers, theme, auto.extras)],
         farmList: G.farmList(auto.farmers, theme, auto.extras),
         customers: G.customers(theme, auto.extras),
+        regularCustomers: G.regularCustomers(theme, auto.extras),
         farmVisit: [G.farmVisit(month, theme, auto.extras)],
         problemsByMonth: [G.problemsByMonth(month, theme, auto.extras)],
         additions: G.additions(auto.farmers, month, theme, auto.extras),
@@ -183,7 +185,7 @@ function assemble(month: string, officerName: string, department: string, theme:
         ...a.farmerCapacity,
         ...a.docByMonth, ...a.runningStock, ...a.emptyFarmers,
         ...a.farmList, ...manual.ownEquipment(theme),
-        ...a.customers, ...manual.companyPolicy(theme, auto, month),
+        ...a.customers, ...a.regularCustomers, ...manual.companyPolicy(theme, auto, month),
         ...a.farmVisit,
         sectionSlide({ title: "Analysis of Production Record" }, theme),
         ...a.productionRecord, ...a.annualPerformance, ...manual.otherProduction(theme),
@@ -213,6 +215,7 @@ export function buildDeck(p: { month: string; officerName: string; department: s
 const TYPED_COLUMNS: Record<string, string[]> = {
     farmList: ["Quantity", "Fan", "Sprinkler/Shower", "Generator"],
     customers: ["Quantity/Pcs/Day", "Location", "Mobile", "Remark"],
+    regularCustomers: ["Location", "Mobile"],
 };
 const keyOfName = (v: string | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 export function keepTypedCells(source: string, old: Slide[], fresh: Slide[]): Slide[] {
@@ -267,49 +270,53 @@ export function refreshSource(deck: Deck, source: string, auto: AutoData): Deck 
     return { ...deck, slides, updatedAt: new Date().toISOString() };
 }
 
-// New month from an existing deck: automatic slides are regenerated in place (same order),
-// manual slides (no `source`) are copied with new ids and last month's label ("November - 2026")
-// replaced by the new one; the title slide is copied the same way so the officer's edits survive.
-// `p.targets` holds only what was typed now; it is merged over prev.targets.
+// Automatic slides added to the template later: a deck made before one of them gets it right after the slides of
+// the source it follows (once), so "From last month" and imports pick it up.
+const ADDED_AFTER: Record<string, string> = { regularCustomers: "customers" };
+
+// New month from an existing deck: automatic slides are regenerated in place (same order), manual slides (no
+// `source`) are copied with new ids and their month words moved to the new month (month-label.ts: "Targets November
+// - 2026", "Doc Placement October", "Targets December, 2026", "Jan To Dec - 2026" ...; titles and text boxes only,
+// never table cells); the title slide is copied the same way (its presenter and department lines untouched) so the
+// officer's edits survive. `p.targets` holds only what was typed now; it is merged over prev.targets.
 export function carryOver(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(prev.themeId);
     // Earlier months' targets come from the previous deck; a target typed now wins.
     const targets = { ...(prev.targets ?? {}), ...p.targets };
     const fresh = autoSlides(p.month, p.auto, targets, theme);
-    const oldLabel = monthLabel(prev.month), newLabel = monthLabel(p.month);
-    // Replacements in order. Year-wide labels ("Jan To Dec - 2026", "January To December - 2026") move to the new
-    // year first, so the month relabel cannot turn "December - 2026" inside them into the new month. Then last
-    // month's label, then "<Season> Management" (section, contents item, photos slide) follows the new season.
-    const oldYear = prev.month.slice(0, 4), newYear = p.month.slice(0, 4);
+    // "<Season> Management" (section, contents item, photos slide) follows the new season.
     const oldSeason = seasonOf(prev.month), newSeason = seasonOf(p.month);
-    const pairs: [string, string][] = [
-        ...(oldYear !== newYear ? [[`To Dec - ${oldYear}`, `To Dec - ${newYear}`], [`To December - ${oldYear}`, `To December - ${newYear}`]] as [string, string][] : []),
-        ...(oldLabel && oldLabel !== newLabel ? [[oldLabel, newLabel]] as [string, string][] : []),
-        ...(oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] as [string, string][] : []),
-    ];
-    const relabel = (t: string) => pairs.reduce((acc, [a, b]) => acc.split(a).join(b), t);
+    const pairs: [string, string][] = oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] : [];
+    const relabel = (t: string) => {
+        const edits = monthEdits(t, prev.month, p.month);
+        const moved = [...edits].reverse().reduce((acc, e) => acc.slice(0, e.start) + e.text + acc.slice(e.end), t);
+        return pairs.reduce((acc, [a, b]) => acc.split(a).join(b), moved);
+    };
     // Formatted text keeps its formatting: each replacement takes the style of the first character it replaces.
-    const relabelText = (e: TextElement, onlyExact: boolean): TextElement => {
-        if (onlyExact) return e.text === oldLabel ? { ...e, ...setPlainText(e, newLabel) } : e;
+    const relabelText = (e: TextElement): TextElement => {
         const text = relabel(e.text);
         if (text === e.text) return e;
         if (!e.runs) return { ...e, text };
-        const runs = pairs.reduce((acc, [a, b]) => replaceInRuns(acc, a, b), runsOf(e));
+        let runs = runsOf(e), cur = e.text;
+        for (const ed of [...monthEdits(e.text, prev.month, p.month)].reverse()) {
+            cur = cur.slice(0, ed.start) + ed.text + cur.slice(ed.end);
+            runs = applyTextEdit(runs, cur);
+        }
+        runs = pairs.reduce((acc, [a, b]) => replaceInRuns(acc, a, b), runs);
         return { ...e, text, runs: compactRuns(runs) };
     };
-    const copy = (s: Slide, onlyExact: boolean): Slide => ({
+    const KEEP_ON_TITLE = new Set(["presenter", "presenterLabel", "department"]);
+    const copy = (s: Slide): Slide => ({
         ...s,
         id: newId(),
-        title: onlyExact || s.title == null ? s.title : relabel(s.title),
-        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" ? e : relabelText(e, onlyExact)))),
+        title: s.title == null ? s.title : relabel(s.title),
+        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" || (s.type === "title" && e.slot && KEEP_ON_TITLE.has(e.slot)) ? e : relabelText(e)))),
     });
     const used = new Set<string>();
+    const has = new Set(prev.slides.map((s) => s.source).filter(Boolean));
     const slides: Slide[] = [];
     for (const s of prev.slides) {
-        if (s.type === "title") {
-            // Only the month line changes; presenter, department and any styling edits stay.
-            slides.push(copy(s, true));
-        } else if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
+        if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
             // Decks built before the seasonal slides had two empty photo cards here (no photo added, only the logo):
             // the season pair takes its place.
             if (!used.has("seasonManagement")) {
@@ -325,9 +332,16 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
                 const set = keepTypedCells(src, prev.slides.filter((x) => x.source === src), fresh[src]);
                 slides.push(...set.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
                 used.add(s.source);
+                // a newer automatic slide that belongs after this one, missing from the old deck
+                for (const [added, after] of Object.entries(ADDED_AFTER)) {
+                    if (after === src && !has.has(added) && !used.has(added) && fresh[added]) {
+                        slides.push(...fresh[added]);
+                        used.add(added);
+                    }
+                }
             }
         } else {
-            slides.push(copy(s, false));
+            slides.push(copy(s));
         }
     }
     const d = newDeck({ month: p.month, officerName: prev.officerName, themeId: prev.themeId });

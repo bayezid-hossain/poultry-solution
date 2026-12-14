@@ -6,8 +6,20 @@ import { themed, type Theme } from "./themes";
 const ROW_H = 38;
 const GAP = 20;
 
-export function chartTableRows(chart: Pick<ChartElement, "categories" | "series">): string[][] {
-    return [["", ...chart.categories], ...chart.series.map((s) => [s.name, ...chart.categories.map((_, i) => (s.values[i] == null ? "" : String(s.values[i])))])];
+export const TOTAL_HEADER = "Total";
+// A series' total for the table: the sum of its values, to 2 decimals; "" when it has none.
+const seriesTotal = (values: (number | null)[], n: number) => {
+    const v = values.slice(0, n).filter((x): x is number => x != null && Number.isFinite(x));
+    return v.length ? String(Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100) : "";
+};
+
+// The table rows of a chart; with `tableTotal`, a last "Total" column.
+export function chartTableRows(chart: Pick<ChartElement, "categories" | "series" | "tableTotal">): string[][] {
+    const total = !!chart.tableTotal;
+    return [
+        ["", ...chart.categories, ...(total ? [TOTAL_HEADER] : [])],
+        ...chart.series.map((s) => [s.name, ...chart.categories.map((_, i) => (s.values[i] == null ? "" : String(s.values[i]))), ...(total ? [seriesTotal(s.values, chart.categories.length)] : [])]),
+    ];
 }
 
 export function linkedTable(slide: Slide, chartId: string): TableElement | undefined {
@@ -18,7 +30,8 @@ const fitHeight = (t: TableElement, rows: number) => Math.max(t.h, Math.min(SLID
 
 // Saves new chart data and rewrites every table linked to that chart.
 export function applyChartData(slide: Slide, chartId: string, data: { categories: string[]; series: ChartSeries[] }): Slide {
-    const rows = chartTableRows(data);
+    const chart = slide.elements.find((e): e is ChartElement => e.id === chartId && e.kind === "chart");
+    const rows = chartTableRows({ ...data, tableTotal: chart?.tableTotal });
     return {
         ...slide,
         elements: slide.elements.map((e) => {
@@ -76,7 +89,9 @@ export function cellNumber(cell: string): number | null {
 // Null when the table has no numbers at all.
 export function tableChartData(t: Pick<TableElement, "rows">): { categories: string[]; series: ChartSeries[] } | null {
     if (t.rows.length < 2) return null;
-    const width = Math.max(...t.rows.map((r) => r.length));
+    let width = Math.max(...t.rows.map((r) => r.length));
+    // a "Total" column (chartTableRows with tableTotal) is not a category
+    if (width > 2 && (t.rows[0][width - 1] ?? "").trim().toLowerCase() === TOTAL_HEADER.toLowerCase()) width--;
     const categories = Array.from({ length: width - 1 }, (_, i) => (t.rows[0][i + 1] ?? "").trim());
     const series = t.rows.slice(1)
         .map((r, i) => ({ name: (r[0] ?? "").trim() || `Series ${i + 1}`, values: categories.map((_, j) => cellNumber(r[j + 1] ?? "")) }))

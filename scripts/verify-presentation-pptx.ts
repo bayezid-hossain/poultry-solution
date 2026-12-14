@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { applyInsights } from "../lib/presentation/ai-apply";
-import { beautifySlide } from "../lib/presentation/beautify";
+import { beautifySlide, withBackground } from "../lib/presentation/beautify";
 import type { PresentationExtras } from "../lib/presentation/extras";
 import { infographicSlide } from "../lib/presentation/infographic-layouts";
 import { tableSlides, textSlide } from "../lib/presentation/layouts";
@@ -94,7 +94,15 @@ const deck = buildDeck({
     deck.slides.splice(di + 3, 0, pretty);
     console.log("beautified slide on slide", di + 4, pretty.layoutId);
 
-    const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
+    // a title slide with a background picture (Beautify "Add a background picture"): picture first, the wash bands
+    // over it (strong behind the text, light on the right), the text on top
+    const photoJpg = readFileSync("assets/feature graphic.jpeg").toString("base64");
+    const withBg = withBackground(deck.slides[0], { uri: "file:///bg.jpg", naturalW: 1024, naturalH: 500 }, getTheme("newhope"));
+    const bgId = withBg.elements.find((e) => e.slot === "background")!.id;
+    deck.slides.splice(di + 4, 0, withBg);
+    console.log("background picture on slide", di + 5);
+
+    const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}`, [bgId]: `data:image/jpeg;base64,${photoJpg}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);
     mkdirSync("tmp", { recursive: true });
     writeFileSync("tmp/sample.pptx", Buffer.from(b64, "base64"));

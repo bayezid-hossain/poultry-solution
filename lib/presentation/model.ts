@@ -50,7 +50,8 @@ export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: 
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
-export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
+// tableTotal: a table linked to the chart gets a "Total" column (each series' sum); the chart itself has no total.
+export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[]; tableTotal?: boolean };
 // shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
 export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
@@ -112,6 +113,10 @@ export function addSlide(deck: Deck, slide: Slide, index = deck.slides.length): 
 export function removeSlide(deck: Deck, slideId: string): Deck {
     return touch({ ...deck, slides: deck.slides.filter((s) => s.id !== slideId) });
 }
+
+// The slide the editor shows after deleting slide `index` of `count`: the one that took its place (the next slide),
+// or the new last slide when the last one was deleted.
+export const indexAfterDelete = (index: number, count: number) => Math.max(0, Math.min(index, count - 2));
 
 export function moveSlide(deck: Deck, from: number, to: number): Deck {
     const slides = [...deck.slides];

@@ -286,7 +286,7 @@ const overlap = (a: SlideElement, b: SlideElement) => a.x < b.x + b.w - 0.5 && b
     const sec = withBackground(sectionSlide({ title: "Target and Work Plan" }, theme), { uri: "file:///bg.jpg", naturalW: 1024, naturalH: 1024 }, theme);
     const bg = sec.elements.find((e) => e.slot === "background")!, wash = sec.elements.find((e) => e.slot === "wash")!;
     assert.ok(bg.kind === "image" && bg.w === SLIDE_W && bg.h === SLIDE_H && bg.crop.t > 0, "cover crop");
-    assert.ok(bg.z < wash.z && wash.z < Math.min(...sec.elements.filter((e) => e !== bg && e !== wash).map((e) => e.z)));
+    assert.ok(bg.z < wash.z && wash.z < Math.min(...sec.elements.filter((e) => e !== bg && e.slot !== "wash").map((e) => e.z)));
     assert.equal(withBackground(sec, { uri: "file:///b2.jpg", naturalW: 1, naturalH: 1 }, theme).elements.filter((e) => e.slot === "background").length, 1, "replaced, not stacked");
 }
 

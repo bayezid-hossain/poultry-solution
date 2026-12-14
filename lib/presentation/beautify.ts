@@ -6,15 +6,18 @@
 import { coverCrop } from "./images";
 import { iconElement, isIconName } from "./infographic-layouts";
 import { HEADER_TITLE, LOGO_URI } from "./layouts";
-import { applyLayout, currentLayout, fitFontSize, layoutVariants } from "./layout-variants";
+import { applyLayout, currentLayout, fitFontSize, isTextLike, layoutVariants } from "./layout-variants";
 import { newId, SLIDE_H, SLIDE_W, slideBackground, type ChartElement, type ChartType, type ImageElement, type Rect, type ShapeElement, type Slide, type SlideElement, type SlideType, type TextElement } from "./model";
 import { runsOf, setPlainText, styleRange } from "./rich-text";
-import { contrastRatio, roleColor, themed, type ColorRole, type Theme } from "./themes";
+import { contrastRatio, roleColor, themed, washAlpha, type ColorRole, type Theme } from "./themes";
 
 export const GRID = 16;
 const SNAP_TO_FIXED = 8;          // an edge this close to a locked element's edge lines up with it instead of the grid
 const MAX_ACTIONS = 6;
-const TEXT_CAP = 300;
+// Characters of each text the AI sees. A server that says it read more (`textCap` in its answer) lets longer texts be
+// rewritten; older servers read 300.
+export const TEXT_CAP = 600;
+export const OLD_SERVER_TEXT_CAP = 300;
 
 // ---------------------------------------------------------------- payload for the AI
 
@@ -39,7 +42,7 @@ export function beautifyInput(slide: Slide): BeautifyInput {
         const b: BeautifyElement = { id: e.id, kind: e.kind, x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h) };
         if (e.slot) b.role = e.slot.slice(0, 30);
         if (e.locked) b.locked = true;
-        if (e.kind === "text") b.text = e.text.slice(0, TEXT_CAP);
+        if (e.kind === "text") b.text = e.text.slice(0, TEXT_CAP);   // an older server keeps the first 300
         if (e.kind === "table") { b.rows = e.rows.length; b.cols = Math.max(0, ...e.rows.map((r) => r.length)); }
         if (e.kind === "chart") { b.chartType = e.chartType; b.series = e.series.length; b.categories = e.categories.length; }
         if (e.kind === "shape") b.shape = e.shape;
@@ -116,7 +119,7 @@ export function tidySlide(slide: Slide): Slide {
     const pos = new Map<string, Rect>(els.map((e) => [e.id, { x: e.x, y: e.y, w: e.w, h: e.h }]));
     const { top, kids } = families(els);
     const title = headerTitle(slide);
-    const fixed = els.filter(isFixed);
+    const fixed = els.filter((e) => isFixed(e) && !isDeco(e));   // locked wash bands are not alignment guides
 
     // move a family by (dx, dy); its parent may also be resized (w, h)
     const place = (e: SlideElement, r: Rect) => {
@@ -258,12 +261,27 @@ function namesIn(text: string): string[] {
     for (const m of text.matchAll(/[^.!?:\n•]\s+([A-Z][a-z]{2,})/g)) out.add(m[1]);
     return [...out];
 }
-// New wording keeps every number and name of the old one and adds no number of its own (as the server checks).
+// List numbering at the start of a line ("1. ", "2) ") is layout, not a fact: bullets may drop it.
+export const stripListNumbers = (text: string) => text.replace(/^(\s*)\d{1,2}[.)](?=\s)/gm, "$1");
+// "January:" / "Problem:" at the start of a line: a label that a rewrite must keep.
+const labelsIn = (text: string) => [...text.matchAll(/^\s*(?:[•\-*]\s*)?(?:\d{1,2}[.)]\s*)?([^\n:]{2,30}):/gm)].map((m) => m[1].trim().toLowerCase());
+// A bracketed placeholder the AI made up ("(issue)", "[farm name]"): no digit, and a word the old text does not have
+// (as the server checks; "(target 40000)" from "target of 40000" is fine).
+function madeUpBrackets(oldText: string, newText: string): boolean {
+    const lower = oldText.toLowerCase();
+    return [...newText.matchAll(/[([]([^)\]]{1,30})[)\]]/g)].some((m) => !/\d/.test(m[1]) && !oldText.includes(m[0]) && m[1].split(/\s+/).some((w) => w && !lower.includes(w.toLowerCase())));
+}
+// New wording keeps every number, name and line label of the old one, adds no number and no bracketed placeholder of
+// its own (as the server checks). List numbering is not counted.
 export function grounded(oldText: string, newText: string): boolean {
+    if (madeUpBrackets(oldText, newText)) return false;
+    const lower = newText.toLowerCase();
+    if (!labelsIn(oldText).every((l) => lower.includes(l))) return false;
+    oldText = stripListNumbers(oldText);
+    newText = stripListNumbers(newText);
     const was = new Set(numbersIn(oldText)), now = new Set(numbersIn(newText));
     for (const n of was) if (!now.has(n)) return false;
     for (const n of now) if (!was.has(n)) return false;
-    const lower = newText.toLowerCase();
     return namesIn(oldText).every((n) => lower.includes(n.toLowerCase()));
 }
 
@@ -273,7 +291,7 @@ const CHART_TYPES: ChartType[] = ["bar", "line"];
 // The AI's actions, checked against the slide: known types only, existing unlocked elements of the right kind,
 // a listed layout variant, words that are in the text, grounded rewrites, known icons. At most one action of a
 // type per element, one layout, six in all (the server's caps). Everything else is dropped.
-export function sanitizeActions(slide: Slide, raw: unknown): BeautifyAction[] {
+export function sanitizeActions(slide: Slide, raw: unknown, textCap = OLD_SERVER_TEXT_CAP): BeautifyAction[] {
     const list = Array.isArray(raw) ? raw : [];
     const variants = new Set(layoutVariants(slide).map((v) => v.id));
     const title = headerTitle(slide);
@@ -302,12 +320,12 @@ export function sanitizeActions(slide: Slide, raw: unknown): BeautifyAction[] {
         } else if (type === "shorten") {
             const el = textOf(x.elementId);
             const text = str(x.text, 3000);
-            // the AI saw only the first 300 characters: a longer text is not rewritten (its end would be lost)
-            if (el && text && el.text.length <= TEXT_CAP && text.length < el.text.trim().length && grounded(el.text, text)) ok = { type, elementId: el.id, text };
+            // the AI saw only the first `textCap` characters: a longer text is not rewritten (its end would be lost)
+            if (el && text && el.text.length <= textCap && text.length < el.text.trim().length && grounded(el.text, text)) ok = { type, elementId: el.id, text };
         } else if (type === "bullets") {
             const el = textOf(x.elementId);
-            const items = (Array.isArray(x.items) ? x.items : []).map((i) => str(i, 200).replace(/^\s*[•\-*]\s*/, "")).filter(Boolean).slice(0, 6);
-            if (el && el.id !== title?.id && el.text.length <= TEXT_CAP && items.length >= 2 && grounded(el.text, items.join("\n"))) ok = { type, elementId: el.id, items };
+            const items = (Array.isArray(x.items) ? x.items : []).map((i) => str(i, 200).replace(/^\s*(?:[•\-*–]|\d{1,2}[.)])\s*/, "")).filter(Boolean).slice(0, 8);
+            if (el && el.id !== title?.id && el.text.length <= textCap && items.length >= 2 && grounded(el.text, items.join("\n"))) ok = { type, elementId: el.id, items };
         } else if (type === "chartType") {
             const e = typeof x.elementId === "string" ? byId.get(x.elementId) : undefined;
             const ct = x.chartType as ChartType;
@@ -383,12 +401,38 @@ export function applyBeautifyAction(slide: Slide, a: BeautifyAction, theme: Them
     return slide;
 }
 
-// tidy -> checked actions (in a fixed order) -> tidy.
-export function beautifySlide(slide: Slide, rawActions: unknown, theme: Theme): { slide: Slide; actions: BeautifyAction[] } {
+// Moves smaller than this (grid snapping) are not something the officer sees.
+const VISIBLE_MOVE = 12;
+// Does `after` look different from `before`: an element added or removed, moved or resized by VISIBLE_MOVE units or
+// more, or its text, formatting, style or chart type changed.
+export function visiblyChanged(before: Slide, after: Slide): boolean {
+    if (before.layoutId !== after.layoutId || before.elements.length !== after.elements.length) return true;
+    const old = new Map(before.elements.map((e) => [e.id, e]));
+    return after.elements.some((e) => {
+        const o = old.get(e.id);
+        if (!o) return true;
+        if (Math.max(Math.abs(e.x - o.x), Math.abs(e.y - o.y), Math.abs(e.w - o.w), Math.abs(e.h - o.h)) >= VISIBLE_MOVE) return true;
+        const { x: _x, y: _y, w: _w, h: _h, style: s1, ...a } = e as SlideElement & Record<string, unknown>;
+        const { x: _x2, y: _y2, w: _w2, h: _h2, style: s2, ...b } = o as SlideElement & Record<string, unknown>;
+        const { fontSize: f1, ...st1 } = s1, { fontSize: f2, ...st2 } = s2;
+        return JSON.stringify(a) !== JSON.stringify(b) || JSON.stringify(st1) !== JSON.stringify(st2) || Math.abs((f1 ?? 0) - (f2 ?? 0)) >= 2;
+    });
+}
+
+// tidy -> checked actions (in a fixed order) -> tidy. A text slide still in the plain Classic layout that the AI gave
+// no layout gets the Card layout, so Beautify always shows on it. `textCap`: how much of each text the server read
+// (its answer's textCap; older servers 300). `changed`: whether the result looks different at all (the review then
+// says "already looks good" instead of showing two identical slides).
+export function beautifySlide(slide: Slide, rawActions: unknown, theme: Theme, textCap = OLD_SERVER_TEXT_CAP): { slide: Slide; actions: BeautifyAction[]; changed: boolean } {
     const tidy = tidySlide(slide);
-    const actions = sanitizeActions(tidy, rawActions).sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type));
-    const done = actions.reduce((s, a) => applyBeautifyAction(s, a, theme), tidy);
-    return { slide: tidySlide(done), actions };
+    const actions = sanitizeActions(tidy, rawActions, textCap);
+    const variants = layoutVariants(tidy);
+    if (isTextLike(tidy) && !actions.some((a) => a.type === "layout") && currentLayout(tidy)?.id === "text" && variants.some((v) => v.id === "textCard")) {
+        actions.push({ type: "layout", variant: "textCard" });
+    }
+    actions.sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type));
+    const done = tidySlide(actions.reduce((s, a) => applyBeautifyAction(s, a, theme), tidy));
+    return { slide: done, actions, changed: visiblyChanged(slide, done) };
 }
 
 // What changed, in a few words for the review card ("Tidied; layout: Chart left; 2 words emphasised").
@@ -408,16 +452,64 @@ export function describeActions(actions: BeautifyAction[], layoutName: (id: stri
 
 // ---------------------------------------------------------------- background picture
 
-// Title and section slides can get a picture behind everything, under a wash of the title background so the
-// text stays readable (as infographics). A picture added earlier by beautify is replaced.
+// Title and section slides can get a picture behind everything. Its wash (the title background colour) is strong
+// only where the slide's text is and fades out beside it, so the picture shows clearly next to the text: a single
+// full-slide wash strong enough for the text (as before, 78%) left the picture all but invisible. The text area's
+// wash is the lightest that keeps the text readable over a mid-tone photo (themes.ts washAlpha); outside it the
+// wash steps down to WASH_LIGHT. The bands are locked decoration (slot "wash"). A picture added earlier is replaced.
 export const canHaveBackground = (s: Pick<Slide, "type">) => s.type === "title" || s.type === "section";
+const WASH_LIGHT = 0x26;
+const FADE_BANDS = 24, FADE_W = 16;   // small steps read as a smooth fade
+const PT_UNITS = SLIDE_H / 540;
+// Left and right edge of the text actually written in a box (one line per paragraph, ~0.55 em per character).
+function textExtent(e: TextElement): { l: number; r: number } {
+    const size = (e.style.fontSize ?? 18) * PT_UNITS;
+    const longest = Math.max(0, ...e.text.split("\n").map((l) => l.trim().length));
+    const cw = Math.min(e.w, longest * size * 0.55 + 12);
+    const l = e.style.align === "center" ? e.x + (e.w - cw) / 2 : e.style.align === "right" ? e.x + e.w - cw : e.x;
+    return { l, r: l + cw };
+}
+// The wash bands over a background picture: the text area at `alpha` (hex byte), fading to WASH_LIGHT at both sides.
+export function washBands(slide: Slide, theme: Theme, alpha: number, z: number): ShapeElement[] {
+    const texts = slide.elements.filter((e): e is TextElement => e.kind === "text" && !!e.text.trim());
+    const ext = texts.map(textExtent);
+    // whole units; a margin too narrow for a fade (under 120 units) joins the text area
+    const fadeMin = 120;
+    let L = ext.length ? Math.round(clamp(Math.min(...ext.map((x) => x.l)) - 40, 0, SLIDE_W)) : 0;
+    let Rr = ext.length ? Math.round(clamp(Math.max(...ext.map((x) => x.r)) + 40, L, SLIDE_W)) : SLIDE_W;
+    if (L < fadeMin) L = 0;
+    if (SLIDE_W - Rr < fadeMin) Rr = SLIDE_W;
+    const hex = (a: number) => Math.round(a).toString(16).toUpperCase().padStart(2, "0");
+    const band = (x0: number, x1: number, a: number): ShapeElement => ({
+        id: newId(), kind: "shape", shape: "rect", x: x0, y: 0, w: x1 - x0, h: SLIDE_H, rotation: 0, z, locked: true,
+        style: themed(theme, { fill: `titleBackground@${hex(a)}` as ColorRole }), slot: "wash",
+    });
+    const out: ShapeElement[] = [band(L, Rr, alpha)];
+    // fade out to the right, then to the left: bands of whole units that meet exactly, then the light wash
+    for (const side of [1, -1] as const) {
+        const room = side > 0 ? SLIDE_W - Rr : L;
+        if (room <= 0) continue;
+        const n = Math.min(FADE_BANDS, Math.floor(room / FADE_W));
+        let edge = side > 0 ? Rr : L;
+        for (let k = 1; k <= n; k++) {
+            const a = alpha - ((alpha - WASH_LIGHT) * k) / n;
+            const next = edge + side * FADE_W;
+            out.push(side > 0 ? band(edge, next, a) : band(next, edge, a));
+            edge = next;
+        }
+        if (side > 0 && edge < SLIDE_W) out.push(band(edge, SLIDE_W, WASH_LIGHT));
+        if (side < 0 && edge > 0) out.push(band(0, edge, WASH_LIGHT));
+    }
+    return out.filter((b) => b.w > 0);
+}
 export function withBackground(slide: Slide, photo: { uri: string; naturalW: number; naturalH: number }, theme: Theme): Slide {
     const rest = slide.elements.filter((e) => e.slot !== "background" && e.slot !== "wash");
     const z = Math.min(0, ...rest.map((e) => e.z));
     const box = { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H };
     const img: ImageElement = { id: newId(), kind: "image", uri: photo.uri, naturalW: photo.naturalW, naturalH: photo.naturalH, crop: coverCrop(photo.naturalW, photo.naturalH, box), flipH: false, flipV: false, ...box, rotation: 0, z: z - 2, style: {}, slot: "background" };
-    const wash: ShapeElement = { id: newId(), kind: "shape", shape: "rect", ...box, rotation: 0, z: z - 1, style: themed(theme, { fill: "titleBackground@C8" }), slot: "wash" };
-    return { ...slide, elements: [img, wash, ...rest] };
+    const textColors = [...new Set(rest.flatMap((e) => (e.kind === "text" && e.text.trim() ? [e.style.color ?? theme.onTitle, ...(e.runs ?? []).flatMap((r) => (r.c ? [r.c] : []))] : [])))];
+    const alpha = washAlpha(theme.titleBackground, textColors.length ? textColors : [theme.onTitle]);
+    return { ...slide, elements: [img, ...washBands({ ...slide, elements: rest }, theme, alpha, z - 1), ...rest] };
 }
 
 // A short picture prompt for a title / section slide.

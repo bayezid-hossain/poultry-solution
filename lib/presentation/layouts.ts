@@ -71,8 +71,8 @@ export function tableSlides(p: { title: string; rows: string[][]; headerRow: boo
     });
 }
 
-export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string }, theme: Theme): Slide {
-    const chart: ChartElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 }, slot: "chart" };
+export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string; tableTotal?: boolean }, theme: Theme): Slide {
+    const chart: ChartElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 }, slot: "chart", ...(p.tableTotal ? { tableTotal: true } : {}) };
     const rows = chartTableRows(chart);
     const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, linkedChartId: chart.id, x: 64, y: 560, w: 1152, h: Math.min(150, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 10, ...themed(theme, { color: "bodyColor" }) }, slot: "table" };
     return base("chartTable", "chartTable", p.title, [...header(p.title, theme), chart, table], p.source);
