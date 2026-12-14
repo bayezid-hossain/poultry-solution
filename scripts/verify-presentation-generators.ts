@@ -61,7 +61,9 @@ const active = { items: [
 const running = G.runningStock(active, theme);
 const runTable = running[0].elements.find((e) => e.kind === "table")!;
 assert.deepEqual(runTable.kind === "table" && runTable.rows[1], ["MAIMUNA POULTRY", "1200", "1", "186.00", "29/11/2026"]);
-assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle leaves farmer cells blank");
+assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle: farmer cells covered");
+assert.deepEqual(runTable.kind === "table" && runTable.merges, [{ r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 3, rowSpan: 2, colSpan: 1 }, { r: 1, c: 4, rowSpan: 2, colSpan: 1 }],
+    "farmer name, main stock and last update merged over the farmer's cycles");
 
 // invalid dates and non-finite numbers render as blanks, never "Invalid Date"/"NaN"
 const badRun = G.runningStock({ items: [{ farmerId: "z", farmerName: "Z", doc: 10, age: 2, farmerMainStock: Number.NaN, mainStockUpdatedAt: "garbage" }] }, theme)[0].elements.find((e) => e.kind === "table")!;
@@ -79,7 +81,9 @@ const farmers = { items: [
 const empty = G.emptyFarmers(farmers, theme);
 const emptyTable = empty[0].elements.find((e) => e.kind === "table")!;
 assert.equal(emptyTable.kind === "table" && emptyTable.rows.length, 3, "header + 2 empty farmers");
-assert.deepEqual(emptyTable.kind === "table" && emptyTable.rows[2], ["2", "ROFYQUL", "", "", "-"]);
+// no extra report data (older server): the new columns, feed left from main stock (3 bags = 0.15 t)
+assert.deepEqual(emptyTable.kind === "table" && emptyTable.rows[0], ["SL", "Farm Name", "Capacity", "Location", "Last Cycle Ended", "Feed Left (Ton)", "Days Empty"]);
+assert.deepEqual(emptyTable.kind === "table" && emptyTable.rows[2], ["2", "ROFYQUL", "", "-", "", "0.15", ""]);
 
 const placements = { summary: { totalDoc: 3500 }, farmers: [{ farmerId: "a", farmerName: "MAIMUNA POULTRY", totalDoc: 2000 }, { farmerId: "b", farmerName: "ARIFUR RAHMAN", totalDoc: 1000 }, { farmerId: "c", farmerName: "ROFYQUL", totalDoc: 500 }] };
 const area = G.areaVolume(placements, farmers, { placed: 3500, target: 4000 }, theme);
@@ -232,9 +236,9 @@ assert.ok(cap.elements.some((e) => e.kind === "table" && e.linkedChartId === cap
 
 // farmer number per area (+ total); capacity left for the officer
 const fno = byTitle(rich, "My Area-Based Farmer No & Capacity");
-assert.equal(fno.source, undefined);
+assert.equal(fno.source, "farmerCapacity");
 assert.deepEqual(chartOf(fno)!.categories, ["Bhaluka", "Trishal", "Total"]);
-assert.deepEqual(chartOf(fno)!.series.map((s) => s.name), ["Farmer No", "Total Quantity"]);
+assert.deepEqual(chartOf(fno)!.series.map((s) => s.name), ["Farmer No", "Total Quantity ('000)"]);
 assert.deepEqual(chartOf(fno)!.series[0].values, [3, 1, 5], "counts per area, total = all farmers");
 assert.deepEqual(chartOf(fno)!.series[1].values, [null, null, null]);
 assert.deepEqual(chartOf(byTitle(noLoc, "My Area-Based Farmer No & Capacity"))!.categories, ["Area 1", "Area 2", "Total"]);
@@ -244,7 +248,7 @@ const eq = tableOf(byTitle(rich, "Total Farm List and Equipment"))!;
 assert.deepEqual(eq.rows[0], ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"]);
 assert.deepEqual(eq.rows.slice(1).map((r) => r[0]), ["ALPHA FARM", "BETA FARM", "DELTA FARM", "GAMMA FARM", "ZED POULTRY"]);
 assert.deepEqual(eq.rows[1], ["ALPHA FARM", "", "bhaluka", "", "", ""]);
-assert.equal(byTitle(rich, "Total Farm List and Equipment").source, undefined);
+assert.equal(byTitle(rich, "Total Farm List and Equipment").source, "farmList");
 assert.deepEqual(tableOf(byTitle(rich, "Own Farms Equipment"))!.rows, [["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"], ["", "", "", "", "", ""]]);
 assert.equal(tableOf(byTitle(rich, "Broiler Customer List"))!.rows.length, 4, "header + 3 empty rows");
 
@@ -313,8 +317,12 @@ assert.ok(tx(mar.slides[marIdx + 1]).some((t) => t.startsWith("1. Cooling & vent
 assert.ok(tableOf(mar.slides[marIdx + 2])!.rows[1].join("|") === "Day 1–3|32–33|90–91", "summer brooding table");
 assert.ok(tableOf(mar.slides.find((s) => s.title === "Problems & Solution")!)!.rows[1][0].startsWith("The farmer bill is very late"), "problems carried");
 assert.ok(!mar.slides.some((s) => /Winter/.test(s.title ?? "") || tx(s).some((t) => /Winter/.test(t))), "no Winter left");
-// carried manual prefilled slides keep the officer's edits
-assert.deepEqual(chartOf(dec.slides.find((s) => s.title === "My Area-Based Farmer No & Capacity")!)!.series[0].values, [3, 1, 5]);
+// regenerated from the data on carry over
+{
+    const carriedNo = dec.slides.find((s) => s.title === "My Area-Based Farmer No & Capacity")!;
+    assert.equal(carriedNo.source, "farmerCapacity");
+    assert.deepEqual(chartOf(carriedNo)!.series[0].values, chartOf(G.farmerCapacity(auto.farmers, theme))!.series[0].values);
+}
 // new year: year-wide titles move to the new year without breaking the month label
 const jan = carryOver(dec, { month: "2027-01", auto, targets: {} });
 assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2027"));

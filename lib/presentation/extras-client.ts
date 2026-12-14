@@ -1,0 +1,30 @@
+// Calls to the two backend procedures added with "more auto-fill + beautify" (feed-reminder-up, branch
+// feat/presentation-extras): `officer.reports.presentationExtras` and `ai.presentation.beautify`.
+// They are typed narrowly here on purpose: the app's AppRouter type (imported from the backend's working tree)
+// may not have them yet, and an older server answers NOT_FOUND. Nothing typed `any` leaves this module.
+import type { AiLang, AiUtils } from "./ai-client";
+import type { BeautifyInput } from "./beautify";
+import { normalizeExtras, type PresentationExtras } from "./extras";
+
+type ExtrasClient = {
+    officer: { reports: { presentationExtras: { query: (input: { year: number; month: number }) => Promise<unknown> } } };
+    ai: { presentation: { beautify: { mutate: (input: { lang: AiLang; slide: BeautifyInput }) => Promise<unknown> } } };
+};
+const client = (utils: AiUtils) => utils.client as unknown as ExtrasClient;
+
+// The extras for the deck month (`month` 1-12), or undefined when the server does not have them (older backend,
+// NOT_FOUND) or the call fails: the slides are then built from the other reports as before.
+export async function fetchPresentationExtras(utils: AiUtils, year: number, month: number): Promise<PresentationExtras | undefined> {
+    try {
+        return normalizeExtras(await client(utils).officer.reports.presentationExtras.query({ year, month }));
+    } catch (e) {
+        console.warn("[presentations] no extra report data", (e as { message?: string } | null)?.message ?? e);
+        return undefined;
+    }
+}
+
+// One AI design pass for one slide (one text use). The actions are checked again on the phone (beautify.ts).
+export async function runBeautify(utils: AiUtils, slide: BeautifyInput, lang: AiLang): Promise<{ actions: unknown[] }> {
+    const r = (await client(utils).ai.presentation.beautify.mutate({ lang, slide })) as { actions?: unknown } | null;
+    return { actions: Array.isArray(r?.actions) ? r.actions : [] };
+}

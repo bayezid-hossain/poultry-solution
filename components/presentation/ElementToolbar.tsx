@@ -1,51 +1,32 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { elementJob } from "@/components/presentation/ai-jobs";
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
-import { applyChartData, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
+import { applyChartData, chartFromTable, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
-    addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, updateElement, updateSlide,
-    type ChartElement, type ChartType, type Crop, type Deck, type ElementPatch, type ImageElement, type Rect, type Slide, type SlideElement,
+    addElement, MIN_SIZE, newId, removeElement, rotateTo, SLIDE_H, SLIDE_W, slideBackground, updateElement, updateSlide,
+    type ChartElement, type ChartType, type Deck, type ElementPatch, type ImageElement, type Slide, type SlideElement,
 } from "@/lib/presentation/model";
+import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
 import { importPhoto } from "@/lib/presentation/photos";
 import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
-import { themeSwatches, type Theme } from "@/lib/presentation/themes";
+import { pickColor, themeSwatches, type Theme } from "@/lib/presentation/themes";
+import { DIRECTION_NAMES, DIRECTIONS, EFFECT_NAMES, EFFECTS, moveAnimation, setAnimation } from "@/lib/presentation/animation";
 import type { LucideIcon } from "lucide-react-native";
 import {
     AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, BarChart3, Bold, Camera, Copy, Crop as CropIcon, Eye, EyeOff,
     FlipHorizontal2, FlipVertical2, ImageIcon, Italic, List, Lock, Palette, Pencil, Proportions, RotateCw, Rows3, SendToBack,
-    BringToFront, Link2, Link2Off, Table2, Trash2, Undo2,
+    BringToFront, Link2, Link2Off, Sparkles, Table2, Trash2, Undo2, WandSparkles,
 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { toast } from "sonner-native";
 
-const NO_CROP: Crop = { l: 0, t: 0, r: 0, b: 0 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-// Crop that fills `box` with the photo without stretching it (centred, like "cover").
-export function coverCrop(naturalW: number, naturalH: number, box: { w: number; h: number }): Crop {
-    const img = naturalW / naturalH, target = box.w / box.h;
-    if (!Number.isFinite(img) || !Number.isFinite(target) || img <= 0 || target <= 0) return NO_CROP;
-    if (img > target) {
-        const cut = (1 - target / img) / 2;
-        return { l: cut, r: cut, t: 0, b: 0 };
-    }
-    const cut = (1 - img / target) / 2;
-    return { l: 0, r: 0, t: cut, b: cut };
-}
-
-// Largest rect with the photo's ratio that fits inside `box`, centred.
-export function fitRect(naturalW: number, naturalH: number, box: Rect): Rect {
-    const ratio = naturalH / naturalW;
-    if (!Number.isFinite(ratio) || ratio <= 0) return box;
-    let w = box.w, h = w * ratio;
-    if (h > box.h) { h = box.h; w = h / ratio; }
-    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
-}
-
-export function newImageElement(p: { uri: string; naturalW: number; naturalH: number }, rect: Rect, z: number): ImageElement {
-    return { id: newId(), kind: "image", uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: NO_CROP, flipH: false, flipV: false, ...rect, rotation: 0, z, style: {} };
-}
+// Photo geometry lives in lib/presentation/images.ts; re-exported for existing imports.
+export { coverCrop, fitRect, newImageElement };
 
 // Moves one element a step up or down in the drawing order and renumbers z 0..n-1.
 function reorder(slide: Slide, id: string, dir: 1 | -1): SlideElement[] {
@@ -76,6 +57,16 @@ export function ToolButton({ label, icon, onPress, active, disabled, destructive
     );
 }
 
+// A small pill choice (animation effect, direction, order).
+function Chip({ label, active, disabled, onPress }: { label: string; active?: boolean; disabled?: boolean; onPress: () => void }) {
+    return (
+        <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!active, disabled: !!disabled }} disabled={disabled} onPress={onPress}
+            className={`h-9 px-3 rounded-full border items-center justify-center active:opacity-70 ${active ? "bg-primary border-primary" : "border-border bg-background"} ${disabled ? "opacity-35" : ""}`}>
+            <Text className={`text-xs font-bold ${active ? "text-primary-foreground" : "text-foreground"}`}>{label}</Text>
+        </Pressable>
+    );
+}
+
 const Divider = () => <View className="w-px h-8 bg-border mx-1 self-center" />;
 
 export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode, onSelect, onAddPhoto }: {
@@ -90,6 +81,8 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
 }) {
     const [modal, setModal] = useState<null | "text" | "table" | "chart" | "replace">(null);
     const [colours, setColours] = useState(false);
+    const [animate, setAnimate] = useState(false);
+    const ai = useAiFlow();
     const patch = (p: ElementPatch) => commit((d) => updateElement(d, slide.id, el.id, p));
     // Changes that touch several elements of this slide (chart data + its linked table).
     const editSlide = (fn: (s: Slide) => Slide) => commit((d) => {
@@ -106,9 +99,16 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         if (el.kind !== "text" || !el.runs) return style(s);
         patch({ style: { ...el.style, ...s }, runs: compactRuns(clearRunKey(runsOf(el), key)) });
     };
+    // A colour picked from the swatches is the officer's own: it stays when the deck's theme changes.
+    const setColour = (prop: "color" | "fill", c: string) => {
+        const s = pickColor(el, prop, c, theme, slide);
+        if (prop === "color") boxStyle(s, "c");
+        else patch({ style: s });
+    };
 
     const common = (
         <>
+            <ToolButton label="Animate" icon={WandSparkles} active={animate || !!el.animation} onPress={() => { setAnimate(!animate); setColours(false); }} />
             <ToolButton label="Copy" icon={Copy} onPress={() => {
                 const copy = { ...JSON.parse(JSON.stringify(el)), id: newId(), x: Math.min(el.x + 24, SLIDE_W - el.w), y: Math.min(el.y + 24, SLIDE_H - el.h), z: Math.max(...slide.elements.map((e) => e.z)) + 1, locked: false } as SlideElement;
                 commit((d) => addElement(d, slide.id, copy));
@@ -128,6 +128,10 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
         </>
     );
 
+    // An infographic icon is coloured by its line colour (style.color), not a fill.
+    const isIcon = el.kind === "shape" && el.shape === "icon";
+    const colourProp: "color" | "fill" = el.kind === "shape" && !isIcon ? "fill" : "color";
+
     let tools: React.ReactNode = null;
     if (el.kind === "text") {
         const size = el.style.fontSize ?? 18;
@@ -141,7 +145,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Bold" icon={Bold} active={!!el.style.bold} onPress={() => boxStyle({ bold: !el.style.bold }, "b")} />
                 <ToolButton label="Italic" icon={Italic} active={!!el.style.italic} onPress={() => boxStyle({ italic: !el.style.italic }, "i")} />
                 <ToolButton label="Align" icon={align === "left" ? AlignLeft : align === "center" ? AlignCenter : AlignRight} onPress={() => style({ align: nextAlign })} />
-                <ToolButton label="Colour" icon={Palette} active={colours} onPress={() => setColours(!colours)} />
+                <ToolButton label="Colour" icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
                 <ToolButton label="Bullets" icon={List} active={!!el.style.bullets} onPress={() => style({ bullets: !el.style.bullets })} />
             </>
         );
@@ -182,13 +186,21 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="+ Row" icon={Rows3} onPress={() => patch({ rows: [...el.rows, Array(cols).fill("")] })} />
                 <ToolButton label="+ Col" icon={Table2} onPress={() => patch({ rows: el.rows.map((r) => [...r, ...Array(cols - r.length).fill(""), ""]) })} />
                 <ToolButton label="Header" icon={el.headerRow ? Eye : EyeOff} active={el.headerRow} onPress={() => patch({ headerRow: !el.headerRow })} />
+                <ToolButton label="Make chart" icon={BarChart3} onPress={() => {
+                    // A chart of this table's numbers, linked to it (one undo step).
+                    const made = chartFromTable(slide, el.id);
+                    if (!made) { toast("This table has no numbers to chart."); return; }
+                    editSlide(() => made.slide);
+                    onSelect(made.chartId);
+                    toast(made.replaced ? "Chart made from the table and linked to it. It replaces the drawn chart." : "Chart made from the table and linked to it.");
+                }} />
             </>
         );
     } else if (el.kind === "shape") {
         tools = (
             <>
                 {el.shape === "roundRect" && onAddPhoto && <ToolButton label="Photo" icon={ImageIcon} onPress={onAddPhoto} />}
-                <ToolButton label="Fill" icon={Palette} active={colours} onPress={() => setColours(!colours)} />
+                <ToolButton label={isIcon ? "Colour" : "Fill"} icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
             </>
         );
     } else if (el.kind === "chart") {
@@ -200,24 +212,51 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Data" icon={Pencil} onPress={() => setModal("chart")} />
                 <ToolButton label={names[el.chartType]} icon={BarChart3} onPress={() => patch({ chartType: next })} />
                 <ToolButton label="Values" icon={el.showValues ? Eye : EyeOff} active={el.showValues} onPress={() => patch({ showValues: !el.showValues })} />
-                <ToolButton label="Colours" icon={Palette} active={colours} onPress={() => setColours(!colours)} />
+                <ToolButton label="Colours" icon={Palette} active={colours} onPress={() => { setColours(!colours); setAnimate(false); }} />
                 <ToolButton label={linkedTable(slide, el.id) ? "Unlink table" : "Link table"} icon={linkedTable(slide, el.id) ? Link2Off : Link2}
                     onPress={() => editSlide((s) => toggleTableLink(s, el.id, theme))} />
             </>
         );
     }
 
-    const swatches = themeSwatches(theme);
-    const slideBg = slide.type === "title" || slide.type === "section" ? theme.titleBackground : theme.background;
+    // ✨ AI for this element (text, unlinked table, chart, photo card or image); the answer is applied in one commit.
+    const aiTool = (el.kind === "text" || (el.kind === "table" && !el.linkedChartId) || el.kind === "chart" || el.kind === "image"
+        || (el.kind === "shape" && el.shape === "roundRect"))
+        ? <ToolButton label="AI" icon={Sparkles} onPress={() => {
+            const job = elementJob({ utils: ai.utils, el, slide, theme, commit });
+            if (job) ai.start(job);
+        }} />
+        : null;
 
+    const swatches = themeSwatches(theme);
+    const slideBg = slideBackground(slide, theme);
+
+    const anim = el.animation;
+    const clicks = Math.max(0, ...slide.elements.map((e) => e.animation?.order ?? 0));
     return (
         <View>
+            {animate && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 6, alignItems: "center" }}>
+                    <Chip label="None" active={!anim} onPress={() => editSlide((s) => setAnimation(s, el.id, null))} />
+                    {EFFECTS.map((e) => (
+                        <Chip key={e} label={EFFECT_NAMES[e]} active={anim?.effect === e} onPress={() => editSlide((s) => setAnimation(s, el.id, e))} />
+                    ))}
+                    {anim?.effect === "flyIn" && <View className="w-px h-6 bg-border mx-1" />}
+                    {anim?.effect === "flyIn" && DIRECTIONS.map((d) => (
+                        <Chip key={d} label={DIRECTION_NAMES[d]} active={(anim.direction ?? "down") === d} onPress={() => editSlide((s) => setAnimation(s, el.id, "flyIn", d))} />
+                    ))}
+                    {anim && <View className="w-px h-6 bg-border mx-1" />}
+                    {anim && <Text className="text-xs text-muted-foreground">Click {anim.order} of {clicks}</Text>}
+                    {anim && <Chip label="Earlier" disabled={anim.order <= 1 && !slide.elements.some((e) => e.id !== el.id && e.animation?.order === anim.order)} onPress={() => editSlide((s) => moveAnimation(s, el.id, -1))} />}
+                    {anim && <Chip label="Later" disabled={anim.order >= clicks && !slide.elements.some((e) => e.id !== el.id && e.animation?.order === anim.order)} onPress={() => editSlide((s) => moveAnimation(s, el.id, 1))} />}
+                </ScrollView>
+            )}
             {(el.kind === "text" || el.kind === "shape") && colours && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 10, paddingVertical: 6 }}>
                     {swatches.map((c) => {
-                        const current = ((el.kind === "shape" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
+                        const current = ((colourProp === "fill" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
                         return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => (el.kind === "shape" ? style({ fill: c }) : boxStyle({ color: c }, "c"))}
+                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(colourProp, c)}
                                 style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
                         );
                     })}
@@ -237,6 +276,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 );
             })}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 8, alignItems: "center" }}>
+                {aiTool}
                 {tools}
                 {tools ? <Divider /> : null}
                 {common}
@@ -248,7 +288,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     onCancel={() => setModal(null)} onSave={(v) => { setModal(null); patch({ text: v.text, runs: v.runs }); }} />
             )}
             {el.kind === "table" && (
-                <TableEditModal open={modal === "table"} initial={el.rows} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows) => { setModal(null); patch({ rows }); }} />
+                <TableEditModal open={modal === "table"} initial={el.rows} initialMerges={el.merges} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows, merges) => { setModal(null); patch({ rows, merges: merges.length ? merges : undefined }); }} />
             )}
             {dataChart && (
                 <ChartEditModal open={modal === "chart"} categories={dataChart.categories} series={dataChart.series} onCancel={() => setModal(null)}
@@ -260,6 +300,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     { label: "Take a photo", icon: Camera, onPress: () => replaceImage(el, "camera", patch) },
                 ]} />
             )}
+            {ai.sheets}
         </View>
     );
 }
@@ -271,6 +312,8 @@ async function replaceImage(el: ImageElement, source: "library" | "camera", patc
         if (!p) return;
         patch({ uri: p.uri, naturalW: p.naturalW, naturalH: p.naturalH, crop: coverCrop(p.naturalW, p.naturalH, el), flipH: false, flipV: false });
     } catch (e: any) {
-        toast.error(e?.message ?? "Could not add the photo");
+        console.warn("Could not replace photo", e);
+        const msg = String(e?.message ?? "");
+        toast.error(msg.startsWith("Camera permission") ? msg : "Could not add the photo. Try again.");
     }
 }

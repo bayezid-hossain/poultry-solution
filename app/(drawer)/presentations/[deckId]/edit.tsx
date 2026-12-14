@@ -1,3 +1,5 @@
+import { useAiFlow } from "@/components/presentation/AiFlow";
+import { slideJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
 import { ActionSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
@@ -11,13 +13,17 @@ import { addElement, moveSlide, newId, removeElement, SLIDE_H, SLIDE_W, updateEl
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, lockOrientation, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
 import { importPhoto } from "@/lib/presentation/photos";
-import { getTheme, type Theme } from "@/lib/presentation/themes";
+import { applyTransitionToAll, setTransition, TRANSITION_NAMES, TRANSITIONS } from "@/lib/presentation/animation";
+import { currentLayout, layoutVariants, nextLayout } from "@/lib/presentation/layout-variants";
+import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
+import { refreshSource, reportSourceOf } from "@/lib/presentation/templates";
+import { useReportData } from "@/components/presentation/use-report-data";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { LucideIcon } from "lucide-react-native";
-import { Camera, Check, Eye, EyeOff, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, Shapes, Table2, Type, Undo2, Unlock } from "lucide-react-native";
+import { Camera, Check, CopyCheck, Eye, EyeOff, Film, LayoutTemplate, Image as ImageIcon, Maximize, MoreVertical, PanelLeftClose, PanelLeftOpen, Redo2, RefreshCw, Shapes, Sparkles, Table2, Type, Undo2, Unlock } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, ActivityIndicator, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -58,15 +64,16 @@ function RailButton({ label, icon, onPress, disabled }: { label: string; icon: L
 }
 
 // The rails do not depend on the element being dragged, so they skip the re-render of every move.
-const ActionRail = memo(function ActionRail({ top, left, right, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onMore, onToggleSlides }: {
+const ActionRail = memo(function ActionRail({ top, left, right, canUndo, canRedo, collapsed, onDone, onUndo, onRedo, onAi, onMore, onToggleSlides }: {
     top: number; left: number; right: number; canUndo: boolean; canRedo: boolean; collapsed: boolean;
-    onDone: () => void; onUndo: () => void; onRedo: () => void; onMore: () => void; onToggleSlides: () => void;
+    onDone: () => void; onUndo: () => void; onRedo: () => void; onAi: () => void; onMore: () => void; onToggleSlides: () => void;
 }) {
     return (
         <View style={{ width: RAIL + left + right, paddingTop: top, paddingLeft: left, paddingRight: right }} className="items-center gap-2 border-l border-border">
             <RailButton label="Done" icon={Check} onPress={onDone} />
             <RailButton label="Undo" icon={Undo2} disabled={!canUndo} onPress={onUndo} />
             <RailButton label="Redo" icon={Redo2} disabled={!canRedo} onPress={onRedo} />
+            <RailButton label="AI for this slide" icon={Sparkles} onPress={onAi} />
             <RailButton label="More" icon={MoreVertical} onPress={onMore} />
             <RailButton label={collapsed ? "Show slides" : "Hide slides"} icon={collapsed ? PanelLeftOpen : PanelLeftClose} onPress={onToggleSlides} />
         </View>
@@ -160,7 +167,7 @@ export default function SlideEditorScreen() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
     const [area, setArea] = useState({ w: 0, h: 0 });
-    const [sheet, setSheet] = useState<null | "more" | "image">(null);
+    const [sheet, setSheet] = useState<null | "more" | "image" | "transition">(null);
     const [busy, setBusy] = useState(false);
 
     // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
@@ -327,6 +334,40 @@ export default function SlideEditorScreen() {
     const selectedRef = useRef(selectedId);
     useEffect(() => { selectedRef.current = selectedId; });
 
+    // ✨ AI for the current slide (insights, draft, improve text, image). Reads the deck and slide at the tap
+    // through a ref, so the rail keeps a stable callback and skips re-renders during drags.
+    const { start: startAi, sheets: aiSheets, utils: aiUtils } = useAiFlow();
+    const deckNow = useRef(deck);
+    useEffect(() => { deckNow.current = deck; });
+    const onAi = useCallback(() => {
+        flushMove();
+        const d = deckNow.current, s = slideRef.current;
+        if (!d || !s) return;
+        startAi(slideJob({ utils: aiUtils, deck: d, slide: s, theme: getTheme(d.themeId), commit }));
+    }, [startAi, aiUtils, flushMove, commit]);
+
+    // "Update from my data": this report slide (and its "(continued)" slides) rebuilt from the officer's data
+    // for the deck's month, one undo step. The slide at this position afterwards is the fresh first one.
+    const reportData = useReportData();
+    const updating = useRef(false);
+    const updateFromData = useCallback(async () => {
+        const d = deckNow.current, s = slideRef.current;
+        const source = s ? reportSourceOf(s) : undefined;
+        if (!d || !source || updating.current) return;
+        updating.current = true;
+        setBusy(true);
+        try {
+            const auto = await reportData(d.month);
+            if (!auto) return;
+            select(null);
+            commit((x) => refreshSource(x, source, auto));
+            toast.success("Slide updated from your reports");
+        } finally {
+            updating.current = false;
+            setBusy(false);
+        }
+    }, [reportData, commit, select]);
+
     const { viewGesture, zoomGestures } = useMemo(() => {
         const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
         const pinch = Gesture.Pinch()
@@ -432,10 +473,13 @@ export default function SlideEditorScreen() {
         else router.replace(`/presentations/${deckId}` as any);
     }, [router, deckId, scheme]);
     // Android back button / back gesture: leave through done() too, so the loading cover is up before rotating.
-    useEffect(() => {
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
-        return () => sub.remove();
-    }, [done]);
+    // Registered only while focused, so it never runs alongside another presentation screen's handler.
+    useFocusEffect(
+        useCallback(() => {
+            const sub = BackHandler.addEventListener("hardwareBackPress", () => { done(); return true; });
+            return () => sub.remove();
+        }, [done]),
+    );
 
     const renderOverlay = useCallback((el: SlideElement, scale: number, origin: number) => (
         <ElementHandles
@@ -476,15 +520,15 @@ export default function SlideEditorScreen() {
     };
     const addText = () => add({
         id: newId(), kind: "text", text: "New text", x: 440, y: 310, w: 400, h: 80, rotation: 0, z: topZ,
-        style: { fontSize: 20, color: onDark ? "#FFFFFF" : theme.bodyColor },
+        style: { fontSize: 20, ...themed(theme, { color: onDark ? "onTitle" : "bodyColor" }) },
     });
     const addTable = () => add({
         id: newId(), kind: "table", rows: [["Column 1", "Column 2", "Column 3"], ["", "", ""], ["", "", ""]], headerRow: true,
-        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, color: theme.bodyColor },
+        x: 240, y: 220, w: 800, h: 114, rotation: 0, z: topZ, style: { fontSize: 12, ...themed(theme, { color: "bodyColor" }) },
     });
     const addShape = () => add({
         id: newId(), kind: "shape", shape: "roundRect", x: 540, y: 260, w: 200, h: 200, rotation: 0, z: topZ,
-        style: { fill: theme.accent, radius: 16 },
+        style: { radius: 16, ...themed(theme, { fill: "accent" }) },
     });
 
     // With a photo card (rounded rectangle) selected the photo takes the card's exact place, cropped to
@@ -496,7 +540,8 @@ export default function SlideEditorScreen() {
             const p = await importPhoto(source);
             if (!p) return;
             const img = card
-                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card) }
+                // the photo takes the card's place in the layout too (slot), so layout changes move it
+                ? { ...newImageElement(p, { x: card.x, y: card.y, w: card.w, h: card.h }, card.z), crop: coverCrop(p.naturalW, p.naturalH, card), ...(card.slot ? { slot: card.slot } : {}), ...(card.animation ? { animation: card.animation } : {}) }
                 : newImageElement(p, fitRect(p.naturalW, p.naturalH, { x: 240, y: 140, w: 800, h: 480 }), topZ);
             commit((d) => {
                 const base = card ? removeElement(d, slide.id, card.id) : d;
@@ -513,6 +558,9 @@ export default function SlideEditorScreen() {
     };
 
     const lockedCount = slide.elements.filter((e) => e.locked).length;
+    const layouts = layoutVariants(slide);
+    const layout = currentLayout(slide);
+    const nextLayoutName = layouts.length > 1 && layout ? layouts[(layouts.findIndex((l) => l.id === layout.id) + 1) % layouts.length].name : null;
 
     return (
         <View className="flex-1 bg-background">
@@ -542,6 +590,7 @@ export default function SlideEditorScreen() {
                                         selectedId={selectedId}
                                         onSelect={select}
                                         renderOverlay={renderOverlay}
+                                        showAnimationOrder
                                     />
                                 </View>
                             </Animated.View>
@@ -583,14 +632,20 @@ export default function SlideEditorScreen() {
                         <ToolButton label="Image" icon={ImageIcon} onPress={() => setSheet("image")} />
                         <ToolButton label="Table" icon={Table2} onPress={addTable} />
                         <ToolButton label="Shape" icon={Shapes} onPress={addShape} />
+                        {reportSourceOf(slide) && (
+                            <>
+                                <View className="w-px h-8 bg-border mx-1 self-center" />
+                                <ToolButton label="My data" icon={RefreshCw} disabled={busy} onPress={updateFromData} />
+                            </>
+                        )}
                     </View>
                 )}
             </View>
             </View>
 
-            {/* Right rail: done, undo, redo, more, slides toggle */}
+            {/* Right rail: done, undo, redo, AI, more, slides toggle */}
             <ActionRail left={0} right={insets.right} top={Math.max(insets.top, 8)} canUndo={canUndo} canRedo={canRedo} collapsed={collapsed}
-                onDone={done} onUndo={onUndo} onRedo={onRedo} onMore={onMore} onToggleSlides={toggleSlides} />
+                onDone={done} onUndo={onUndo} onRedo={onRedo} onAi={onAi} onMore={onMore} onToggleSlides={toggleSlides} />
             </View>
 
             <ActionSheet open={sheet === "image"} title="Add photo" onClose={closeSheet} actions={[
@@ -598,6 +653,34 @@ export default function SlideEditorScreen() {
                 { label: "Take a photo", icon: Camera, onPress: () => addImage("camera") },
             ]} />
             <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={closeSheet} actions={[
+                ...(reportSourceOf(slide) ? [{
+                    label: "Update from my data",
+                    description: "Rebuild this report slide from your reports for this month. Undo goes back.",
+                    icon: RefreshCw,
+                    onPress: updateFromData,
+                }] : []),
+                ...(layout && nextLayoutName ? [{
+                    label: `Layout: ${layout.name}`,
+                    description: `Tap to switch to ${nextLayoutName} (${layouts.map((l) => l.name).join(", ")}). Undo goes back.`,
+                    icon: LayoutTemplate,
+                    onPress: () => {
+                        commit((d) => {
+                            const s = d.slides.find((x) => x.id === slide.id);
+                            if (!s) return d;
+                            const n = nextLayout(s, theme);
+                            return updateSlide(d, slide.id, { elements: n.elements, layoutId: n.layoutId });
+                        });
+                        select(null);
+                        toast(`Layout: ${nextLayoutName}`);
+                    },
+                }] : []),
+                {
+                    label: `Transition: ${TRANSITION_NAMES[slide.transition ?? "none"]}`,
+                    description: "How this slide appears when presenting and in PowerPoint",
+                    icon: Film,
+                    // The More sheet closes first; the transition sheet opens after it.
+                    onPress: () => setTimeout(() => setSheet("transition"), 250),
+                },
                 {
                     label: lockedCount ? `Unlock all (${lockedCount})` : "Unlock all (nothing is locked)",
                     icon: Unlock,
@@ -613,6 +696,24 @@ export default function SlideEditorScreen() {
                     onPress: () => commit((d) => updateSlide(d, slide.id, { hidden: !slide.hidden })),
                 },
             ]} />
+            <ActionSheet open={sheet === "transition"} title="Slide transition" subtitle={`Slide ${i + 1}: ${TRANSITION_NAMES[slide.transition ?? "none"]}`} onClose={closeSheet} actions={[
+                ...TRANSITIONS.map((t) => ({
+                    label: TRANSITION_NAMES[t] + (t === (slide.transition ?? "none") ? " (current)" : ""),
+                    description: t === "none" ? "The slide just appears" : t === "fade" ? "The slide fades in over the previous one" : "The slide pushes the previous one out to the left",
+                    icon: Film,
+                    onPress: () => commit((d) => setTransition(d, slide.id, t)),
+                })),
+                {
+                    label: "Apply transition to all slides",
+                    description: `Every slide gets ${TRANSITION_NAMES[slide.transition ?? "none"]}`,
+                    icon: CopyCheck,
+                    onPress: () => {
+                        commit((d) => applyTransitionToAll(d, slide.transition ?? "none"));
+                        toast(`${TRANSITION_NAMES[slide.transition ?? "none"]} on every slide`);
+                    },
+                },
+            ]} />
+            {aiSheets}
             {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
             {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover overlay />}
         </View>
