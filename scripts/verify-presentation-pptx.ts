@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { applyInsights } from "../lib/presentation/ai-apply";
+import { beautifySlide } from "../lib/presentation/beautify";
+import type { PresentationExtras } from "../lib/presentation/extras";
 import { infographicSlide } from "../lib/presentation/infographic-layouts";
-import { tableSlides } from "../lib/presentation/layouts";
+import { tableSlides, textSlide } from "../lib/presentation/layouts";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { buildDeck } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
@@ -19,10 +21,26 @@ const farmers = { items: names.map((n, i) => ({ ...n, activeCyclesCount: i < 16 
 const cycles = names.slice(0, 16).map((n, i) => ({ farmerId: n.id, farmerName: n.name, farmerLocation: n.location, doc: 1000 + i * 50, age: 5 + i, farmerMainStock: 100 + i * 7, mainStockUpdatedAt: "2026-11-29" }));
 // MAIMUNA POULTRY runs three cycles: its name, main stock and last update are merged cells over three rows
 const active = { items: [...cycles, { ...cycles[0], doc: 800, age: 12 }, { ...cycles[0], doc: 600, age: 25 }] };
+// extra report data (officer.reports.presentationExtras): the nine automatic slides filled
+const m12 = <T>(f: (m: number) => T) => Array.from({ length: 12 }, (_, i) => f(i + 1));
+const extras: PresentationExtras = {
+    feedSalesByMonth: m12((m) => ({ month: m, bags: m <= 11 ? 1500 + m * 40 : 0, tons: m <= 11 ? (1500 + m * 40) * 0.05 : 0 })),
+    farmCapacity: names.map((n, i) => ({ farmerId: n.id, capacity: 1000 + (i % 5) * 500 })),
+    emptyFarmers: names.slice(16).map((n, i) => ({ farmerId: n.id, name: n.name, location: n.location, capacity: 1500, lastCycleEnd: `2026-10-${String(10 + i).padStart(2, "0")}`, feedLeftTons: 0.35 * (i + 1), daysEmpty: 30 - i * 4 })),
+    visitsByMonth: m12((m) => ({ month: m, visits: m <= 11 ? 50 + m : 0, visitDays: m <= 11 ? 22 : 0, avgPerDay: m <= 11 ? Math.round(((50 + m) / 22) * 10) / 10 : 0 })),
+    problemsByMonth: m12((m) => ({ month: m, items: m === 1 ? ["Gumboro", "Cold stress"] : m === 4 ? ["Heat stress", "Coccidiosis", "Low water intake"] : m === 7 ? ["Heat stress"] : m === 10 ? ["Ranikhet (ND)", "CRD"] : [] })),
+    additions: m12((m) => ({ month: m, farmers: m === 2 ? [{ name: "NEW DAWN POULTRY", capacity: 2000 }, { name: "SHAPLA FARM", capacity: 1200 }, { name: "KAMAL AGRO", capacity: 1500 }] : m === 6 ? [{ name: "RUPALI POULTRY", capacity: 1000 }] : [] })),
+    cancellations: m12((m) => ({ month: m, farmers: m === 5 ? [{ name: "OLD MILL FARM", capacity: 800 }] : [] })),
+    customers: [
+        { party: "Rahim Traders", location: "Bhaluka Bazar", birds: 42000, saleDays: 18, perDay: 2333 },
+        { party: "Hasan Broiler House", location: "Trishal", birds: 15000, saleDays: 9, perDay: 1667 },
+        { party: "Karim Store", location: "Gafargaon", birds: 900, saleDays: 1, perDay: 900 },
+    ],
+};
 const deck = buildDeck({
     month: "2026-11", officerName: "Test Officer", department: "CBF Department", themeId: "newhope",
     targets: { "2026-01": 40000, "2026-02": 40000, "2026-03": 40000, "2026-05": 40000, "2026-06": 42000, "2026-11": 40000 },
-    auto: { annual, production: [], placements: { farmers: active.items.map((a) => ({ farmerId: a.farmerId, totalDoc: a.doc })) }, active, farmers, policies: [{ effectiveFrom: "2026-01-01", baseSellPrice: "135" }, { effectiveFrom: "2026-06-01", baseSellPrice: "140" }], placedThisMonth: 1200 },
+    auto: { annual, production: [], placements: { farmers: active.items.map((a) => ({ farmerId: a.farmerId, totalDoc: a.doc })) }, active, farmers, policies: [{ effectiveFrom: "2026-01-01", baseSellPrice: "135" }, { effectiveFrom: "2026-06-01", baseSellPrice: "140" }], placedThisMonth: 1200, extras },
 });
 
 (async () => {
@@ -63,6 +81,18 @@ const deck = buildDeck({
     const merged = tableSlides({ title: "Merged cells", rows: mergedRows, headerRow: true, merges: [{ r: 0, c: 1, rowSpan: 1, colSpan: 2 }, { r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 1, rowSpan: 2, colSpan: 2 }, { r: 2, c: 3, rowSpan: 2, colSpan: 1 }] }, getTheme("newhope"))[0];
     deck.slides.splice(di + 2, 0, merged);
     console.log("merged cells on slide", di + 3);
+
+    // a beautified slide: tidy + card, icon and highlighted words on a text slide
+    const plain = textSlide({ title: "Farm Visit Summary", body: "This month I visited 58 farms in Bhaluka and Trishal. FCR stayed at 1.52 and mortality under 4%. Two farms need better brooding before winter." }, getTheme("newhope"));
+    const pb = plain.elements.find((e) => e.slot === "body")!;
+    Object.assign(pb, { x: 70, y: 150, w: 700, h: 300 });
+    const pretty = beautifySlide(plain, [
+        { type: "layout", variant: "textCard" },
+        { type: "emphasize", elementId: pb.id, words: ["58 farms", "1.52"] },
+        { type: "icon", elementId: pb.id, icon: "stethoscope" },
+    ], getTheme("newhope")).slide;
+    deck.slides.splice(di + 3, 0, pretty);
+    console.log("beautified slide on slide", di + 4, pretty.layoutId);
 
     const b64 = await buildPptxBase64(deck, { img1: `data:image/png;base64,${logoPng}` }, { logoDataUrl: `data:image/png;base64,${logoPng}` });
     assert.ok(b64.length > 10000);

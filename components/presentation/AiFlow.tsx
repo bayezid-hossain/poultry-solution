@@ -32,7 +32,7 @@ export type AiJob = {
 const NO_ITEMS: ReviewItem[] = [];
 
 type Kind = AiAction["kind"];
-const LOADING_LABEL: Record<Kind, string> = { text: "Writing…", image: "Making the image…", vision: "Reading the table…", voice: "Listening…", infographic: "Designing the slide…" };
+const LOADING_LABEL: Record<Kind, string> = { text: "Writing…", image: "Making the image…", vision: "Reading the table…", voice: "Listening…", infographic: "Designing the slide…", beautify: "Beautifying…" };
 
 // `screen`: the orientation the screen is locked to (restored after the photo picker).
 export function useAiFlow(screen: Orientation = "landscape") {
@@ -96,7 +96,7 @@ export function useAiFlow(screen: Orientation = "landscape") {
             if (t !== token.current) return;
             console.warn("[ai] request failed", e);
             setStage(null);
-            toast.error(aiErrorMessage(e, kind === "infographic" ? "text" : kind));
+            toast.error(aiErrorMessage(e, kind === "infographic" || kind === "beautify" ? "text" : kind));
         } finally {
             photo?.discard();
             if (opts.audio) discardRecording(opts.audio.uri);
