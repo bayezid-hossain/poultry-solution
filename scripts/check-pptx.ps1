@@ -2,6 +2,8 @@
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-pptx.ps1
 # Import round trip: -Path tmp/import-roundtrip.pptx -ExpectFile tmp/import-expect.json -Basic
 # (-Basic checks only the slide count, then exports the slide images into "<file name>-slides" next to the file.)
+# Merged cells: when the expect file lists "merged" ([slide, row, col, rows, cols], 1-based), every cell of each area
+# must report the top-left cell's position and the spanned size (that is how PowerPoint shows a merged area).
 # Transitions and animations: -Path tmp/phase2-anim.pptx -ExpectFile tmp/phase2-anim-expect.json -Anim
 # (-Anim checks each slide's transition and main animation sequence against the expect file's "anim", then exports the images.)
 param([string]$Path = "$PSScriptRoot\..\tmp\sample.pptx", [string]$ExpectFile = "$PSScriptRoot\..\tmp\sample-expect.json", [switch]$Basic, [switch]$Anim)
@@ -28,6 +30,21 @@ try {
     } }
     "slides=$($p.Slides.Count) charts=$charts tables=$tables pictures=$pictures rotated30=$rotated redWords=$redWords boldWords=$boldWords"
     if ($p.Slides.Count -ne $expect.slides) { throw "slide count $($p.Slides.Count) != $($expect.slides)" }
+    if ($expect.merged) {
+        foreach ($m in $expect.merged) {
+            $sl = $p.Slides([int]$m[0]); $tbl = $null
+            foreach ($sh in $sl.Shapes) { if ($sh.HasTable) { $tbl = $sh.Table; break } }
+            if (-not $tbl) { throw "slide $($m[0]): no table for merged cells" }
+            $r0 = [int]$m[1]; $c0 = [int]$m[2]; $nr = [int]$m[3]; $nc = [int]$m[4]
+            $w = 0; foreach ($j in $c0..($c0 + $nc - 1)) { $w += $tbl.Columns($j).Width }
+            $h = 0; foreach ($i in $r0..($r0 + $nr - 1)) { $h += $tbl.Rows($i).Height }
+            $a = $tbl.Cell($r0, $c0).Shape
+            if ([math]::Abs($a.Width - $w) -gt 1 -or [math]::Abs($a.Height - $h) -gt 1) { throw "slide $($m[0]) cell ($r0,$c0): $($a.Width) x $($a.Height), expected merged $w x $h" }
+            $last = $tbl.Cell($r0 + $nr - 1, $c0 + $nc - 1).Shape
+            if ([math]::Abs($last.Left - $a.Left) -gt 0.5 -or [math]::Abs($last.Top - $a.Top) -gt 0.5) { throw "slide $($m[0]) cell ($r0,$c0): last covered cell is not part of the merged area" }
+        }
+        "merged areas=$($expect.merged.Count) ok"
+    }
     if ($Anim) {
         # MsoAnimTriggerType: 1 = on click, 2 = with previous. EntryEffect 0 = no transition.
         for ($i = 0; $i -lt $expect.anim.Count; $i++) {

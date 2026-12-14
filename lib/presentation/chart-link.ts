@@ -23,7 +23,7 @@ export function applyChartData(slide: Slide, chartId: string, data: { categories
         ...slide,
         elements: slide.elements.map((e) => {
             if (e.id === chartId && e.kind === "chart") return { ...e, categories: data.categories, series: data.series };
-            if (e.kind === "table" && e.linkedChartId === chartId) return { ...e, rows, headerRow: true, h: fitHeight(e, rows.length) };
+            if (e.kind === "table" && e.linkedChartId === chartId) return { ...e, rows, headerRow: true, merges: undefined, h: fitHeight(e, rows.length) };
             return e;
         }),
     };
@@ -50,7 +50,7 @@ export function toggleTableLink(slide: Slide, chartId: string, theme: Theme): Sl
                 elements: slide.elements.map((e) => (e.id === chart.id ? { ...chart, ...fromTable } : e.id === free.id ? { ...free, linkedChartId: chartId } : e)),
             };
         }
-        return { ...slide, elements: slide.elements.map((e) => (e.id === free.id ? { ...free, linkedChartId: chartId, rows, headerRow: true, h: fitHeight(free, rows.length) } : e)) };
+        return { ...slide, elements: slide.elements.map((e) => (e.id === free.id ? { ...free, linkedChartId: chartId, rows, headerRow: true, merges: undefined, h: fitHeight(free, rows.length) } : e)) };
     }
     const y = Math.min(chart.y + chart.h + GAP, SLIDE_H - ROW_H * 2 - 10);
     const table: TableElement = {

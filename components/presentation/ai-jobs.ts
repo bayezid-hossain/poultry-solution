@@ -3,7 +3,7 @@
 import type { ReviewItem } from "@/components/presentation/AiReviewSheet";
 import { PHOTO_NOTE, type AiAction, type AiRunOptions } from "@/components/presentation/AiSheet";
 import type { AiJob, AiResult } from "@/components/presentation/AiFlow";
-import { applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, normalizePhotoRows, photoRowsForTable, photoTableSlides } from "@/lib/presentation/ai-apply";
+import { applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, normalizePhotoRows, normalizePhotoTable, photoTableForTable, photoTableSlides } from "@/lib/presentation/ai-apply";
 import {
     aiErrorMessage, discardImage, runDraft, runImage, runInfographic, runInsights, runRewrite, runTableFromPhoto, runTranscribe, runVoiceToContent,
     type AiLang, type AiUtils, type RewriteRequest, type VoiceResult,
@@ -19,6 +19,7 @@ import { toast } from "sonner-native";
 import { coverCrop, newImageElement } from "@/lib/presentation/images";
 import { addElement, addSlide, monthLabel, SLIDE_H, SLIDE_W, updateElement, updateSlide, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "@/lib/presentation/model";
 import { setPlainText } from "@/lib/presentation/rich-text";
+import type { Merge } from "@/lib/presentation/table-merge";
 import type { Theme } from "@/lib/presentation/themes";
 import { Briefcase, Camera, FileText, Heading, ImagePlus, Languages, LayoutDashboard, Lightbulb, Mic, PenLine, Scissors, SpellCheck, Table2, Type } from "lucide-react-native";
 
@@ -74,12 +75,12 @@ const rowCount = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 async function photoSlidesFor(utils: AiUtils, opts: AiRunOptions, theme: Theme, commit: Commit, place: (d: Deck, slides: Slide[]) => Deck): Promise<AiResult | null> {
     if (!opts.photoBase64) return null;
     const r = await runTableFromPhoto(utils, opts.photoBase64, opts.lang);
-    const rows = normalizePhotoRows(r.rows ?? []);
+    const { rows, merges } = normalizePhotoTable(r.rows ?? [], r.merges);
     if (!rows.length) return null;
     return {
-        items: [{ id: "photo-table", title: `Table from photo: ${rowCount(rows.length - 1)}`, rows, editableRows: true, note: PHOTO_NOTE }],
+        items: [{ id: "photo-table", title: `Table from photo: ${rowCount(rows.length - 1)}`, rows, merges, editableRows: true, note: PHOTO_NOTE }],
         apply: ([it]) => {
-            const slides = photoTableSlides(it.rows ?? [], theme);
+            const slides = photoTableSlides(it.rows ?? [], theme, it.merges);
             if (slides.length) commit((d) => place(d, slides));
         },
     };
@@ -91,15 +92,15 @@ async function fillFromPhoto(utils: AiUtils, el: TableElement, sid: string, opts
     if (!opts.photoBase64) return null;
     const headers = el.headerRow && el.rows[0]?.slice(0, 12).some((c) => c.trim()) ? el.rows[0] : undefined;
     const r = await runTableFromPhoto(utils, opts.photoBase64, opts.lang, headers);
-    const rows = photoRowsForTable(el, r.rows ?? [], !!headers);
+    const { rows, merges } = photoTableForTable(el, r.rows ?? [], r.merges, !!headers);
     const body = rows.length - (el.headerRow ? 1 : 0);
     if (body <= 0) return null;
     return {
-        items: [{ id: el.id, title: `Fill from photo: ${rowCount(body)}`, rows, editableRows: true, note: PHOTO_NOTE }],
+        items: [{ id: el.id, title: `Fill from photo: ${rowCount(body)}`, rows, merges, editableRows: true, note: PHOTO_NOTE }],
         apply: ([it]) => commit((d) => {
             const s = slideOf(d, sid);
             if (!s || !it.rows?.length) return d;
-            const { slide, extra } = applyPhotoRows(s, el.id, it.rows, theme);
+            const { slide, extra } = applyPhotoRows(s, el.id, it.rows, theme, it.merges ?? []);
             return insertSlidesAfter(updateSlide(d, sid, { elements: slide.elements }), sid, extra);
         }),
     };
@@ -365,19 +366,20 @@ export function elementJob(p: { utils: AiUtils; el: SlideElement; slide: Slide; 
 // its place; rows that do not fit go to "(continued)" slides. One commit.
 async function convertToTable(utils: AiUtils, el: ImageElement, sid: string, opts: AiRunOptions, theme: Theme, commit: Commit): Promise<AiResult | null> {
     const photo = await tablePhotoFromImage(el);
-    let rows: string[][];
+    let rows: string[][], merges: Merge[];
     try {
-        rows = normalizePhotoRows((await runTableFromPhoto(utils, photo.base64, opts.lang)).rows ?? []);
+        const r = await runTableFromPhoto(utils, photo.base64, opts.lang);
+        ({ rows, merges } = normalizePhotoTable(r.rows ?? [], r.merges));
     } finally {
         photo.discard();
     }
     if (!rows.length) return null;
     return {
-        items: [{ id: el.id, title: `Table from picture: ${rowCount(Math.max(0, rows.length - 1))}`, rows, editableRows: true, note: `The picture is replaced by this table. ${PHOTO_NOTE}` }],
+        items: [{ id: el.id, title: `Table from picture: ${rowCount(Math.max(0, rows.length - 1))}`, rows, merges, editableRows: true, note: `The picture is replaced by this table. ${PHOTO_NOTE}` }],
         apply: ([it]) => commit((d) => {
             const s = slideOf(d, sid);
             if (!s || !it?.rows?.length) return d;
-            const { slide: next, extra } = imageToTable(s, el.id, it.rows, theme);
+            const { slide: next, extra } = imageToTable(s, el.id, it.rows, theme, it.merges);
             return insertSlidesAfter(updateSlide(d, sid, { elements: next.elements }), sid, extra);
         }),
     };

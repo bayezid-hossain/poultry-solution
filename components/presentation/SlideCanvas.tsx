@@ -3,7 +3,8 @@ import { ChartView } from "@/components/presentation/ChartView";
 import { ICON_PATHS } from "@/lib/presentation/infographic-icons";
 import { isIconName } from "@/lib/presentation/infographic-layouts";
 import { LOGO_URI } from "@/lib/presentation/layouts";
-import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TextElement, type TextRun } from "@/lib/presentation/model";
+import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "@/lib/presentation/model";
+import { mergesOf, visibleCells } from "@/lib/presentation/table-merge";
 import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
 import { Image } from "expo-image";
@@ -166,25 +167,37 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
                     borderWidth: el.style.borderColor ? 1 : 0, borderColor: el.style.borderColor }} />
             );
         case "table":
-            return (
-                <View style={{ flex: 1 }}>
-                    {el.rows.map((r, i) => {
-                        const header = i === 0 && el.headerRow;
-                        return (
-                            <View key={i} style={{ flexDirection: "row", flex: 1, backgroundColor: header ? theme.tableHeaderFill : i % 2 === 0 ? theme.tableStripe : theme.tableRow }}>
-                                {r.map((c, j) => (
-                                    <Text key={j} numberOfLines={2}
-                                        style={{ flex: 1, textAlign: "center", textAlignVertical: "center", fontSize: px(el.style.fontSize ?? 12), fontWeight: header ? "700" : "400",
-                                            color: header ? theme.tableHeaderColor : theme.bodyColor, borderWidth: 0.5, borderColor: theme.tableBorder, paddingHorizontal: 2 * scale }}>
-                                        {c}
-                                    </Text>
-                                ))}
-                            </View>
-                        );
-                    })}
-                </View>
-            );
+            return <TableBody el={el} theme={theme} scale={scale} />;
         case "chart":
             return <ChartView el={el} theme={theme} width={el.w * scale} height={el.h * scale} scale={scale} />;
     }
+});
+
+// Cells laid out absolutely: a merged cell (table-merge.ts) is one box over the rows and columns it spans, text
+// centred both ways. The layout is recomputed only when the rows or merges change, not on a move or resize.
+const TableBody = memo(function TableBody({ el, theme, scale }: { el: TableElement; theme: Theme; scale: number }) {
+    const layout = useMemo(() => {
+        const nRows = Math.max(1, el.rows.length), nCols = Math.max(1, ...el.rows.map((r) => r.length));
+        return { nRows, nCols, cells: visibleCells(el.rows.length, nCols, mergesOf(el)) };
+    }, [el.rows, el.merges]); // eslint-disable-line react-hooks/exhaustive-deps
+    const cw = (el.w * scale) / layout.nCols, rh = (el.h * scale) / layout.nRows;
+    const fontSize = (el.style.fontSize ?? 12) * PT_TO_UNITS * scale;
+    return (
+        <View style={{ flex: 1 }}>
+            {layout.cells.map((c) => {
+                const header = c.r === 0 && el.headerRow;
+                return (
+                    <View key={`${c.r}-${c.c}`}
+                        style={{ position: "absolute", left: c.c * cw, top: c.r * rh, width: c.colSpan * cw, height: c.rowSpan * rh, justifyContent: "center",
+                            backgroundColor: header ? theme.tableHeaderFill : c.r % 2 === 0 ? theme.tableStripe : theme.tableRow,
+                            borderWidth: 0.5, borderColor: theme.tableBorder, paddingHorizontal: 2 * scale }}>
+                        <Text numberOfLines={2 * c.rowSpan}
+                            style={{ textAlign: "center", fontSize, fontWeight: header ? "700" : "400", color: header ? theme.tableHeaderColor : theme.bodyColor }}>
+                            {el.rows[c.r]?.[c.c] ?? ""}
+                        </Text>
+                    </View>
+                );
+            })}
+        </View>
+    );
 });

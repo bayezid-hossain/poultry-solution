@@ -288,7 +288,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     onCancel={() => setModal(null)} onSave={(v) => { setModal(null); patch({ text: v.text, runs: v.runs }); }} />
             )}
             {el.kind === "table" && (
-                <TableEditModal open={modal === "table"} initial={el.rows} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows) => { setModal(null); patch({ rows }); }} />
+                <TableEditModal open={modal === "table"} initial={el.rows} initialMerges={el.merges} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows, merges) => { setModal(null); patch({ rows, merges: merges.length ? merges : undefined }); }} />
             )}
             {dataChart && (
                 <ChartEditModal open={modal === "chart"} categories={dataChart.categories} series={dataChart.series} onCancel={() => setModal(null)}

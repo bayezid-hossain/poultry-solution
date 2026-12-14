@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import JSZip from "jszip";
 import { applyImportChoices, defaultImportMonth, nextMonth } from "../lib/presentation/import-apply";
 import type { ChartElement, Deck, ImageElement, TableElement, TextElement } from "../lib/presentation/model";
+import { tableSlides } from "../lib/presentation/layouts";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { decodeBase64, detectMonth, imageSize, importErrorCode, importPptx, recogniseSource, type SaveMedia } from "../lib/presentation/pptx-import";
 import { buildDeck, refreshSource, reportSourceOf, type AutoData } from "../lib/presentation/templates";
@@ -107,6 +108,31 @@ const autoFor = (jan: number): AutoData => ({
     const auto = new Set(["docByMonth", "targetVsAchievement", "areaVolume", "runningStock", "emptyFarmers", "productionRecord", "annualPerformance", "feedByMonth", "fcrByMonth", "priceSummary", "seasonManagement"]);
     deck.slides.forEach((s, i) => assert.equal(r.report[i].recognisedSource, s.source && auto.has(s.source) ? s.source : undefined, `recognised source of slide ${i + 1} (${s.title})`));
     assert.equal(r.report.every((x) => x.skipped.length === 0), true, `nothing skipped in our own file: ${JSON.stringify(r.report.filter((x) => x.skipped.length))}`);
+
+    // ---- 3b. merged cells round trip (gridSpan / rowSpan on the top-left a:tc, hMerge / vMerge on the covered ones)
+    {
+        const multi = { ...autoFor(37300), active: { items: [...active.items, { ...active.items[3], doc: 777, age: 30 }, { ...active.items[3], doc: 555, age: 40 }] } } as unknown as AutoData;
+        const md = buildDeck({ month: "2026-11", officerName: "Test Officer", department: "CBF Department", themeId: "newhope", targets: {}, auto: multi });
+        const grid = tableSlides({ title: "Merged grid", rows: [["Area", "Farms", "", "Note"], ["Bhaluka", "12", "", "x"], ["", "", "", "y"]], headerRow: true,
+            merges: [{ r: 0, c: 1, rowSpan: 1, colSpan: 2 }, { r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 1, rowSpan: 2, colSpan: 2 }] }, theme)[0];
+        md.slides.push(grid);
+        const mb = await buildPptxBase64(md, {}, { logoDataUrl: `data:image/png;base64,${logo}` });
+        const mr = await importPptx(mb, { saveMedia: mediaStore().save });
+        let compared = 0;
+        md.slides.forEach((s, i) => {
+            const src = s.elements.find((e): e is TableElement => e.kind === "table");
+            const got = mr.deck.slides[i].elements.find((e): e is TableElement => e.kind === "table");
+            if (!src?.merges) return;
+            assert.deepEqual(got?.merges, src.merges, `merges of slide ${i + 1} (${s.title})`);
+            assert.deepEqual(got?.rows, src.rows, `rows of slide ${i + 1}`);
+            compared++;
+        });
+        assert.ok(compared >= 2, `merged tables compared: ${compared}`);
+        const rsGot = mr.deck.slides.filter((s) => s.title?.startsWith("Doc and Feed Stock")).flatMap((s) => s.elements.filter((e): e is TableElement => e.kind === "table"));
+        assert.ok(rsGot.some((t) => t.merges?.some((m) => m.c === 0 && m.rowSpan === 3)), "running stock: farmer name merged over 3 cycles after import");
+        const plain = r.deck.slides[ai].elements.find((e): e is TableElement => e.kind === "table")!;
+        assert.equal(plain.merges, undefined, "tables without merged cells import without merges");
+    }
 
     // ---- 4. apply choices
     const next = applyImportChoices(r, { month: "2026-12", updateReports: true, auto: autoFor(11111) });

@@ -26,7 +26,8 @@ export type AiQuota = { text: { used: number; limit: number }; image: { used: nu
 export type InsightsResult = { slides: { slideId: string; bullets: { text: string; numbers: string[] }[] }[] };
 export type DraftResult = { slides: { slideId: string; text?: string; rows?: string[][] }[] };
 export type RewriteResult = { text?: string; rows?: string[][] };
-export type PhotoTableResult = { rows: string[][] };
+// merges: merged cells of `rows` (0-based, header row 0; covered cells ""). Older servers send none.
+export type PhotoTableResult = { rows: string[][]; merges?: { r: number; c: number; rowSpan: number; colSpan: number }[] };
 export type VoiceLang = AiLang | "auto";
 // bullets -> { text } ("• " lines); rows -> { rows } (header first, exactly the given headers when sent); pairs -> { rows } ([problem, solution], no header).
 export type VoiceResult = { text?: string; rows?: string[][] };

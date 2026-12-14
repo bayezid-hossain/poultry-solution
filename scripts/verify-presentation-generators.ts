@@ -61,7 +61,9 @@ const active = { items: [
 const running = G.runningStock(active, theme);
 const runTable = running[0].elements.find((e) => e.kind === "table")!;
 assert.deepEqual(runTable.kind === "table" && runTable.rows[1], ["MAIMUNA POULTRY", "1200", "1", "186.00", "29/11/2026"]);
-assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle leaves farmer cells blank");
+assert.deepEqual(runTable.kind === "table" && runTable.rows[2], ["", "1480", "30", "", ""], "same farmer's next cycle: farmer cells covered");
+assert.deepEqual(runTable.kind === "table" && runTable.merges, [{ r: 1, c: 0, rowSpan: 2, colSpan: 1 }, { r: 1, c: 3, rowSpan: 2, colSpan: 1 }, { r: 1, c: 4, rowSpan: 2, colSpan: 1 }],
+    "farmer name, main stock and last update merged over the farmer's cycles");
 
 // invalid dates and non-finite numbers render as blanks, never "Invalid Date"/"NaN"
 const badRun = G.runningStock({ items: [{ farmerId: "z", farmerName: "Z", doc: 10, age: 2, farmerMainStock: Number.NaN, mainStockUpdatedAt: "garbage" }] }, theme)[0].elements.find((e) => e.kind === "table")!;

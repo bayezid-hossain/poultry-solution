@@ -2,6 +2,7 @@
 // Only titles, numbers and slide text are sent; phone-number columns are removed here (privacy), and every
 // string and array is capped to the backend's zod limits so a request is never rejected for its size.
 import type { ChartElement, Deck, Slide, SlideElement, TableElement, TextElement } from "./model";
+import { filledRows } from "./table-merge";
 
 export type InsightSlide = {
     slideId: string;
@@ -102,7 +103,8 @@ export function insightSlides(deck: Deck): InsightSlide[] {
             continue;
         }
         const table = tableOf(s);
-        const rows = table ? table.rows : textRows(bodyTextOf(s)?.text ?? "");
+        // merged cells repeat their text on every row they cover (a farmer's name on each cycle row)
+        const rows = table ? filledRows(table.rows, table.merges) : textRows(bodyTextOf(s)?.text ?? "");
         if (!rows.length) continue;
         const prev = s.source ? merged.get(s.source) : undefined;
         if (prev) {

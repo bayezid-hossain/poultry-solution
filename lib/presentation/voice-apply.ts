@@ -1,6 +1,6 @@
 // Voice to slide and "Convert to table": applying the answers to slides. Pure functions; the caller commits the
 // result as one undo step (components/presentation/ai-jobs.ts).
-import { applyPhotoRows, normalizePhotoRows, photoRowsForTable, textHeight } from "./ai-apply";
+import { applyPhotoRows, normalizePhotoRows, normalizePhotoTable, photoRowsForTable, textHeight } from "./ai-apply";
 import { draftKindOf } from "./ai-facts";
 import { LOGO_URI } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
@@ -75,9 +75,10 @@ export function voiceTextBox(slide: Slide, bullets: string, theme: Theme): TextE
 
 // "Convert to table": the picture becomes a table at its place and layer (x, y, width kept; the table may grow
 // down to the slide's bottom), first row read as the header. Rows that do not fit go to "(continued)" slides.
-export function imageToTable(slide: Slide, imageId: string, photoRows: unknown[][], theme: Theme): { slide: Slide; extra: Slide[]; tableId?: string } {
+export function imageToTable(slide: Slide, imageId: string, photoRows: unknown[][], theme: Theme, merges?: unknown): { slide: Slide; extra: Slide[]; tableId?: string } {
     const img = slide.elements.find((e) => e.id === imageId && e.kind === "image");
-    const rows = normalizePhotoRows(photoRows);
+    const read = normalizePhotoTable(photoRows, merges);
+    const rows = read.rows;
     if (!img || !rows.length) return { slide, extra: [] };
     const table: TableElement = {
         id: newId(), kind: "table", rows, headerRow: rows.length > 1, x: img.x, y: img.y, w: img.w, h: Math.max(img.h, 26), rotation: 0, z: img.z,
@@ -85,6 +86,6 @@ export function imageToTable(slide: Slide, imageId: string, photoRows: unknown[]
         ...(img.slot ? { slot: img.slot } : {}), ...(img.animation ? { animation: img.animation } : {}),
     };
     const swapped: Slide = { ...slide, elements: slide.elements.map((e): SlideElement => (e.id === imageId ? table : e)) };
-    const out = applyPhotoRows(swapped, table.id, rows, theme);
+    const out = applyPhotoRows(swapped, table.id, rows, theme, read.merges);
     return { ...out, tableId: table.id };
 }

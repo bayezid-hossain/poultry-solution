@@ -1,5 +1,5 @@
 import { chartTableSlide, contentsSlide, tableSlides, textSlide } from "./layouts";
-import { newId, type Slide } from "./model";
+import { newId, type Slide, type TableMerge } from "./model";
 import { themed, type Theme } from "./themes";
 
 export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -83,16 +83,22 @@ export function productionRecord(rows: { farmerName: string; doc: number; surviv
 }
 
 type Active = { items: { farmerId: string; farmerName: string; farmerLocation?: string | null; doc: number; age: number; farmerMainStock?: number | null; mainStockUpdatedAt?: string | Date | null }[] };
+// One row per running cycle, sorted by farmer then age. A farmer with several cycles has the farmer-level cells
+// (name, main stock, last stock update) merged down over their cycle rows, as in the officers' own reports.
 export function runningStock(active: Active, theme: Theme): Slide[] {
     const sorted = [...active.items].sort((a, b) => a.farmerName.localeCompare(b.farmerName) || a.age - b.age);
     const rows = [["Farmer", "DOC", "Age", "Main Stock (bags)", "Last Stock Updated"]];
-    let last = "";
-    for (const c of sorted) {
-        const first = c.farmerId !== last;
+    const merges: TableMerge[] = [];
+    let start = 1;
+    sorted.forEach((c, i) => {
+        const first = i === 0 || sorted[i - 1].farmerId !== c.farmerId;
+        if (first) start = rows.length;
         rows.push([first ? c.farmerName : "", fmt(c.doc), fmt(c.age), first ? fmt(Number(c.farmerMainStock ?? 0), 2) : "", first ? ddmmyyyy(c.mainStockUpdatedAt) : ""]);
-        last = c.farmerId;
-    }
-    return tableSlides({ title: "Doc and Feed Stock and Running Doc Input In This Month", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock" }, theme);
+        const last = i === sorted.length - 1 || sorted[i + 1].farmerId !== c.farmerId;
+        const span = rows.length - start;
+        if (last && span > 1) for (const col of [0, 3, 4]) merges.push({ r: start, c: col, rowSpan: span, colSpan: 1 });
+    });
+    return tableSlides({ title: "Doc and Feed Stock and Running Doc Input In This Month", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock", merges }, theme);
 }
 
 type Farmers = { items: { id: string; name: string; location?: string | null; activeCyclesCount: number }[] };

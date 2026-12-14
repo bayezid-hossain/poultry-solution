@@ -7,55 +7,63 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import type { Slide } from "@/lib/presentation/model";
+import { sliceTable, visibleCells, type Merge } from "@/lib/presentation/table-merge";
 import type { Theme } from "@/lib/presentation/themes";
 import { RefreshCw, Square, SquareCheck } from "lucide-react-native";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from "react-native";
 
 // editableRows: cells can be corrected before applying (one text field at a time, for weak phones).
 // note: a short warning under the title.
 // slide + theme: a preview of a new slide. choice: a small either/or for how to apply (e.g. replace or add).
+// merges: merged cells of `rows` (table-merge.ts), shown merged and carried to apply.
 export type ReviewItem = {
-    id: string; title: string; text?: string; rows?: string[][]; imageUri?: string; editableRows?: boolean; note?: string;
+    id: string; title: string; text?: string; rows?: string[][]; merges?: Merge[]; imageUri?: string; editableRows?: boolean; note?: string;
     slide?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
 };
 
 const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the rest is counted
 const MAX_EDIT_ROWS = 40;   // a table read from a photo: more rows to check
 
-function RowsPreview({ rows, onEdit }: { rows: string[][]; onEdit?: (r: number, c: number, text: string) => void }) {
-    const shown = rows.slice(0, onEdit ? MAX_EDIT_ROWS : MAX_ROWS);
+const PREVIEW_W = 110, PREVIEW_H = 40;
+
+// Merged cells (`merges`, table-merge.ts) are drawn as one box; only their top-left cell can be edited.
+function RowsPreview({ rows, merges, onEdit }: { rows: string[][]; merges?: Merge[]; onEdit?: (r: number, c: number, text: string) => void }) {
+    const limit = onEdit ? MAX_EDIT_ROWS : MAX_ROWS;
+    const shown = useMemo(() => sliceTable({ rows, merges: merges ?? [] }, 0, limit), [rows, merges, limit]);
+    const nCols = Math.max(1, ...shown.rows.map((r) => r.length));
+    const cells = useMemo(() => visibleCells(shown.rows.length, nCols, shown.merges), [shown.rows.length, nCols, shown.merges]);
     const [cell, setCell] = useState<{ r: number; c: number } | null>(null);
     return (
         <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View>
-                {shown.map((r, i) => (
-                    <View key={i} className="flex-row">
-                        {r.map((c, j) => {
-                            const box = `border border-border px-2 py-1 ${i === 0 ? "bg-muted" : "bg-background"}`;
-                            const label = `text-xs text-foreground ${i === 0 ? "font-bold" : ""}`;
-                            if (onEdit && cell?.r === i && cell.c === j) {
-                                return (
-                                    <View key={j} style={{ width: 110 }} className={`${box} border-primary`}>
-                                        <TextInput value={c} autoFocus onChangeText={(t) => onEdit(i, j, t)} onBlur={() => setCell(null)} onSubmitEditing={() => setCell(null)}
-                                            accessibilityLabel={`Row ${i + 1}, column ${j + 1}`} className={`${label} p-0`} />
-                                    </View>
-                                );
-                            }
-                            return onEdit ? (
-                                <Pressable key={j} style={{ width: 110 }} className={box} onPress={() => setCell({ r: i, c: j })}
-                                    accessibilityRole="button" accessibilityLabel={`Edit row ${i + 1}, column ${j + 1}: ${c}`}>
-                                    <Text numberOfLines={2} className={label}>{c}</Text>
-                                </Pressable>
-                            ) : (
-                                <View key={j} style={{ width: 110 }} className={box}>
-                                    <Text numberOfLines={2} className={label}>{c}</Text>
+                <View style={{ width: nCols * PREVIEW_W, height: shown.rows.length * PREVIEW_H }}>
+                    {cells.map(({ r: i, c: j, rowSpan, colSpan }) => {
+                        const c = shown.rows[i]?.[j] ?? "";
+                        const pos = { position: "absolute" as const, left: j * PREVIEW_W, top: i * PREVIEW_H, width: colSpan * PREVIEW_W, height: rowSpan * PREVIEW_H };
+                        const box = `border border-border px-2 justify-center ${i === 0 ? "bg-muted" : "bg-background"}`;
+                        const label = `text-xs text-foreground ${i === 0 ? "font-bold" : ""}`;
+                        if (onEdit && cell?.r === i && cell.c === j) {
+                            return (
+                                <View key={`${i}-${j}`} style={pos} className={`${box} border-primary`}>
+                                    <TextInput value={c} autoFocus onChangeText={(t) => onEdit(i, j, t)} onBlur={() => setCell(null)} onSubmitEditing={() => setCell(null)}
+                                        accessibilityLabel={`Row ${i + 1}, column ${j + 1}`} className={`${label} p-0`} />
                                 </View>
                             );
-                        })}
-                    </View>
-                ))}
-                {rows.length > shown.length ? <Text variant="muted" className="text-xs mt-1">+ {rows.length - shown.length} more rows{onEdit ? " (check them on the slides)" : ""}</Text> : null}
+                        }
+                        return onEdit ? (
+                            <Pressable key={`${i}-${j}`} style={pos} className={box} onPress={() => setCell({ r: i, c: j })}
+                                accessibilityRole="button" accessibilityLabel={`Edit row ${i + 1}, column ${j + 1}: ${c}`}>
+                                <Text numberOfLines={2 * rowSpan} className={label}>{c}</Text>
+                            </Pressable>
+                        ) : (
+                            <View key={`${i}-${j}`} style={pos} className={box}>
+                                <Text numberOfLines={2 * rowSpan} className={label}>{c}</Text>
+                            </View>
+                        );
+                    })}
+                </View>
+                {rows.length > shown.rows.length ? <Text variant="muted" className="text-xs mt-1">+ {rows.length - shown.rows.length} more rows{onEdit ? " (check them on the slides)" : ""}</Text> : null}
             </View>
         </ScrollView>
     );
@@ -152,7 +160,7 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                     </View>
                                 )}
                                 {it.rows && <View className={on ? "" : "opacity-50"}>
-                                    <RowsPreview rows={it.rows} onEdit={it.editableRows && on ? (r, c, t) => setCell(it.id, r, c, t) : undefined} />
+                                    <RowsPreview rows={it.rows} merges={it.merges} onEdit={it.editableRows && on ? (r, c, t) => setCell(it.id, r, c, t) : undefined} />
                                 </View>}
                                 {it.imageUri && (
                                     <Image source={{ uri: it.imageUri }} resizeMode="contain" accessibilityLabel="Generated image"

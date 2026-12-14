@@ -43,7 +43,10 @@ export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: st
 export type TextElement = Base & { kind: "text"; text: string; runs?: TextRun[]; aiRole?: "insights" };
 export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number; naturalH: number; crop: Crop; flipH: boolean; flipV: boolean };
 // linkedChartId: the table mirrors that chart's data (rewritten whenever the chart data is saved).
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string };
+// merges: merged cells (table-merge.ts): 0-based rectangles into `rows`, the text in the top-left cell, covered
+// cells "". Missing on older decks and on tables without merged cells; readers clean them (mergesOf).
+export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: number };
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[] };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
