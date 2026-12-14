@@ -17,24 +17,42 @@ export type ElementStyle = {
     font?: "title" | "body";
     radius?: number;            // units
     borderColor?: string;
+    // Theme roles of the colours above (see themes.ts restyleDeck): "bodyColor", "accent@40" (token + alpha byte).
+    // A colour with a role follows the deck's theme; one without (the officer's own pick) stays.
+    // Missing `roles` (decks made before themes could be switched): colours are matched against the theme.
+    roles?: { color?: string; fill?: string; borderColor?: string };
 };
 
-type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyle; locked?: boolean };
+export type AnimationEffect = "appear" | "fade" | "flyIn" | "zoom";
+// The edge a "fly in" element comes from: up = from the top, down = from the bottom.
+export type AnimationDirection = "left" | "right" | "up" | "down";
+// Entrance effect. Elements with the same order play together on one click; orders are 1..n (animation.ts).
+export type Animation = { effect: AnimationEffect; order: number; direction?: AnimationDirection };
+export type Transition = "none" | "fade" | "push";
+
+// slot: the element's place in its slide's layout ("title", "chart", "photo", "deco:band", ...), used by
+// layout-variants.ts to move it when the layout changes. Missing on older slides (found by heuristics).
+type Base = Rect & { id: string; rotation: number; z: number; style: ElementStyle; locked?: boolean; slot?: string; animation?: Animation };
 
 // One piece of a text element with its own formatting on top of the element's style (see rich-text.ts).
 // b/i/u: bold/italic/underline on (true) or off (false); c: colour "#RRGGBB". A missing key = the element's style.
-export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: string };
+// cr: theme role of `c` (see ElementStyle.roles); dropped whenever `c` changes.
+export type TextRun = { t: string; b?: boolean; i?: boolean; u?: boolean; c?: string; cr?: string };
 // `text` is always the plain text. `runs` (optional) splits it into formatted pieces: their `t` joined === text.
 // aiRole "insights": the AI "Key insights" panel (ai-apply.ts); re-running insights replaces only this element.
 export type TextElement = Base & { kind: "text"; text: string; runs?: TextRun[]; aiRole?: "insights" };
 export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number; naturalH: number; crop: Crop; flipH: boolean; flipV: boolean };
 // linkedChartId: the table mirrors that chart's data (rewritten whenever the chart data is saved).
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string };
+// merges: merged cells (table-merge.ts): 0-based rectangles into `rows`, the text in the top-left cell, covered
+// cells "". Missing on older decks and on tables without merged cells; readers clean them (mergesOf).
+export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: number };
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[] };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
 export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
-export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" };
+// shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
+export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
 
 export type SlideType = "title" | "contents" | "section" | "text" | "table" | "chart" | "chartTable" | "photos" | "image" | "custom";
@@ -43,11 +61,17 @@ export type Slide = {
     type: SlideType;
     layoutId: string;
     source?: string;            // generator key for automatic slides
+    reportSource?: string;      // an imported slide recognised as this report but kept as imported ("Update from my data" rebuilds it)
     title?: string;             // used by the contents slide
-    transition: "none" | "fade" | "push";
+    transition: Transition;
     elements: SlideElement[];
     hidden?: boolean;
+    background?: string;        // "#RRGGBB" slide colour (imported slides); missing = the theme's colour for the type
 };
+
+// The slide's background colour: its own (imported slides) or the theme's for its type.
+export const slideBackground = (s: Pick<Slide, "type" | "background">, theme: { background: string; titleBackground: string }) =>
+    s.background ?? (s.type === "title" || s.type === "section" ? theme.titleBackground : theme.background);
 
 export type Deck = {
     id: string;
@@ -96,11 +120,21 @@ export function moveSlide(deck: Deck, from: number, to: number): Deck {
     return touch({ ...deck, slides });
 }
 
+// Gives a slide's elements new ids, keeping a table linked to its chart (linkedChartId follows the chart's new id).
+export function withNewIds<E extends SlideElement>(elements: E[]): E[] {
+    const ids = new Map(elements.map((e) => [e.id, newId()]));
+    return elements.map((e) => {
+        const out = { ...e, id: ids.get(e.id)! };
+        if (out.kind === "table" && out.linkedChartId) out.linkedChartId = ids.get(out.linkedChartId);
+        return out;
+    });
+}
+
 export function duplicateSlide(deck: Deck, slideId: string): Deck {
     const i = deck.slides.findIndex((s) => s.id === slideId);
     if (i < 0) return deck;
     const src = deck.slides[i];
-    const copy: Slide = { ...src, id: newId(), elements: (JSON.parse(JSON.stringify(src.elements)) as SlideElement[]).map((e) => ({ ...e, id: newId() })) };
+    const copy: Slide = { ...src, id: newId(), elements: withNewIds(JSON.parse(JSON.stringify(src.elements)) as SlideElement[]) };
     return addSlide(deck, copy, i + 1);
 }
 

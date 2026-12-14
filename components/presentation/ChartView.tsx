@@ -4,9 +4,6 @@ import type { Theme } from "@/lib/presentation/themes";
 import { memo, useMemo } from "react";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
-const GRID = "#E3E8E4";
-const LABEL = "#3B4A42";
-
 // Integers as-is, decimals to at most 2 places (trailing zeros dropped).
 export function formatChartValue(v: number): string {
     if (Number.isInteger(v)) return String(v);
@@ -50,10 +47,10 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
     return (
         <Svg width={width} height={height}>
             {ticks.map((t, i) => (
-                <Line key={`g${i}`} x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />
+                <Line key={`g${i}`} x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={theme.gridColor} strokeWidth={1} />
             ))}
             {ticks.map((t, i) => (
-                <SvgText key={`gl${i}`} x={padL - 4 * fontScale} y={y(t) + fs / 3} fontSize={fs * 0.9} fill={LABEL} textAnchor="end">
+                <SvgText key={`gl${i}`} x={padL - 4 * fontScale} y={y(t) + fs / 3} fontSize={fs * 0.9} fill={theme.bodyColor} textAnchor="end">
                     {formatChartValue(Math.round(t * 100) / 100)}
                 </SvgText>
             ))}
@@ -84,7 +81,7 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                     s.values.slice(0, n).map((v, i) =>
                         !valid(v) ? null : (
                             <SvgText key={`bv${si}-${i}`} x={padL + i * slot + slot * 0.2 + si * barW + barW / 2} y={Math.min(y(v), y0) - 3}
-                                fontSize={fs} fill={LABEL} textAnchor="middle">{formatChartValue(v)}</SvgText>
+                                fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{formatChartValue(v)}</SvgText>
                         ),
                     ),
                 )}
@@ -92,12 +89,12 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                 lines.map((s, si) =>
                     s.values.slice(0, n).map((v, i) =>
                         !valid(v) ? null : (
-                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={fs} fill={LABEL} textAnchor="middle">{formatChartValue(v)}</SvgText>
+                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{formatChartValue(v)}</SvgText>
                         ),
                     ),
                 )}
             {el.categories.map((c, i) => (
-                <SvgText key={`c${i}`} x={cx(i)} y={height - 6 * fontScale} fontSize={fs} fill={LABEL} textAnchor="middle">{c}</SvgText>
+                <SvgText key={`c${i}`} x={cx(i)} y={height - 6 * fontScale} fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{c}</SvgText>
             ))}
         </Svg>
     );
