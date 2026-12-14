@@ -1,5 +1,6 @@
 import { ActionSheet, ConfirmSheet, PromptSheet } from "@/components/presentation/EditModals";
 import { ImportReview } from "@/components/presentation/ImportReview";
+import { ThemeRow } from "@/components/presentation/ThemePicker";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -7,13 +8,15 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
-import { expoFiles } from "@/lib/presentation/expo-files";
-import { fetchAutoData } from "@/lib/presentation/fetch-data";
+import { fetchAutoData, noOrgMessage } from "@/lib/presentation/fetch-data";
 import { applyImportChoices, defaultImportMonth } from "@/lib/presentation/import-apply";
 import { discardImportedMedia, pickPptx, saveImportedMedia } from "@/lib/presentation/import-files";
 import { ImportError, importErrorCode, importPptx, type ImportResult } from "@/lib/presentation/pptx-import";
-import { createDeckStore, type DeckSummary } from "@/lib/presentation/storage";
+import { type DeckSummary } from "@/lib/presentation/storage";
+import { deckStore as store, flushPendingSave, loadDeck } from "@/lib/presentation/use-deck";
 import { newId } from "@/lib/presentation/model";
+import { latestTarget, targetHistory } from "@/lib/presentation/targets";
+import { restyleDeck } from "@/lib/presentation/themes";
 import { buildDeck, carryOver, departmentLine, EMPTY_AUTO, type AutoData } from "@/lib/presentation/templates";
 import { trpc } from "@/lib/trpc";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -22,7 +25,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, View } from "react-native";
 import { toast } from "sonner-native";
 
-const store = createDeckStore(expoFiles);
+// The deck list shares the editor's store (lib/presentation/use-deck.ts): saves of one deck are queued per
+// store, and a second store racing the editor's last save could delete the deck file. Decks are read with
+// loadDeck, which writes out a save still pending from the editor first.
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 const thisMonth = () => {
@@ -53,8 +58,11 @@ export default function PresentationsScreen() {
     const [review, setReview] = useState<{ result: ImportResult; name: string; month: string } | null>(null);
     const [importCreating, setImportCreating] = useState(false);
     const creating = useRef(false);
-    // DOC targets stored in the newest deck; used to pre-fill the target and to seed a fresh deck.
+    // DOC targets typed in all saved decks (newer decks win): pre-fill / hint the target and seed a fresh deck.
     const [storedTargets, setStoredTargets] = useState<Record<string, number>>({});
+    // Starting theme: the newest deck's until the officer picks one.
+    const [themeId, setThemeId] = useState("newhope");
+    const themePicked = useRef(false);
     // Long-press: the menu sheet, then the rename prompt or the delete confirmation for that deck.
     const [sheet, setSheet] = useState<{ deck: DeckSummary; mode: "menu" | "rename" | "delete" } | null>(null);
     const closeSheet = useCallback(() => setSheet(null), []);
@@ -64,19 +72,22 @@ export default function PresentationsScreen() {
             .list()
             .then(async (list) => {
                 setDecks(list);
-                const newest = list[0] ? await store.load(list[0].id).catch(() => null) : null;
-                setStoredTargets(newest?.targets ?? {});
+                const newest = list[0] ? await loadDeck(list[0].id).catch(() => null) : null;
+                setStoredTargets(targetHistory(list));
+                if (newest?.themeId && !themePicked.current) setThemeId(newest.themeId);
             })
             .catch(() => toast.error("Could not load presentations"));
     }, []);
 
     useFocusEffect(reload);
 
-    // Pre-fill the target when the newest deck already has one for the selected month.
+    // Pre-fill the target when a deck already has one typed for the selected month; otherwise the hint shows the
+    // target carried from an earlier month (typing a value overrides it from that month on).
     useEffect(() => {
         const t = storedTargets[month];
         if (t != null) setTarget(String(t));
     }, [month, storedTargets]);
+    const carried = isValidMonth(month) && storedTargets[month] == null ? latestTarget([storedTargets], month) : undefined;
 
     const monthOk = isValidMonth(month);
 
@@ -88,7 +99,7 @@ export default function PresentationsScreen() {
         }
         const orgId = membership?.orgId;
         if (!orgId) {
-            toast.error("Your organization is still loading. Try again in a moment.");
+            toast.error(noOrgMessage(membership));
             return;
         }
         creating.current = true;
@@ -108,14 +119,15 @@ export default function PresentationsScreen() {
             if (fromLast && decks.length > 0) {
                 // The newest deck for an earlier month, or the most recently edited deck.
                 const prev = [...decks].filter((d) => d.month < month).sort((a, b) => b.month.localeCompare(a.month))[0] ?? decks[0];
-                deck = carryOver(await store.load(prev.id), { month, auto, targets: typed });
+                deck = carryOver(await loadDeck(prev.id), { month, auto: { ...auto, targetHistory: storedTargets }, targets: typed });
+                if (deck.themeId !== themeId) deck = restyleDeck(deck, themeId);
             } else {
                 deck = buildDeck({
                     month,
                     officerName: session?.user?.name ?? "",
                     department: departmentLine(membership?.orgName, session?.user?.branchName),
-                    themeId: "newhope",
-                    auto,
+                    themeId,
+                    auto: { ...auto, targetHistory: storedTargets },
                     targets: { ...storedTargets, ...typed },
                 });
             }
@@ -161,27 +173,35 @@ export default function PresentationsScreen() {
         setReview(null);
     };
 
-    const createFromImport = async ({ month: m, update }: { month: string; update: Set<number> }) => {
+    const createFromImport = async ({ month: m, updateReports: wantUpdate }: { month: string; updateReports: boolean }) => {
         if (!review || importCreating) return;
         setImportCreating(true);
         try {
-            // Report data only when a slide is rebuilt from it.
+            // Report data only when report slides are rebuilt from it.
             let auto: AutoData = EMPTY_AUTO;
-            if (update.size) {
+            let updateReports = wantUpdate;
+            if (updateReports) {
                 const orgId = membership?.orgId;
-                if (!orgId) {
-                    toast.error("Your organization is still loading. Try again in a moment.");
+                if (!orgId && (membership?.status === "NO_ORG" || membership?.status === "PENDING" || membership?.status === "REJECTED")) {
+                    // No organization: the import still works, report slides stay as imported.
+                    updateReports = false;
+                    toast(noOrgMessage(membership));
+                } else if (!orgId) {
+                    toast.error(noOrgMessage(membership));
                     return;
                 }
+            }
+            if (updateReports) {
+                const orgId = membership!.orgId!;
                 try {
-                    auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName };
+                    auto = { ...(await fetchAutoData(utils, orgId, m)), orgName: membership?.orgName, targetHistory: storedTargets };
                 } catch (e) {
                     console.warn("Presentation report data failed to load", e);
                     toast.error(LOAD_ERROR);
                     return;
                 }
             }
-            const deck = applyImportChoices(review.result, { month: m, update, auto });
+            const deck = applyImportChoices(review.result, { month: m, updateReports, auto });
             await store.save(deck);
             // Pictures of slides that were rebuilt from data are not used by the new deck.
             const used = new Set(deck.slides.flatMap((s) => s.elements.map((e) => (e.kind === "image" ? e.uri : ""))));
@@ -201,7 +221,7 @@ export default function PresentationsScreen() {
     const rename = async (d: DeckSummary, title: string) => {
         setSheet(null);
         try {
-            const deck = await store.load(d.id);
+            const deck = await loadDeck(d.id);
             await store.save({ ...deck, title, updatedAt: new Date().toISOString() });
             toast.success("Presentation renamed");
         } catch (e) {
@@ -213,7 +233,7 @@ export default function PresentationsScreen() {
 
     const duplicate = async (d: DeckSummary) => {
         try {
-            const deck = await store.load(d.id);
+            const deck = await loadDeck(d.id);
             const now = new Date().toISOString();
             // Photos live in one shared folder and are only deleted when no deck uses them, so the copy can share them.
             await store.save({ ...deck, id: newId(), title: `${deck.title} (copy)`, createdAt: now, updatedAt: now });
@@ -228,6 +248,7 @@ export default function PresentationsScreen() {
     const remove = async (d: DeckSummary) => {
         setSheet(null);
         try {
+            await flushPendingSave(d.id);   // a late save must not bring the deck back
             await store.remove(d.id);
             toast.success("Presentation deleted");
         } catch {
@@ -278,7 +299,7 @@ export default function PresentationsScreen() {
                         <Input
                             value={target}
                             onChangeText={(t) => setTarget(t.replace(/\D/g, ""))}
-                            placeholder="Optional"
+                            placeholder={carried != null ? `${carried.toLocaleString("en-US")} (from earlier)` : "Optional"}
                             keyboardType="number-pad"
                             editable={!busy}
                             className="h-11 rounded-xl"
@@ -286,6 +307,11 @@ export default function PresentationsScreen() {
                     </View>
                 </View>
                 {!monthOk && <Text className="text-xs text-destructive -mt-2">Use the format YYYY-MM, for example 2026-12.</Text>}
+
+                <View className="gap-1">
+                    <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Theme</Text>
+                    <ThemeRow selected={themeId} disabled={!!busy} onPick={(id) => { themePicked.current = true; setThemeId(id); }} />
+                </View>
 
                 <View className="flex-row gap-3">
                     <Button className="flex-1 h-12 rounded-xl" disabled={!!busy || !monthOk} onPress={() => create(false)}>

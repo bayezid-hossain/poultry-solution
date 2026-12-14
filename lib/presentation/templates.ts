@@ -1,11 +1,13 @@
+import type { PresentationExtras } from "./extras";
 import * as G from "./generators";
 import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
-import { monthLabel, newDeck, newId, type Deck, type Slide, type TextElement } from "./model";
+import { monthLabel, newDeck, newId, withNewIds, type Deck, type Slide, type TableElement, type TextElement } from "./model";
 import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
 import { seasonContent } from "./season-content";
+import { effectiveTargets } from "./targets";
 import { getTheme, type Theme } from "./themes";
 
-type FarmerItem = Parameters<typeof G.emptyFarmers>[0]["items"][number] & { createdAt?: string | Date | null };
+type FarmerItem = G.FarmerRow;
 // Price policy rows from officer.pricePolicies.list (decimal columns arrive as strings).
 export type PolicyRow = { effectiveFrom: string | Date; baseSellPrice: string; docPricePerBird?: string | number | null; feedPricePerBag?: string | number | null };
 
@@ -18,6 +20,10 @@ export type AutoData = {
     policies: PolicyRow[];
     orgName?: string | null;   // the officer's organization (own row of the policy table)
     placedThisMonth: number;
+    // officer.reports.presentationExtras; missing on an older server (those slides fall back to the data above)
+    extras?: PresentationExtras;
+    // Typed DOC targets of every saved deck (targets.ts targetHistory); the deck's own typed targets win over them.
+    targetHistory?: Record<string, number>;
 };
 
 // Department line on the title slide.
@@ -37,12 +43,11 @@ export const contentsItems = (month: string) => ["DOC Placements & Overview", "C
 // Kept for callers that want the list without a month (season word is generic).
 export const SECTIONS = contentsItems("2026-01").map((t) => (t === "Winter Management" ? "Seasonal Management" : t));
 
-const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const COMPETITORS = ["CP", "ACI", "Paragon", "Alal 71", "Suguna", "Kazi", "Mars", "Agro Get", "Biswash", "Abir", "Towa", "Other"];
 // Competitors listed under the officer's own organization (first row) in the policy table.
 export const POLICY_COMPETITORS = ["C.P Company", "Paragon", "March Feed", "Tamim Agro", "Kazi Farm", "Biswas", "Suguna"];
 const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
-const EQUIPMENT_HEAD = ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"];
+const EQUIPMENT_HEAD = G.EQUIPMENT_HEAD;
 const TARGETS_TEXT = "1. Keep mortality under 5%\n2. Achieve FCR under 1.55\n3. Ensure 100% farmer brooding training.\n4. Improve documentation & farm management.\n5. Clear feed stock batch wise.\n6. Select good farmers and avoid bad farmers.\n7. Maintain target DOC, feed and sale properly.";
 const WORK_PLAN_TEXT = "1. Search and develop new farmers to expand the business.\n2. Motivate farmers to do business with us.\n3. Ensure maximum supervision for every farm.\n4. Keep farm mortality as low as possible.\n5. Develop regular parties/traders who take our ready broiler continuously.\n6. Increase supervision so that illegal loss of chickens does not occur at farmer level.\n7. Fulfil my target every month.";
 const CAPTION = "Name:\nCapacity:  Pcs\nLocation:";
@@ -57,25 +62,10 @@ function fitTitles(slides: Slide[]): Slide[] {
     });
 }
 
-const cleanLoc = (l?: string | null) => (l ?? "").trim().replace(/\s+/g, " ");
 // Distinct locations grouped ignoring case/extra spaces; most farmers first (ties: first seen).
 // The label is the spelling used most in that group.
 export function farmerAreas(f: { items: FarmerItem[] }): { name: string; count: number }[] {
-    const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
-    for (const x of f.items) {
-        const sp = G.realLocation(x.location);   // "Nothing", "None", "-" ... are not areas
-        if (!sp) continue;
-        const k = sp.toLowerCase();
-        const g = groups.get(k) ?? { count: 0, spellings: new Map<string, number>() };
-        g.count++;
-        g.spellings.set(sp, (g.spellings.get(sp) ?? 0) + 1);
-        groups.set(k, g);
-    }
-    return [...groups.values()].map((g) => {
-        let name = "", n = 0;
-        for (const [sp, c] of g.spellings) if (c > n) { name = sp; n = c; }
-        return { name, count: g.count };
-    }).sort((a, b) => b.count - a.count);
+    return G.areaGroups(f).map((g) => ({ name: g.name, count: g.ids.length }));
 }
 
 function latestPolicy(policies: PolicyRow[], month: string): PolicyRow | undefined {
@@ -105,19 +95,28 @@ export const PROBLEMS_ROWS: string[][] = [
 
 function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme): Record<string, Slide[]> {
     const year = Number(month.slice(0, 4));
-    const target = targets[month] ?? 0;
+    // Typed targets carry forward: a month without one shows the latest earlier target (targets.ts).
+    const eff = effectiveTargets([auto.targetHistory, targets], year);
+    const target = eff[month] ?? 0;
     const all: Record<string, Slide[]> = {
         targetVsAchievement: [G.targetVsAchievement({ placed: auto.placedThisMonth, target }, theme)],
         areaVolume: [G.areaVolume(auto.placements, auto.farmers, { placed: auto.placedThisMonth, target }, theme)],
-        docByMonth: [G.docPlacementByMonth(auto.annual, targets, theme, year)],
+        docByMonth: [G.docPlacementByMonth(auto.annual, eff, theme, year)],
         runningStock: G.runningStock(auto.active, theme),
-        emptyFarmers: G.emptyFarmers(auto.farmers, theme),
+        emptyFarmers: G.emptyFarmers(auto.farmers, theme, auto.extras),
         productionRecord: G.productionRecord(auto.production, theme),
         annualPerformance: G.annualPerformance(auto.annual, theme),
-        feedByMonth: [G.feedByMonth(auto.annual, theme)],
+        feedByMonth: [G.feedByMonth(auto.annual, theme, auto.extras)],
         fcrByMonth: [G.fcrByMonth(auto.annual, theme)],
         priceSummary: [G.priceSummary(auto.annual, auto.policies, year, theme)],
         seasonManagement: seasonSlides(month, theme),
+        farmerCapacity: [G.farmerCapacity(auto.farmers, theme, auto.extras)],
+        farmList: G.farmList(auto.farmers, theme, auto.extras),
+        customers: G.customers(theme, auto.extras),
+        farmVisit: [G.farmVisit(month, theme, auto.extras)],
+        problemsByMonth: [G.problemsByMonth(month, theme, auto.extras)],
+        additions: G.additions(auto.farmers, month, theme, auto.extras),
+        cancellations: G.cancellations(theme, auto.extras),
     };
     for (const k of Object.keys(all)) all[k] = fitTitles(all[k]);
     return all;
@@ -154,19 +153,7 @@ const manual = {
         return textSlide({ title: "Working Area", body: `This year my working area was:\n${list}` }, t);
     },
     competitorCapacity: (t: Theme) => chartTableSlide({ title: "Area Wise Other Company Capacity", chartType: "bar", categories: [...COMPETITORS], series: [{ name: "Volume", values: COMPETITORS.map(() => null) }] }, t),
-    farmerNo: (t: Theme, auto: AutoData) => {
-        const areas = farmerAreas(auto.farmers).slice(0, 8);
-        const categories = areas.length ? [...areas.map((a) => a.name), "Total"] : ["Area 1", "Area 2", "Total"];
-        const counts = areas.length ? [...areas.map((a) => a.count), auto.farmers.items.length] : categories.map(() => null);
-        return chartTableSlide({ title: "My Area-Based Farmer No & Capacity", chartType: "bar", categories, series: [{ name: "Farmer No", values: counts }, { name: "Total Quantity", values: categories.map(() => null) }] }, t);
-    },
-    farmEquipment: (t: Theme, auto: AutoData) => {
-        const farms = [...auto.farmers.items].sort((a, b) => Number(b.activeCyclesCount > 0) - Number(a.activeCyclesCount > 0) || a.name.localeCompare(b.name));
-        const rows = farms.length ? farms.map((f) => [f.name, "", cleanLoc(f.location), "", "", ""]) : [empty(6)];
-        return tableSlides({ title: "Total Farm List and Equipment", rows: [EQUIPMENT_HEAD, ...rows], headerRow: true }, t);
-    },
     ownEquipment: (t: Theme) => tableSlides({ title: "Own Farms Equipment", rows: rowsOf(EQUIPMENT_HEAD, 1), headerRow: true }, t),
-    customers: (t: Theme) => tableSlides({ title: "Broiler Customer List", rows: rowsOf(["Farmer Name", "Quantity/Pcs/Day", "Location", "Mobile", "Remark"], 3), headerRow: true }, t),
     companyPolicy: (t: Theme, auto: AutoData, month: string) => {
         const p = latestPolicy(auto.policies ?? [], month);
         // Own organization first (filled from the officer's price policy), then the competitors; a competitor
@@ -177,26 +164,7 @@ const manual = {
         const rows = [ownRow, ...others.map((c) => [c, "", "", ""])];
         return tableSlides({ title: "Broiler Contract Farming Other Companies Policy", rows: [["Company Name", "DOC Price/Pcs", "Feed Price/Bag", "Ready Broiler Price/Kg"], ...rows], headerRow: true }, t);
     },
-    farmVisit: (t: Theme, month: string) => {
-        const s = chartTableSlide({ title: "Month Wise Daily Avg. Farm Visit", chartType: "bar", categories: [...G.MONTHS_SHORT], series: [{ name: "Visits", values: G.MONTHS_SHORT.map(() => null) }] }, t);
-        s.elements.push({ id: newId(), kind: "text", text: `January To December - ${month.slice(0, 4)}`, x: 64, y: 98, w: 700, h: 30, rotation: 0, z: 3, style: { fontSize: 14, italic: true, color: t.bodyColor } });
-        return s;
-    },
     otherProduction: (t: Theme) => tableSlides({ title: "Other Company Production Record In This Month", rows: rowsOf(["Name", "Company", "Doc", "Age", "A wt", "Fcr", "Profit"], 3), headerRow: true }, t),
-    problemsByMonth: (t: Theme, month: string) => textSlide({ title: `Faced with problems from Jan To Dec - ${month.slice(0, 4)}`, body: MONTH_NAMES.map((m) => `${m}: `).join("\n") }, t),
-    additions: (t: Theme, auto: AutoData, month: string) => {
-        const [y, m] = month.split("-").map(Number);
-        const names = MONTH_NAMES.map(() => [] as string[]);
-        for (const f of auto.farmers.items) {
-            if (!f.createdAt) continue;
-            const d = new Date(f.createdAt);
-            if (Number.isNaN(d.getTime()) || d.getFullYear() !== y || d.getMonth() + 1 > m) continue;
-            names[d.getMonth()].push(f.name);
-        }
-        const rows = MONTH_NAMES.map((mn, i) => [mn, names[i].join(", "), "", ""]);
-        return tableSlides({ title: "Jan – Dec Addition Farm List", rows: [["Month", "Name", "Capacity", "Total"], ...rows, ["Total", "", "", ""]], headerRow: true }, t);
-    },
-    cancellations: (t: Theme) => tableSlides({ title: "Jan – Dec Cancelation Farm List", rows: [["Month", "Name", "Capacity"], ...MONTH_NAMES.map((mn) => [mn, "", ""]), ["Total", "", ""]], headerRow: true }, t),
     // Long sentences: smaller text and taller rows so each answer fits in two lines (the app shows two lines per cell).
     problemsSolution: (t: Theme) => tableSlides({ title: "Problems & Solution", rows: PROBLEMS_ROWS.map((r) => [...r]), headerRow: true }, t)
         .map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, h: 60 * e.rows.length, style: { ...e.style, fontSize: 10 } } : e)) })),
@@ -212,15 +180,15 @@ function assemble(month: string, officerName: string, department: string, theme:
         manual.workingArea(theme, auto),
         manual.competitorCapacity(theme),
         ...a.targetVsAchievement, ...a.areaVolume,
-        manual.farmerNo(theme, auto),
+        ...a.farmerCapacity,
         ...a.docByMonth, ...a.runningStock, ...a.emptyFarmers,
-        ...manual.farmEquipment(theme, auto), ...manual.ownEquipment(theme),
-        ...manual.customers(theme), ...manual.companyPolicy(theme, auto, month),
-        manual.farmVisit(theme, month),
+        ...a.farmList, ...manual.ownEquipment(theme),
+        ...a.customers, ...manual.companyPolicy(theme, auto, month),
+        ...a.farmVisit,
         sectionSlide({ title: "Analysis of Production Record" }, theme),
         ...a.productionRecord, ...a.annualPerformance, ...manual.otherProduction(theme),
-        ...a.feedByMonth, manual.problemsByMonth(theme, month),
-        ...manual.additions(theme, auto, month), ...manual.cancellations(theme),
+        ...a.feedByMonth, ...a.problemsByMonth,
+        ...a.additions, ...a.cancellations,
         ...a.fcrByMonth, ...a.priceSummary,
         sectionSlide({ title: `Problems and ${seasonOf(month)} Management` }, theme),
         ...a.seasonManagement,
@@ -238,6 +206,65 @@ export function buildDeck(p: { month: string; officerName: string; department: s
     const theme = getTheme(p.themeId);
     const d = newDeck({ month: p.month, officerName: p.officerName, themeId: p.themeId });
     return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme), p.auto) };
+}
+
+// Columns of a regenerated report the data cannot fill, typed by the officer: kept from the slides being replaced,
+// matched by the row's name (first column, case and spacing ignored), and only where the fresh cell is empty.
+const TYPED_COLUMNS: Record<string, string[]> = {
+    farmList: ["Quantity", "Fan", "Sprinkler/Shower", "Generator"],
+    customers: ["Quantity/Pcs/Day", "Location", "Mobile", "Remark"],
+};
+const keyOfName = (v: string | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+export function keepTypedCells(source: string, old: Slide[], fresh: Slide[]): Slide[] {
+    const cols = TYPED_COLUMNS[source];
+    if (!cols) return fresh;
+    const tables = (list: Slide[]) => list.flatMap((s) => s.elements.filter((e): e is TableElement => e.kind === "table" && e.headerRow));
+    const typed = new Map<string, Map<string, string>>();   // name -> header -> value
+    for (const t of tables(old)) {
+        const head = t.rows[0] ?? [];
+        for (const r of t.rows.slice(1)) {
+            const name = keyOfName(r[0]);
+            if (!name) continue;
+            const m = typed.get(name) ?? new Map<string, string>();
+            head.forEach((h, c) => { if (cols.includes(h.trim()) && (r[c] ?? "").trim() && !m.has(h.trim())) m.set(h.trim(), r[c]); });
+            typed.set(name, m);
+        }
+    }
+    if (!typed.size) return fresh;
+    return fresh.map((s) => ({
+        ...s,
+        elements: s.elements.map((e) => {
+            if (e.kind !== "table" || !e.headerRow) return e;
+            const head = e.rows[0] ?? [];
+            return { ...e, rows: e.rows.map((r, i) => {
+                const m = i === 0 ? undefined : typed.get(keyOfName(r[0]));
+                return m ? r.map((v, c) => (v.trim() ? v : m.get(head[c]?.trim() ?? "") ?? v)) : r;
+            }) };
+        }),
+    }));
+}
+
+// The report a slide shows: its generator, or the report an imported slide was recognised as.
+export const reportSourceOf = (s: Slide): string | undefined => s.source ?? s.reportSource;
+
+// "Update from my data" on one slide: every slide of that report (e.g. a table and its "(continued)" slides,
+// or a copy the officer made) is replaced by ONE fresh set built from `auto` for the deck's own month and DOC
+// targets, placed where the first of them was. Same rule as carryOver: the first one's `hidden` flag applies
+// to the whole set. Fresh slides use the deck's current theme. Other slides are untouched.
+// Returns the deck unchanged when the source is not a report.
+export function refreshSource(deck: Deck, source: string, auto: AutoData): Deck {
+    const built = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId))[source];
+    if (!built || !deck.slides.some((s) => reportSourceOf(s) === source)) return deck;
+    const fresh = keepTypedCells(source, deck.slides.filter((s) => reportSourceOf(s) === source), built);
+    const slides: Slide[] = [];
+    let placed = false;
+    for (const s of deck.slides) {
+        if (reportSourceOf(s) !== source) { slides.push(s); continue; }
+        if (placed) continue;
+        slides.push(...fresh.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+        placed = true;
+    }
+    return { ...deck, slides, updatedAt: new Date().toISOString() };
 }
 
 // New month from an existing deck: automatic slides are regenerated in place (same order),
@@ -274,7 +301,7 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
         ...s,
         id: newId(),
         title: onlyExact || s.title == null ? s.title : relabel(s.title),
-        elements: s.elements.map((e) => (e.kind !== "text" ? { ...e, id: newId() } : { ...relabelText(e, onlyExact), id: newId() })),
+        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" ? e : relabelText(e, onlyExact)))),
     });
     const used = new Set<string>();
     const slides: Slide[] = [];
@@ -294,7 +321,9 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
             // or a slide the officer duplicated) are replaced by ONE fresh set, placed where the
             // first of them was. The first one's `hidden` flag applies to the whole fresh set.
             if (!used.has(s.source)) {
-                slides.push(...fresh[s.source].map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+                const src = s.source;
+                const set = keepTypedCells(src, prev.slides.filter((x) => x.source === src), fresh[src]);
+                slides.push(...set.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
                 used.add(s.source);
             }
         } else {
