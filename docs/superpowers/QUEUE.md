@@ -6,6 +6,7 @@ Updated 2026-12-09. Never merge, deploy, release or touch the production DB with
 - AI sub-project 1 (text + images): app PR #17 (stacked on #16), backend PR new-hope#129 (+ #128). Deployed to the DEMO project only from branch demo/presentation-ai (= #129 + #128). Tested on the Pixel 2026-12-09.
 
 ## Next, in order
+- **After phase 2 (app, same branch chain):** voice-to-slide + infographics app side (backend in progress), and "Convert to table" on picture elements (AI menu → reuse ai.presentation.tableFromPhoto with the local image → review → replace the picture with a table at the same rect, continuation slides, one undo; import review notes slides with pictures).
 3. **Before releasing AI to production (ask first):** backup prod DB, create `ai_usage` table (`scripts/ddl-ai-usage.js`), add GROQ/CLOUDFLARE env vars to the production Vercel project (other account), merge #128/#129.
 4. **Import PowerPoint:** spec `docs/superpowers/specs/2026-12-09-presentation-pptx-import-design.md` → write plan → implement (needs expo-document-picker + new dev build).
 5. **AI infographics** (sub-project 2): brainstorm → spec → plan → build.
