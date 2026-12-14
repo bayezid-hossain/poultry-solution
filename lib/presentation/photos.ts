@@ -113,3 +113,36 @@ export async function pickTablePhoto(source: "library" | "camera", screen: Orien
         throw e;
     }
 }
+
+// "Convert to table": a picture already on a slide (its visible, cropped part) as JPEG base64 for AI, downscaled
+// like pickTablePhoto (1600 px, JPEG 0.7; 1200 px, JPEG 0.6 when still over the limit). The picture's own file is
+// never changed; the temporary JPEGs are deleted by `discard`.
+export async function tablePhotoFromImage(el: { uri: string; crop: { l: number; t: number; r: number; b: number } }): Promise<TablePhoto> {
+    const files: string[] = [];
+    const discard = () => { for (const f of files) removeFile(f); };
+    try {
+        const cropped = el.crop.l > 0 || el.crop.t > 0 || el.crop.r > 0 || el.crop.b > 0;
+        let src = el.uri, w = 0, h = 0;
+        const probe = await ImageManipulator.manipulate(el.uri).renderAsync();
+        w = probe.width; h = probe.height;
+        if (cropped) {
+            const c = (v: number) => Math.min(0.95, Math.max(0, v || 0));
+            const x0 = Math.round(c(el.crop.l) * w), y0 = Math.round(c(el.crop.t) * h);
+            const cw = Math.max(1, Math.round((1 - c(el.crop.l) - c(el.crop.r)) * w)), ch = Math.max(1, Math.round((1 - c(el.crop.t) - c(el.crop.b)) * h));
+            const ref = await ImageManipulator.manipulate(el.uri).crop({ originX: x0, originY: y0, width: Math.min(cw, w - x0), height: Math.min(ch, h - y0) }).renderAsync();
+            const out = await ref.saveAsync({ compress: 0.95, format: SaveFormat.JPEG });
+            files.push(out.uri);
+            src = out.uri; w = out.width; h = out.height;
+        }
+        let out = await jpegBase64(src, w, h, TABLE_SIDE, 0.7);
+        files.push(out.uri);
+        if (out.base64.length > TABLE_MAX_CHARS) {
+            out = await jpegBase64(src, w, h, 1200, 0.6);
+            files.push(out.uri);
+        }
+        return { base64: out.base64, discard };
+    } catch (e) {
+        discard();
+        throw e;
+    }
+}

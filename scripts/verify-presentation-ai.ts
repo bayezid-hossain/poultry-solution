@@ -119,8 +119,8 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
 
     assert.deepEqual(facts.month, "2026-11");
     assert.deepEqual(facts.docVsTarget?.Jan, { actual: 37300, target: 40000 });
-    assert.deepEqual(facts.docVsTarget?.Mar, { actual: 41200, target: null });
-    assert.equal(facts.docVsTarget?.Apr, undefined, "months without data are left out");
+    assert.deepEqual(facts.docVsTarget?.Mar, { actual: 41200, target: 40000 }, "target carried forward from February");
+    assert.deepEqual(facts.docVsTarget?.Apr, { actual: null, target: 40000 }, "no placement yet: the carried target only");
     assert.equal(facts.fcrByMonth?.Feb, 1.66);
     assert.equal(facts.survivalByMonth?.January, "94.10");
     assert.equal(facts.survivalByMonth?.February, "81.60");

@@ -54,6 +54,7 @@ const fs: FileAdapter = {
     assert.equal((await store.load(e.id)).month, "2026-08", "falls back to temp file");
     assert.equal((await store.list()).filter((x) => x.id === d.id).length, 1, "listed once");
 
+    files.delete(fs.root + "broken.json");
     // photos live in one shared folder; removing a deck only deletes photos nobody else uses
     assert.equal(store.photosDir(), fs.root + "photos/");
     const img = (uri: string) => ({ id: uri, kind: "image" as const, uri, naturalW: 1, naturalH: 1, crop: { l: 0, t: 0, r: 0, b: 0 }, flipH: false, flipV: false, x: 0, y: 0, w: 1, h: 1, rotation: 0, z: 1, style: {} });
@@ -67,6 +68,50 @@ const fs: FileAdapter = {
     assert.ok(files.has(store.photosDir() + "b.jpg"), "photo still used by another deck kept");
     assert.ok(!files.has(fs.root + p1.id + ".json") && !files.has(fs.root + p1.id + ".json.tmp"));
     assert.ok(!(await store.list()).some((x) => x.id === p1.id));
+
+    // an unreadable deck file may still use photos: removing another deck then deletes no photos
+    files.set(store.photosDir() + "c.jpg", "C");
+    files.set(fs.root + "broken2.json", "{ half");
+    const p3 = { ...newDeck({ month: "2026-06", officerName: "P", themeId: "newhope" }), slides: [] };
+    await store.save(p3);
+    await store.remove(p3.id);
+    assert.ok(files.has(store.photosDir() + "c.jpg"), "photo clean-up skipped while a deck file is unreadable");
+    assert.ok(!files.has(fs.root + p3.id + ".json"), "the deck itself is still removed");
+    files.delete(fs.root + "broken2.json");
+
+    // race: the editor's last save and the deck list's load of the same deck at the same time. The app now
+    // shares one store, but this uses two (the worst case) and a move that deletes the target first: a load
+    // that read <id>.json in the save's gap used to "recover" the temp file after the save had finished,
+    // deleting the deck (161 of 1500 interleavings before the fix).
+    let lost = 0;
+    const warn = console.warn;
+    console.warn = () => {};   // unreadable files mid-save are expected here
+    for (let seed = 1; seed <= 1500; seed++) {
+        let r = seed;
+        const rnd = () => { r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff; return r % 4; };
+        const ticks = async (n = rnd()) => { for (let i = n; i > 0; i--) await new Promise((res) => setImmediate(res)); };
+        const mem = new Map<string, string>();
+        const rfs: FileAdapter = {
+            root: "/p/",
+            async ensureDir() { await ticks(); },
+            async read(p) { await ticks(); if (!mem.has(p)) throw new Error("ENOENT " + p); return mem.get(p)!; },
+            async write(p, c) { await ticks(); mem.set(p, c); },
+            async move(from, to) { await ticks(); mem.delete(to); await ticks(3); if (!mem.has(from)) throw new Error("ENOENT " + from); mem.set(to, mem.get(from)!); mem.delete(from); },
+            async remove(p) { await ticks(); mem.delete(p); },
+            async list() { await ticks(); return [...mem.keys()].map((k) => k.slice(3)); },
+        };
+        const editorStore = createDeckStore(rfs), listStore = createDeckStore(rfs);
+        const deck = { ...newDeck({ month: "2026-12", officerName: "R", themeId: "newhope" }), id: "d1", updatedAt: "1" };
+        mem.set("/p/d1.json", JSON.stringify(deck));
+        await Promise.allSettled([
+            editorStore.save({ ...deck, updatedAt: "2" }),
+            (async () => { await ticks(seed % 12); return listStore.load("d1"); })(),
+            (async () => { await ticks(seed % 7); return listStore.list(); })(),
+        ]);
+        if (!mem.has("/p/d1.json") && !mem.has("/p/d1.json.tmp")) lost++;
+    }
+    console.warn = warn;
+    assert.equal(lost, 0, `deck file lost in ${lost} of 1500 save/load interleavings`);
 
     console.log("presentation storage: all assertions passed");
 
