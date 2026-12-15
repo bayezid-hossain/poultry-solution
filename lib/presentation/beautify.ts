@@ -27,8 +27,10 @@ export type BeautifyElement = {
     role?: string; text?: string; rows?: number; cols?: number; chartType?: ChartType; series?: number; categories?: number; shape?: string; locked?: boolean;
 };
 // list: the slide's list items (beautify-redesign.ts listOf) when it is a list slide; the server then also answers a
-// `redesign` (headings, icons, light copy-edits). Older servers ignore it.
-export type BeautifyInput = { type: SlideType; layout?: string; variants: string[]; width: number; height: number; elements: BeautifyElement[]; list?: string[] };
+// `redesign` (headings, icons, light copy-edits). sentences: a paragraph slide's sentences (beautify-paragraph.ts); the
+// server then also answers `keySentence` (one of them, verbatim). Older servers ignore both.
+export type BeautifyInput = { type: SlideType; layout?: string; variants: string[]; width: number; height: number; elements: BeautifyElement[]; list?: string[]; sentences?: string[] };
+export const MAX_SENTENCES = 12, SENTENCE_CHARS = 240;
 
 export const isLogo = (e: SlideElement) => e.kind === "image" && e.uri === LOGO_URI;
 const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:") || e.slot === "background" || e.slot === "wash";
@@ -36,8 +38,10 @@ const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:") || e.slot === 
 export const isFixed = (e: SlideElement) => !!e.locked || isLogo(e);
 
 // The slide as the AI sees it: element kinds, rounded rects, text (300 characters each), table sizes, chart types and
-// the layout variants it may pick. Decoration, icons and the logo are left out. `list`: the list items of a list slide.
-export function beautifyInput(slide: Slide, list?: string[]): BeautifyInput {
+// the layout variants it may pick. Decoration, icons and the logo are left out. `list`: the list items of a list slide;
+// `sentences`: the sentences of a paragraph slide (only those that could be a key point: 25-240 characters, max 12).
+export function beautifyInput(slide: Slide, list?: string[], sentences?: string[]): BeautifyInput {
+    const keyable = (sentences ?? []).filter((t) => t.length >= 25 && t.length <= SENTENCE_CHARS).slice(0, MAX_SENTENCES);
     const elements: BeautifyElement[] = [];
     for (const e of slide.elements) {
         if (isLogo(e) || isDeco(e) || (e.kind === "shape" && (e.shape === "icon" || e.shape === "line"))) continue;
@@ -58,6 +62,7 @@ export function beautifyInput(slide: Slide, list?: string[]): BeautifyInput {
         width: SLIDE_W, height: SLIDE_H,
         elements,
         ...(list?.length ? { list: list.map((t) => t.slice(0, 300)) } : {}),
+        ...(keyable.length >= 2 ? { sentences: keyable } : {}),
     };
 }
 

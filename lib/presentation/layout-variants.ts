@@ -37,6 +37,11 @@ export function fitFontSize(text: string, w: number, h: number, size: number, mi
 // ---------------------------------------------------------------- slots
 
 const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:");
+// Beautify's KPI cards (beautify-table.ts kpiStrip): slots "kpiStrip:card|bar|value|label". A layout keeps them where
+// they are and lays the chart / table out below them.
+export const KPI_STRIP_SLOT = "kpiStrip";
+const isKpiStrip = (e: SlideElement) => !!e.slot?.startsWith(`${KPI_STRIP_SLOT}:`);
+const STRIP_GAP = 20;
 const isLogo = (e: SlideElement) => e.kind === "image" && e.uri === LOGO_URI;
 const area = (e: Rect) => e.w * e.h;
 const bySize = <T extends Rect>(a: T[]) => [...a].sort((x, y) => area(y) - area(x));
@@ -413,6 +418,20 @@ export function applyLayout(slide: Slide, variantId: string, theme: Theme): Slid
         all: (slot) => slide.elements.filter((e) => slots.get(e.id) === slot),
     };
     const { places, decos } = VARIANTS[id].build(info);
+    // KPI cards across the top: the variant's content area (TOP..BOTTOM) is fitted into the space under them
+    const strip = slide.elements.filter(isKpiStrip);
+    if (strip.length) {
+        const newTop = Math.max(...strip.map((e) => e.y + e.h)) + STRIP_GAP;
+        const k = (BOTTOM - newTop) / (BOTTOM - TOP);
+        if (k > 0 && k < 1) {
+            for (const [eid, p] of places) {
+                const slot = slots.get(eid);
+                if (slot === "title" || slot === "logo" || p.rect.y + p.rect.h <= TOP) continue;
+                const y = newTop + Math.max(0, p.rect.y - TOP) * k;
+                places.set(eid, { ...p, rect: R(p.rect.x, y, p.rect.w, Math.max(20, p.rect.h * k)) });
+            }
+        }
+    }
     const elements: SlideElement[] = [];
     for (const e of slide.elements) {
         if (isDeco(e)) continue;

@@ -17,12 +17,13 @@ import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from
 // note: a short warning under the title.
 // slide + theme: a preview of a new slide; with `before`, the slide before and after the change side by side. choice: a small either/or for how to apply (e.g. replace or add).
 // merges: merged cells of `rows` (table-merge.ts), shown merged and carried to apply.
-// slides: one "after" slide per choice option (Beautify's redesign styles); the chosen one is previewed and applied
-// (reviewSlide), built on the phone, so flipping between them costs no AI use.
+// slides: one "after" slide per choice option (Beautify's designs); the chosen one is previewed and applied
+// (reviewSlide), built on the phone, so flipping between them costs no AI use. details: one line per option saying
+// what it changes, shown under the chips.
 export type ReviewItem = {
     id: string; title: string; text?: string; rows?: string[][]; merges?: Merge[]; imageUri?: string; editableRows?: boolean; note?: string;
     slide?: Slide; before?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
-    slides?: Record<string, Slide>;
+    slides?: Record<string, Slide>; details?: Record<string, string>;
 };
 // The slide an item applies: the chosen option's when it has one per option.
 export const reviewSlide = (it: ReviewItem): Slide | undefined => (it.slides && it.choice ? it.slides[it.choice.value] ?? it.slide : it.slide);
@@ -31,6 +32,8 @@ const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the r
 const MAX_EDIT_ROWS = 40;   // a table read from a photo: more rows to check
 
 const PREVIEW_W = 110, PREVIEW_H = 40;
+// Before / after side by side from this card width (a phone in landscape; the after 62% wide); narrower: stacked.
+const WIDE = 560;
 
 // Merged cells (`merges`, table-merge.ts) are drawn as one box; only their top-left cell can be edited.
 function RowsPreview({ rows, merges, onEdit }: { rows: string[][]; merges?: Merge[]; onEdit?: (r: number, c: number, text: string) => void }) {
@@ -144,30 +147,39 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                         className={`rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground ${on ? "" : "opacity-50"}`}
                                     />
                                 )}
-                                {it.choice && (
-                                    <View className="flex-row gap-2">
+                                {it.choice && it.choice.options.length > 1 && (
+                                    // chips in one scrolling row: long design names ("KPI cards + styled table + best month") stay on one line
+                                    <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
                                         {it.choice.options.map((o) => {
                                             const active = it.choice!.value === o.key;
                                             return (
                                                 <Pressable key={o.key} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => setChoice(it.id, o.key)}
-                                                    className={`px-3 h-8 rounded-full items-center justify-center border ${active ? "bg-primary border-primary" : "bg-background border-border"} active:opacity-80`}>
-                                                    <Text className={`text-xs font-semibold ${active ? "text-primary-foreground" : "text-foreground"}`}>{o.label}</Text>
+                                                    className={`px-3 h-9 rounded-full items-center justify-center border ${active ? "bg-primary border-primary" : "bg-background border-border"} active:opacity-80`}>
+                                                    <Text numberOfLines={1} className={`text-xs font-semibold ${active ? "text-primary-foreground" : "text-foreground"}`}>{o.label}</Text>
                                                 </Pressable>
                                             );
                                         })}
-                                    </View>
+                                    </ScrollView>
                                 )}
+                                {it.choice && it.details?.[it.choice.value] ? (
+                                    <Text numberOfLines={2} className="text-xs font-medium text-foreground">{it.details[it.choice.value]}</Text>
+                                ) : null}
                                 {it.note ? <Text className="text-xs text-muted-foreground">{it.note}</Text> : null}
                                 {it.slide && it.before && it.theme ? (
-                                    <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }} className="flex-row gap-2">
-                                        {([["Before", it.before], ["After", reviewSlide(it) ?? it.slide]] as const).map(([label, sl]) => (
-                                            <View key={label} className="flex-1 gap-1">
-                                                <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{label}</Text>
-                                                <View className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel={`${label} preview`}>
-                                                    {previewW > 0 ? <SlideCanvas slide={sl} theme={it.theme!} width={Math.floor((previewW - 8) / 2) - 2} thumbnail /> : <View style={{ aspectRatio: 16 / 9 }} />}
+                                    // side by side when there is room (landscape, tablets), the "after" larger (62%) so a styled
+                                    // table or chart can be read; stacked on a narrow phone, each preview full width
+                                    <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }} className={previewW >= WIDE ? "flex-row gap-2 items-start" : "gap-2"}>
+                                        {([["Before", it.before], [`After${it.choice && it.slides ? `: ${it.choice.options.find((o) => o.key === it.choice!.value)?.label ?? ""}` : ""}`, reviewSlide(it) ?? it.slide]] as const).map(([label, sl], k) => {
+                                            const w = previewW >= WIDE ? (k ? previewW - 8 - Math.floor((previewW - 8) * 0.38) : Math.floor((previewW - 8) * 0.38)) : previewW;
+                                            return (
+                                                <View key={k} style={previewW > 0 ? { width: w } : undefined} className="gap-1">
+                                                    <Text numberOfLines={1} className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{label}</Text>
+                                                    <View className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel={`${k ? "After" : "Before"} preview`}>
+                                                        {previewW > 0 ? <SlideCanvas slide={sl} theme={it.theme!} width={w - 2} thumbnail /> : <View style={{ aspectRatio: 16 / 9 }} />}
+                                                    </View>
                                                 </View>
-                                            </View>
-                                        ))}
+                                            );
+                                        })}
                                     </View>
                                 ) : it.slide && it.theme && (
                                     <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }}

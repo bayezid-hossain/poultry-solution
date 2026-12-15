@@ -219,7 +219,7 @@ const kpiText = (s: Slide) => s.elements.filter((e) => e.slot === `${KPI_SLOT}:v
     const f = pickKpis(tableOf(fcr));
     assert.equal(f[0].value, "1.53");
     assert.equal(f[1].label, "FCR · Feb (best)", "lower is better: lowest first, called best");
-    assert.equal(f[2].label, "FCR · Mar (highest)");
+    assert.equal(f[2].label, "FCR · Mar (worst)");
     const d = pickKpis(tableOf(doc));
     assert.deepEqual(d.slice(0, 2).map((x) => x.label), ["Actual · May (latest)", "Target · May"]);
     const a = pickKpis(tableOf(additions));

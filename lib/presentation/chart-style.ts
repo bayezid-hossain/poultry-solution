@@ -3,14 +3,14 @@
 // which value labels are shown and at what size, the number format and the colours. Pure: no React, no pptxgenjs.
 // Colours are not stored on the chart: they come from the theme on every draw, so a theme switch restyles them.
 import { seriesColor } from "./chart-link";
-import type { ChartElement } from "./model";
+import type { ChartElement, ChartHighlight } from "./model";
+import { valueSense } from "./table-look";
 import { blend, contrastRatio, type Theme } from "./themes";
 
 export const isBeautified = (el: Pick<ChartElement, "clean" | "highlightBest" | "targetLine">) => !!(el.clean || el.highlightBest || el.targetLine);
 
-// Names that mean a lower number is better (FCR, mortality, deaths, loss, cost).
-const LOWER = /\b(fcr|mortality|mortalities|death|deaths|dead|loss|losses|cost|costs)\b/i;
-export const lowerIsBetter = (...names: (string | undefined)[]) => names.some((n) => !!n && LOWER.test(n));
+// Names that mean a lower number is better (FCR, mortality, deaths, loss, cost): the table look's rule (valueSense).
+export const lowerIsBetter = (...names: (string | undefined)[]) => names.some((n) => valueSense(n) === "lower");
 
 const valid = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
 
@@ -20,10 +20,27 @@ export const barSeries = (el: Pick<ChartElement, "chartType" | "series">) =>
 export const lineSeries = (el: Pick<ChartElement, "chartType" | "series">) =>
     el.chartType === "line" ? el.series.map((_, i) => i) : el.chartType === "barTarget" ? el.series.map((_, i) => i).slice(1) : [];
 
-export type BestPoint = { series: number; index: number; value: number; label: string };
+// index: the point that carries the callout (the most recent of the tied points); points: every highlighted point
+// (all points tied for best); label: "Best: Sep", "Best: Sep–Dec", "Best: Sep, Nov", "Best ×4", or "Highest: ..." when
+// the series has no known good direction (better "neutral": price, chicks in...).
+export type BestPoint = { series: number; index: number; points: number[]; value: number; label: string };
 
-// The best point of the first series (highest, or lowest when `better` is "lower"); the first one on a tie.
-// None without highlightBest, with fewer than 3 values or when they are all the same (nothing stands out).
+// The words of a callout: "Best" only when the direction is known.
+export const bestWord = (better: ChartHighlight["better"] | undefined) => (better === "neutral" ? "Highest" : "Best");
+
+// "Sep" / "Sep–Dec" (a run of neighbours) / "Sep, Nov" (up to 3) / "" (more, or a category without a name).
+// Also the KPI cards' words for tied months (beautify-table.ts).
+export function tiedNames(categories: string[], idx: number[]): string {
+    const names = idx.map((i) => (categories[i] ?? "").trim());
+    if (names.some((n) => !n)) return "";
+    if (names.length === 1) return names[0];
+    if (idx.every((v, k) => k === 0 || v === idx[k - 1] + 1)) return `${names[0]}–${names[names.length - 1]}`;
+    return names.length <= 3 ? names.join(", ") : "";
+}
+
+// The best point(s) of the first series (highest, or lowest when `better` is "lower"; "neutral": the highest). Every
+// point tied for best is highlighted; the callout goes on the last of them. None without highlightBest, with fewer
+// than 3 values, when they are all the same or when more than half of them tie (nothing stands out).
 export function bestPoint(el: Pick<ChartElement, "categories" | "series" | "highlightBest">): BestPoint | null {
     if (!el.highlightBest || !el.series.length) return null;
     const n = el.categories.length;
@@ -31,10 +48,15 @@ export function bestPoint(el: Pick<ChartElement, "categories" | "series" | "high
     const pts = vals.map((v, i) => ({ v, i })).filter((p): p is { v: number; i: number } => valid(p.v));
     if (pts.length < 3 || pts.every((p) => p.v === pts[0].v)) return null;
     const low = el.highlightBest.better === "lower";
-    const best = pts.reduce((b, p) => ((low ? p.v < b.v : p.v > b.v) ? p : b));
-    const cat = (el.categories[best.i] ?? "").trim();
-    return { series: 0, index: best.i, value: best.v, label: cat ? `Best: ${cat}` : "Best" };
+    const target = low ? Math.min(...pts.map((p) => p.v)) : Math.max(...pts.map((p) => p.v));
+    const tied = pts.filter((p) => Math.abs(p.v - target) < 1e-9).map((p) => p.i);
+    if (tied.length > pts.length / 2) return null;
+    const word = bestWord(el.highlightBest.better);
+    const names = tiedNames(el.categories, tied);
+    const label = names ? `${word}: ${names}` : tied.length > 1 ? `${word} ×${tied.length}` : word;
+    return { series: 0, index: tied[tied.length - 1], points: tied, value: target, label };
 }
+export const isBestPoint = (best: BestPoint | null | undefined, series: number, index: number) => !!best && best.series === series && best.points.includes(index);
 
 // ---------------------------------------------------------------- numbers
 
@@ -198,7 +220,7 @@ export function labelPlan(el: ChartElement): LabelPlan {
     if (n > 12) step = Math.max(step, Math.ceil(n / 12));
     for (const s of keep) el.series[s].values.slice(0, n).forEach((v, i) => { show[s][i] = valid(v) && i % step === 0; });
     if (best) {
-        show[best.series][best.index] = true;
+        for (const i of best.points) show[best.series][i] = true;
         // The callout sits on the line above the best value: hide labels of any series whose box it would cover.
         const lineH = pt * PT_UNITS * 1.2;
         const labelTop = (s: number, v: number) => (bars.includes(s) ? Math.min(g.y(v), g.y(0)) : g.y(v)) - 4 - lineH;
@@ -206,7 +228,7 @@ export function labelPlan(el: ChartElement): LabelPlan {
         const half = textWidth(best.label, pt) / 2;
         const barX = (s: number) => (bars.length > 1 ? (bars.indexOf(s) - (bars.length - 1) / 2) * barW : 0);
         for (const s of labelled) for (let i = 0; i < n; i++) {
-            if (s === best.series && i === best.index) continue;
+            if (isBestPoint(best, s, i)) continue;
             const v = el.series[s].values[i];
             if (!valid(v) || !show[s][i]) continue;
             const dx = Math.abs((i - best.index) * slot + barX(s) - barX(best.series));

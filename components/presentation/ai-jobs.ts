@@ -10,7 +10,9 @@ import {
 } from "@/lib/presentation/ai-client";
 import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
 import { backgroundPrompt, beautifyInput, beautifySlide, canHaveBackground, describeActions, withBackground } from "@/lib/presentation/beautify";
-import { beautifyList, listOf } from "@/lib/presentation/beautify-redesign";
+import { beautifyOptions, type BeautifyAi } from "@/lib/presentation/beautify-options";
+import { paragraphOf } from "@/lib/presentation/beautify-paragraph";
+import { listOf } from "@/lib/presentation/beautify-redesign";
 import { runBeautify } from "@/lib/presentation/extras-client";
 import { infographicSlide, infographicTopics } from "@/lib/presentation/infographic-layouts";
 import { layoutName } from "@/lib/presentation/layout-variants";
@@ -422,64 +424,60 @@ export function selectionJob(p: { utils: AiUtils; text: string; range: [number, 
 
 // ---- beautify
 
-const BEAUTIFY_HINT = "Redesigns lists as icon cards; tidies other slides, AI picks a layout, highlights and icons. Your words, numbers and names stay.";
+const BEAUTIFY_HINT = "Offers 2-4 redesigns to flip between: icon cards for lists, key point for paragraphs, styled tables, KPI cards and best-month charts. Your words, numbers and names stay.";
 
-// Each slide: one AI design pass (one text use each, one after the other), applied with the tidy rules on a copy.
-// A slide whose request fails is skipped (said once); when every one fails the error is shown. `background`: a
-// generated picture behind a title / section slide (one image use). The review shows before / after; Apply
-// changes every ticked slide in ONE commit (one undo step).
+// Each slide: one AI design pass (one text use each, one after the other), then every redesign that fits the slide
+// (beautify-options.ts: list / paragraph / table / chart designs, combined on a chart + table slide, and the AI's own
+// small actions), best first, built on the phone. A failed request (or an older server) still gets the local designs;
+// a slide with none is skipped (said once) and when every one fails the error is shown. `background`: a generated
+// picture behind a title / section slide (one image use). The review shows before / after with the options as chips;
+// Apply changes every ticked slide in ONE commit (one undo step).
 async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, theme: Theme, commit: Commit, label: (s: Slide) => string): Promise<AiResult | null> {
     const items: ReviewItem[] = [];
     const photos: string[] = [];
     let firstError: unknown = null, failed = 0;
     for (const slide of slides) {
-        // a list slide is redesigned (icon cards, steps, ...): with the AI's headings, icons and fixes, or, when the
-        // server is older or the request fails, with local ones; the officer flips between the styles in the review
         const list = listOf(slide);
-        if (list) {
-            let redesign: unknown;
-            let failedHere = false;
-            try {
-                redesign = (await runBeautify(utils, beautifyInput(slide, list.items), opts.lang)).redesign;
-            } catch (e) {
-                console.warn("[ai] beautify failed; local redesign", e);
-                failedHere = true;
-            }
-            const red = beautifyList(slide, list, redesign, theme);
-            const first = red.options[0];
-            items.push({
-                id: slide.id, title: label(slide), note: red.note + (failedHere ? " · AI not reached: headings from your words" : ""),
-                slide: first.slide, before: slide, theme,
-                choice: { options: red.options.map((o) => ({ key: o.key, label: o.label })), value: first.key },
-                slides: Object.fromEntries(red.options.map((o) => [o.key, o.slide])),
-            });
-            continue;
-        }
+        const para = list ? null : paragraphOf(slide);
+        let ai: BeautifyAi = {};
+        let aiError: unknown = null;
         try {
-            const r = await runBeautify(utils, beautifyInput(slide), opts.lang);
+            const r = await runBeautify(utils, beautifyInput(slide, list?.items, para?.sentences), opts.lang);
             const done = beautifySlide(slide, r.actions, theme, r.textCap);
             let after = done.slide;
-            let note = describeActions(done.actions, layoutName);
+            let detail = describeActions(done.actions, layoutName);
             let changed = done.changed;
             if (opts.background && canHaveBackground(slide)) {
                 try {
                     const photo = await runImage(utils, backgroundPrompt(slide), "photo", "slide");
                     photos.push(photo.uri);
                     after = withBackground(after, photo, theme);
-                    note += " · background picture";
+                    detail += " · background picture";
                     changed = true;
                 } catch (e) {
                     console.warn("[ai] beautify background failed", e);
                     toast.error(`No background picture: ${aiErrorMessage(e, "image")}`);
                 }
             }
-            // nothing to see: not offered (two identical previews looked like Beautify did nothing)
-            if (changed) items.push({ id: slide.id, title: label(slide), note, slide: after, before: slide, theme });
+            ai = { redesign: r.redesign, keySentence: r.keySentence, ...(changed ? { tidy: { slide: after, detail } } : {}) };
         } catch (e) {
-            console.warn("[ai] beautify failed", e);
-            firstError ??= e;
-            failed++;
+            console.warn("[ai] beautify failed; local designs only", e);
+            aiError = e;
         }
+        const options = beautifyOptions(slide, theme, ai);
+        if (!options.length) {
+            // nothing to see: not offered (two identical previews looked like Beautify did nothing)
+            if (aiError) { firstError ??= aiError; failed++; }
+            continue;
+        }
+        const first = options[0];
+        items.push({
+            id: slide.id, title: label(slide), slide: first.slide, before: slide, theme,
+            note: options.length > 1 ? `${options.length} designs: tap one to preview it` + (aiError ? " · AI not reached: designs made on the phone" : "") : aiError ? "AI not reached: design made on the phone" : undefined,
+            choice: { options: options.map((o) => ({ key: o.key, label: o.label })), value: first.key },
+            slides: Object.fromEntries(options.map((o) => [o.key, o.slide])),
+            details: Object.fromEntries(options.map((o) => [o.key, o.detail])),
+        });
     }
     if (!items.length && firstError) throw firstError;
     if (failed) toast.error(`${failed} slide${failed > 1 ? "s" : ""} could not be beautified: ${aiErrorMessage(firstError, "text")}`);

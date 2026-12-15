@@ -43,12 +43,13 @@ assert.ok(lowerIsBetter("FCR") && lowerIsBetter("Mortality %") && lowerIsBetter(
 assert.ok(!lowerIsBetter("Our Price") && !lowerIsBetter("Actual") && !lowerIsBetter("Ton") && !lowerIsBetter("Farmer No"));
 assert.equal(betterOf(chartOf(fcrSlide), fcrSlide), "lower", "FCR: lower is better");
 assert.equal(betterOf(chartOf(dense), dense), "lower", "mortality: lower is better");
-assert.equal(betterOf(chartOf(docSlide), docSlide), "higher");
-assert.equal(betterOf(chartOf(priceSlide), priceSlide), "higher");
+assert.equal(betterOf(chartOf(docSlide), docSlide), "neutral", "DOC placement: no known direction");
+assert.equal(betterOf(chartOf(priceSlide), priceSlide), "neutral", "price: no known direction");
+assert.equal(betterOf(chartOf(feedSlide), feedSlide), "higher", "feed sale: higher is better");
 // a one-series chart whose series has a neutral name: the title decides
 assert.equal(betterOf({ ...chartOf(feedSlide), series: [{ name: "Value", values: [1, 2, 3] }] }, { title: "Monthly death count" }), "lower");
 // several series: the title is not about the first one
-assert.equal(betterOf(chartOf(priceSlide), { title: "Price and cost" }), "higher");
+assert.equal(betterOf(chartOf(priceSlide), { title: "Price and cost" }), "neutral");
 
 // ---------------------------------------------------------------- options
 const options = new Map<string, { name: string; slide: Slide }[]>();
@@ -59,7 +60,7 @@ const opt = (s: Slide, name: string) => {
     return o!.slide;
 };
 assert.deepEqual(chartBeautifyOptions(fcrSlide, theme).map((o) => o.name), ["Highlight best month", "Clean values"]);
-assert.deepEqual(chartBeautifyOptions(docSlide, theme).map((o) => o.name), ["Highlight best month", "Values + target"]);
+assert.deepEqual(chartBeautifyOptions(docSlide, theme).map((o) => o.name), ["Highlight highest month", "Values + target"]);
 assert.deepEqual(chartBeautifyOptions(dense, theme).map((o) => o.name), ["Highlight best", "Clean values"], "W1..W47 are not months");
 assert.deepEqual(chartBeautifyOptions(G.contents(["A", "B"], theme), theme), [], "no chart: no options");
 // a chart with fewer than 3 values has no best point to show: only the clean look
@@ -85,15 +86,15 @@ function unchangedData(before: Slide, after: Slide, label: string) {
     for (const e of after.elements) assert.ok(e.x >= 0 && e.y >= 0 && e.x + e.w <= SLIDE_W && e.y + e.h <= SLIDE_H, `${label}: ${e.kind} inside the slide`);
     for (const e of after.elements.filter((x) => x.kind !== "chart")) assert.deepEqual(e, before.elements.find((x) => x.id === e.id), `${label}: ${e.kind} untouched`);
 }
-const docBest = opt(docSlide, "Highlight best month"), docTarget = opt(docSlide, "Values + target");
-const priceBest = opt(priceSlide, "Highlight best month"), feedBest = opt(feedSlide, "Highlight best month"), denseBest = opt(dense, "Highlight best");
+const docBest = opt(docSlide, "Highlight highest month"), docTarget = opt(docSlide, "Values + target");
+const priceBest = opt(priceSlide, "Highlight highest month"), feedBest = opt(feedSlide, "Highlight best month"), denseBest = opt(dense, "Highlight best");
 const fcrClean = opt(fcrSlide, "Clean values");
 for (const [b, a, l] of [[fcrSlide, fcrBest, "fcr"], [docSlide, docBest, "doc"], [docSlide, docTarget, "doc target"], [priceSlide, priceBest, "price"], [feedSlide, feedBest, "feed"], [dense, denseBest, "dense"], [fcrSlide, fcrClean, "fcr clean"]] as const) unchangedData(b, a, l);
 
 // ---------------------------------------------------------------- the best point
 const best = (s: Slide) => bestPoint(chartOf(s))!;
-assert.deepEqual(best(fcrBest), { series: 0, index: 10, value: 1.45, label: "Best: Nov" }, "FCR: the lowest month");
-assert.deepEqual(best(docBest), { series: 0, index: 9, value: 48650, label: "Best: Oct" }, "DOC: the highest month of Actual (not Target)");
+assert.deepEqual(best(fcrBest), { series: 0, index: 10, points: [10], value: 1.45, label: "Best: Nov" }, "FCR: the lowest month");
+assert.deepEqual(best(docBest), { series: 0, index: 9, points: [9], value: 48650, label: "Highest: Oct" }, "DOC: the highest month of Actual (not Target), not called best");
 assert.equal(best(priceBest).series, 0);
 const ours = chartOf(priceSlide).series[0].values;
 assert.equal(best(priceBest).value, Math.max(...ours.filter((v): v is number => v != null)), "price: highest of Our Price");
@@ -102,7 +103,7 @@ assert.equal(best(denseBest).value, Math.min(...chartOf(dense).series[0].values.
 // the callout is a real category of the chart and the value a real value
 for (const s of [fcrBest, docBest, priceBest, feedBest, denseBest]) {
     const c = chartOf(s), b = best(s);
-    assert.ok(c.categories.includes(b.label.replace(/^Best: /, "")), `${s.title}: callout "${b.label}" names a real category`);
+    for (const name of b.label.replace(/^(Best|Highest): /, "").split(/–|, /)) assert.ok(c.categories.includes(name), `${s.title}: callout "${b.label}" names real categories`);
     assert.equal(c.series[b.series].values[b.index], b.value);
 }
 assert.equal(chartOf(docBest).targetLine, true, "barTarget: target line on");
@@ -193,7 +194,7 @@ assert.notEqual(highlightColor(own, theme), "#F2A93B");
     const xml = patchChartXml(`<c:barChart>${fakeSer(0, false)}</c:barChart><c:lineChart>${fakeSer(1, true)}</c:lineChart>`, doc, theme);
     const hl = highlightColor(doc, theme).slice(1);
     assert.match(xml, new RegExp(`<c:dPt><c:idx val="9"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${hl}"/>`), "October bar in the highlight colour");
-    assert.match(xml, /<a:t>Best: Oct<\/a:t>[\s\S]*<a:t>48,650<\/a:t>/, "callout + value");
+    assert.match(xml, /<a:t>Highest: Oct<\/a:t>[\s\S]*<a:t>48,650<\/a:t>/, "callout + value");
     assert.match(xml, /<c:dLbl><c:idx val="11"\/>[\s\S]*?<a:t>Target<\/a:t>[\s\S]*?<c:dLblPos val="r"\/>/, "Target label at the last target point");
     assert.ok(xml.indexOf("<c:dPt>") < xml.indexOf("<c:dLbls>"), "dPt before dLbls");
     const lineSer = /<c:lineChart>([\s\S]*)<\/c:lineChart>/.exec(xml)![1];
@@ -209,7 +210,7 @@ assert.notEqual(highlightColor(own, theme), "#F2A93B");
     assert.equal(charts.length, slides.length);
     assert.ok(charts[0].includes("<a:t>Best: Nov</a:t>") && charts[0].includes("<a:t>1.45</a:t>"), "FCR callout in the file");
     assert.ok(charts[0].includes('formatCode="#,##0.00"'), "FCR labels with 2 decimals");
-    assert.ok(charts[1].includes("<a:t>Best: Oct</a:t>") && charts[1].includes("<a:t>Target</a:t>") && charts[1].includes('<a:prstDash val="dash"/>'));
+    assert.ok(charts[1].includes("<a:t>Highest: Oct</a:t>") && charts[1].includes("<a:t>Target</a:t>") && charts[1].includes('<a:prstDash val="dash"/>'));
     assert.ok(!charts[6].includes("Best:") && !charts[7].includes("<c:dPt>"), "plain charts exported as before");
     // a dark deck: the highlight colour of the dark theme
     const darkB64 = await buildPptxBase64(restyleDeck(deckOf([docBest]), "dark"), {});

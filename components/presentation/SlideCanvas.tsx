@@ -182,7 +182,7 @@ const TableBody = memo(function TableBody({ el, theme, scale }: { el: TableEleme
         return { nRows, nCols, cells: visibleCells(el.rows.length, nCols, mergesOf(el)) };
     }, [el.rows, el.merges]); // eslint-disable-line react-hooks/exhaustive-deps
     // Beautify's "styled" look (table-look.ts): per-cell colours, horizontal rules only.
-    const look = useMemo(() => (el.look ? tableLook(el, theme) : null), [el.look, el.rows, el.merges, el.headerRow, el.linkedChartId, theme]); // eslint-disable-line react-hooks/exhaustive-deps
+    const look = useMemo(() => (el.look ? tableLook(el, theme) : null), [el.look, el.better, el.rows, el.merges, el.headerRow, el.linkedChartId, theme]); // eslint-disable-line react-hooks/exhaustive-deps
     const cw = (el.w * scale) / layout.nCols, rh = (el.h * scale) / layout.nRows;
     const fontSize = (el.style.fontSize ?? 12) * PT_TO_UNITS * scale;
     return (

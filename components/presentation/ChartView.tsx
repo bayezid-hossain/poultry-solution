@@ -1,5 +1,5 @@
 import { seriesColor } from "@/lib/presentation/chart-link";
-import { calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
+import { calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, isBestPoint, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
 import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
 import type { Theme } from "@/lib/presentation/themes";
 import { memo, useMemo } from "react";
@@ -41,7 +41,8 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
     const cx = (i: number) => padL + i * slot + slot / 2;
     const bx = (bi: number, i: number) => padL + i * slot + slot * 0.2 + bi * barW;
     const valid = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
-    const isBest = (si: number, i: number) => !!best && best.series === si && best.index === i;
+    const isBest = (si: number, i: number) => isBestPoint(best, si, i);
+    const hasCallout = (si: number, i: number) => !!best && best.series === si && best.index === i;
     const gridColor = clean ? cleanGridColor(theme) : theme.gridColor;
     const legend = g.legend ? el.series.map((s, i) => ({ name: s.name, color: color(i), line: lineIdx.includes(i) })) : [];
     // label positions: bars above the bar end, line points above the point
@@ -116,8 +117,8 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                         !valid(v) || !shown(si, i) ? null : [
                             // with a target line the label sits on a box in the slide colour, so the line passes behind it
                             boxed ? <Rect key={`bb${si}-${i}`} x={bx(bi, i) + barW / 2 - (textWidth(label(v), plan!.pt) * scale) / 2 - 2 * fontScale}
-                                y={labelY(si, v) - lfs * (isBest(si, i) ? 2.2 : 1) - fontScale} width={textWidth(label(v), plan!.pt) * scale + 4 * fontScale}
-                                height={lfs * (isBest(si, i) ? 2.2 : 1.1) + 2 * fontScale} fill={theme.background} /> : null,
+                                y={labelY(si, v) - lfs * (hasCallout(si, i) ? 2.2 : 1) - fontScale} width={Math.max(textWidth(label(v), plan!.pt), hasCallout(si, i) ? textWidth(best!.label, plan!.pt) : 0) * scale + 4 * fontScale}
+                                height={lfs * (hasCallout(si, i) ? 2.2 : 1.1) + 2 * fontScale} fill={theme.background} /> : null,
                             <SvgText key={`bv${si}-${i}`} x={bx(bi, i) + barW / 2} y={plan ? labelY(si, v) : Math.min(y(v), y0) - 3}
                                 fontSize={lfs} fontWeight={isBest(si, i) ? "700" : "400"} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>,
                         ],
@@ -142,7 +143,10 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
             {best && (() => {
                 // the callout sits one line above the best value (or where the value would be)
                 const bi = barIdx.indexOf(best.series);
-                const x = bi >= 0 ? bx(bi, best.index) + barW / 2 : cx(best.index);
+                const x0 = bi >= 0 ? bx(bi, best.index) + barW / 2 : cx(best.index);
+                // kept inside the chart: a long callout ("Best: Sep–Dec") on the last month would run off the right edge
+                const half = (textWidth(best.label, plan!.pt) * scale) / 2;
+                const x = Math.max(padL + half, Math.min(width - 2 * fontScale - half, x0));
                 const base = labelY(best.series, best.value) - (el.showValues ? lfs * 1.2 : 0);
                 return <SvgText x={x} y={base} fontSize={lfs} fontWeight="700" fill={calloutColor(el, theme)} textAnchor="middle">{best.label}</SvgText>;
             })()}

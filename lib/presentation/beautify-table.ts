@@ -3,16 +3,17 @@
 // rounded or reformatted). Cell text never changes; linked tables keep their link (only their look changes).
 // Pure functions: used by Beautify, the tests and the PowerPoint fixture.
 import { cellNumber } from "./chart-link";
+import { tiedNames } from "./chart-style";
 import { isFixed, isLogo } from "./beautify";
-import { fitFontSize, slotMap } from "./layout-variants";
+import { fitFontSize, KPI_STRIP_SLOT, slotMap } from "./layout-variants";
 import { newId, SLIDE_H, SLIDE_W, type Rect, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
 import { filledRows } from "./table-merge";
-import { isIdHeader, tableShape, valueSense } from "./table-look";
+import { contextSense, isIdHeader, tableShape, valueSense, type TableLike } from "./table-look";
 import { themed, type Theme } from "./themes";
 
 const LEFT = 64, RIGHT = SLIDE_W - 64, TOP = 130, BOTTOM = SLIDE_H - 20;
 const CARD_H = 104, CARD_GAP = 24, STRIP_GAP = 20;
-export const KPI_SLOT = "kpiStrip";
+export const KPI_SLOT = KPI_STRIP_SLOT;
 const MAX_KPIS = 4;
 
 const bottom = (r: Rect) => r.y + r.h;
@@ -22,14 +23,22 @@ const hasKpis = (s: Slide) => s.elements.some((e) => e.slot?.startsWith(KPI_SLOT
 
 // ---------------------------------------------------------------- styled table
 
-// Every table of the slide (not locked ones, tables of one row) in the "styled" look. The same slide object when
-// nothing changes.
+// Every table of the slide (not locked ones, tables of one row) in the "styled" look. A chart's table with one series
+// whose name has no direction ("Ton") takes the slide title's ("Monthly Feed Sale": higher is better) as `better`, the
+// same rule as the chart highlight, so table, KPI cards and chart agree. The same slide object when nothing changes.
 export function styleTables(slide: Slide): Slide {
     let changed = false;
     const elements = slide.elements.map((e) => {
         if (e.kind !== "table" || isFixed(e) || e.look === "styled" || e.rows.length < 2) return e;
         changed = true;
-        return { ...e, look: "styled" as const };
+        const next: TableElement = { ...e, look: "styled" as const };
+        const shape = tableShape(e);
+        if (shape.series) {
+            const series = filledRows(e.rows, e.merges).slice(e.headerRow ? 1 : 0).filter((r, i) => (e.headerRow ? i + 1 : i) !== shape.totalRow && !/target/i.test(r[0] ?? "") && r.slice(1).some((c) => cellNumber(c) != null));
+            const sense = series.length === 1 && valueSense(series[0][0]) === "neutral" ? contextSense(series[0][0], slide.title, true) : "neutral";
+            if (sense !== "neutral") next.better = sense;
+        }
+        return next;
     });
     return changed ? { ...slide, elements } : slide;
 }
@@ -47,7 +56,7 @@ const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-
 // - a record table: the Total row's numbers; else, when its rows are periods (months, dates), the latest one's (label:
 //   column header and row name); a list of farmers without a Total row has none. Columns with a known meaning (FCR,
 //   survival, EPI...) come first; serial number, id and phone columns are left out.
-export function pickKpis(t: Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId">): Kpi[] {
+export function pickKpis(t: TableLike): Kpi[] {
     if (!t.headerRow || t.rows.length < 2) return [];
     const shape = tableShape(t);
     const rows = filledRows(t.rows, t.merges);
@@ -70,12 +79,19 @@ export function pickKpis(t: Pick<TableElement, "rows" | "merges" | "headerRow" |
         const targets = named.filter((r) => /target/i.test(rows[r][0] ?? ""));
         const name = (r: number) => (rows[r][0] ?? "").trim() || "Value";
         const valued = (r: number) => cats.filter((c) => num(r, c) != null);
+        // a series' direction: its name, else the one stored with the styled look (styleTables)
+        const senseOf = (r: number) => (valueSense(name(r)) === "neutral" && t.better ? t.better : valueSense(name(r)));
         if (shape.totalCol != null) for (const r of primary) push(r, shape.totalCol, /^total\b/i.test(name(r)) ? name(r) : `Total ${name(r)}`);
         for (const r of primary) {
             const cs = valued(r);
             if (!cs.length) continue;
             if (months) push(r, cs[cs.length - 1], `${name(r)} · ${cell(0, cs[cs.length - 1])} (latest)`);
-            else { const c = cs.reduce((a, b) => (num(r, b)! > num(r, a)! ? b : a)); push(r, c, `${name(r)} · ${cell(0, c)} (highest)`); }
+            else {
+                // not months: the best category when the direction is known (lowest FCR), else the highest
+                const low = senseOf(r) === "lower";
+                const c = cs.reduce((a, b) => ((low ? num(r, b)! < num(r, a)! : num(r, b)! > num(r, a)!) ? b : a));
+                push(r, c, `${name(r)} · ${cell(0, c)} (${senseOf(r) === "neutral" ? "highest" : "best"})`);
+            }
         }
         if (months && primary.length) {
             const lastC = valued(primary[0]).at(-1);
@@ -85,10 +101,25 @@ export function pickKpis(t: Pick<TableElement, "rows" | "merges" | "headerRow" |
             const cs = valued(r);
             if (cs.length < 2) continue;
             const hi = cs.reduce((a, b) => (num(r, b)! > num(r, a)! ? b : a)), lo = cs.reduce((a, b) => (num(r, b)! < num(r, a)! ? b : a));
-            const sense = valueSense(name(r));
+            if (num(r, hi) === num(r, lo)) continue;
+            const sense = senseOf(r);
             const order = sense === "lower" ? [lo, hi] : [hi, lo];
-            const word = (c: number) => (sense === "lower" && c === lo) || (sense === "higher" && c === hi) ? "best" : c === hi ? "highest" : "lowest";
-            for (const c of order) push(r, c, `${name(r)} · ${cell(0, c)} (${word(c)})`);
+            // best / worst only when the direction is known (table-look.ts valueSense); else highest / lowest
+            const good = sense === "lower" ? lo : hi;
+            const word = (c: number) => (sense === "neutral" ? (c === hi ? "highest" : "lowest") : c === good ? "best" : "worst");
+            for (const c of order) {
+                // a value tied over several months names them all ("Sep–Dec"), and one already on a card (the latest
+                // month) is not shown twice
+                const tied = cs.filter((x) => num(r, x) === num(r, c));
+                const same = out.find((k) => k.r === r && num(k.r, k.c) === num(r, c));
+                if (same) {
+                    // the latest month is also the best: "FCR · Nov (latest, best)"
+                    if (tied.includes(same.c)) same.label = same.label.replace(/\(latest\)$/, `(latest, ${word(c)})`);
+                    continue;
+                }
+                const when = tiedNames(head, tied) || `${cell(0, tied[0])} +${tied.length - 1}`;
+                push(r, tied[tied.length - 1], `${name(r)} · ${when} (${word(c)})`);
+            }
         }
     } else {
         // columns whose meaning is known (FCR, survival, EPI...) first, then the others, in table order
@@ -204,7 +235,14 @@ export function kpiStrip(slide: Slide, theme: Theme): Slide | null {
 
 // ---------------------------------------------------------------- options for Beautify
 
-export type TableBeautifyOption = { key: "styledTable" | "kpiCards"; name: string; slide: Slide };
+export type TableBeautifyOption = { key: "styledTable" | "kpiCards"; name: string; detail: string; slide: Slide };
+
+// One line for the review: what the styled look marks on this table (best / worst only when a column's direction is known).
+function styledDetail(slide: Slide): string {
+    const kinds = new Set(tablesOf(slide).flatMap((t) => tableShape(t).extremes.map((x) => x.kind)));
+    const marks = kinds.has("best") || kinds.has("worst") ? "best / worst marked" : kinds.size ? "highest / lowest marked" : "totals in bold";
+    return `Table: coloured header, bands, ${marks}`;
+}
 
 // The table designs Beautify can offer for a slide (each one visibly different from it), or [] when the slide has no
 // table: "Styled table" (when its tables are not styled yet) and "KPI cards + styled table" (when kpiStrip applies).
@@ -212,8 +250,12 @@ export function tableBeautifyOptions(slide: Slide, theme: Theme): TableBeautifyO
     if (!tablesOf(slide).length) return [];
     const out: TableBeautifyOption[] = [];
     const styled = styleTables(slide);
-    if (styled !== slide) out.push({ key: "styledTable", name: "Styled table", slide: styled });
+    if (styled !== slide) out.push({ key: "styledTable", name: "Styled table", detail: styledDetail(styled), slide: styled });
     const kpi = kpiStrip(styled, theme);
-    if (kpi) out.push({ key: "kpiCards", name: "KPI cards + styled table", slide: kpi });
+    if (kpi) {
+        const n = kpi.elements.filter((e) => e.slot === `${KPI_SLOT}:card`).length;
+        const where = kpi.elements.some((e) => e.kind === "chart") ? "above the chart" : "above the table";
+        out.push({ key: "kpiCards", name: styled !== slide ? "KPI cards + styled table" : "KPI cards", detail: `${n} big-number cards from the table ${where}`, slide: kpi });
+    }
     return out;
 }

@@ -21,7 +21,7 @@ export type CellLook = {
     extreme?: Extreme;
 };
 
-const LOWER_BETTER = /(fcr|mortal|death|dead|loss|cost)/i;
+const LOWER_BETTER = /(fcr|mortal|death|\bdead\b|loss|\bcosts?\b)/i;
 const HIGHER_BETTER = /(surviv|\bsurv\b|\bepi\b|weight|\bwt\b|profit|\bsales?\b|\bsold\b|visit|achiev|income|revenue)/i;
 // Serial numbers, ids and phone numbers are numbers but not values.
 const ID_COLUMN = /^(sl|sr|s\/?n|serial|no|#|id|mobile|phone|contact)(\.?\s*(no|number)?\.?)?$/i;
@@ -29,12 +29,26 @@ const TOTAL_LABEL = /^\s*((grand\s+)?total|মোট|সর্বমোট)\b/i;
 export const isTotalLabel = (s: string | undefined) => TOTAL_LABEL.test(s ?? "") || /^\s*(মোট|সর্বমোট)/.test(s ?? "");
 export const isIdHeader = (h: string | undefined) => ID_COLUMN.test((h ?? "").trim());
 
-// "lower" (FCR, mortality...), "higher" (survival, EPI, weight...) or "neutral" for a header / series name.
-export function valueSense(label: string): "lower" | "higher" | "neutral" {
+// Which way is good for a header / series name: "lower" (FCR, mortality, deaths, loss, cost), "higher" (survival, EPI,
+// weight, profit, sale / sold, visits) or "neutral" (price, chicks in, ton...: only highest / lowest, never best / worst).
+// The ONE direction rule: the styled table, its KPI cards and the chart highlight (beautify-chart.ts) all use it.
+export type ValueSense = "lower" | "higher" | "neutral";
+export function valueSense(label: string | undefined): ValueSense {
+    if (!label) return "neutral";
     if (LOWER_BETTER.test(label)) return "lower";
     if (HIGHER_BETTER.test(label)) return "higher";
     return "neutral";
 }
+
+// A series' direction: its own name, else (only when `single`: a chart / table with one series, or a series without
+// a name) the slide title. The chart highlight (beautify-chart.ts betterOf) and the styled table (beautify-table.ts
+// styleTables, stored as TableElement.better) both use it, so they always agree.
+export function contextSense(name: string | undefined, title: string | undefined, single: boolean): ValueSense {
+    const own = valueSense(name);
+    return own !== "neutral" || !(single || !(name ?? "").trim()) ? own : valueSense(title);
+}
+
+export type TableLike = Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId" | "better">;
 
 const width = (rows: string[][]) => Math.max(0, ...rows.map((r) => r.length));
 
@@ -47,7 +61,7 @@ export type TableShape = {
 };
 
 // What the look needs to know about a table: its orientation, total row / column and the cells to highlight.
-export function tableShape(t: Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId">): TableShape {
+export function tableShape(t: TableLike): TableShape {
     const rows = filledRows(t.rows, t.merges);
     const merges = mergesOf(t);
     const nCols = width(rows);
@@ -67,12 +81,13 @@ export function tableShape(t: Pick<TableElement, "rows" | "merges" | "headerRow"
     const covered = new Set<string>();
     for (const m of merges) for (let i = m.r; i < m.r + m.rowSpan; i++) for (let j = m.c; j < m.c + m.colSpan; j++) if (i !== m.r || j !== m.c) covered.add(`${i},${j}`);
     const extremes: TableShape["extremes"] = [];
-    const mark = (cells: [number, number][], label: string) => {
+    const mark = (cells: [number, number][], label: string, fallback?: ValueSense) => {
         const vals = cells.map(([r, c]) => ({ r, c, v: covered.has(`${r},${c}`) ? null : cellNumber(rows[r]?.[c] ?? "") })).filter((x): x is { r: number; c: number; v: number } => x.v != null);
         if (vals.length < 3) return;
         const hi = Math.max(...vals.map((x) => x.v)), lo = Math.min(...vals.map((x) => x.v));
         if (hi === lo) return;
-        const sense = valueSense(label);
+        const own = valueSense(label);
+        const sense = own === "neutral" && fallback ? fallback : own;
         const kindHi: Extreme = sense === "higher" ? "best" : sense === "lower" ? "worst" : "high";
         const kindLo: Extreme = sense === "higher" ? "worst" : sense === "lower" ? "best" : "low";
         for (const x of vals) if (x.v === hi) extremes.push({ r: x.r, c: x.c, kind: kindHi }); else if (x.v === lo) extremes.push({ r: x.r, c: x.c, kind: kindLo });
@@ -82,7 +97,7 @@ export function tableShape(t: Pick<TableElement, "rows" | "merges" | "headerRow"
             const name = rows[r]?.[0] ?? "";
             if (/target/i.test(name)) continue;          // targets are not results
             const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => c > 0 && c !== totalCol);
-            mark(cols.map((c) => [r, c]), name);
+            mark(cols.map((c) => [r, c]), name, t.better);
         }
     } else {
         for (let c = labelCol ? 1 : 0; c < nCols; c++) {
@@ -115,7 +130,7 @@ function role(theme: Theme, r: ColorRole): string {
 export const headerRole = (theme: Theme): ColorRole => (contrastRatio(theme.onAccent, theme.accent) >= 3.5 ? "accent" : "accent2");
 
 // The look of every drawn cell ("r,c" of its top-left cell).
-export function tableLook(t: Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId">, theme: Theme): Map<string, CellLook> {
+export function tableLook(t: TableLike, theme: Theme): Map<string, CellLook> {
     const shape = tableShape(t);
     const sem = semantic(theme);
     const nCols = width(t.rows);

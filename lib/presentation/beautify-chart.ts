@@ -1,24 +1,26 @@
 // Beautify for charts: the chart's own data, shown better. Options turn on the clean look (fainter grid, one number
-// format, value labels that never overlap, a legend only with several series), mark the best month of the first
-// series with a highlight colour and a "Best: Nov" callout (lower is better for FCR, mortality, deaths, loss, cost),
+// format, value labels that never overlap, a legend only with several series), mark the best month(s) of the first
+// series with a highlight colour and a "Best: Nov" / "Best: Sep–Dec" callout (the direction comes from table-look.ts
+// valueSense: lower is better for FCR, mortality, deaths, loss, cost; higher for survival, EPI, weight, profit, sale,
+// visits; anything else, like a price, is "Highest: Sep", never "Best"),
 // and draw a barTarget chart's target as one dashed line labelled "Target". Only display flags change (model.ts
 // ChartElement clean / highlightBest / targetLine): categories, values and linked tables are never touched, and the
 // colours come from the theme when drawn (chart-style.ts), so a theme switch restyles them. Pure.
-import { bestPoint, lowerIsBetter } from "./chart-style";
+import { bestPoint } from "./chart-style";
 import type { ChartElement, ChartHighlight, Slide } from "./model";
+import { contextSense } from "./table-look";
 import type { Theme } from "./themes";
 
-export type ChartBeautifyOption = { name: string; slide: Slide };
+// key: what the option does; detail: one line for the review ("Best: Sep–Dec marked, values shown").
+export type ChartBeautifyOption = { key: "highlight" | "target" | "clean"; name: string; detail: string; slide: Slide };
 
 const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(\s*[-'’]?\s*\d{2,4})?$/i;
 const looksMonthly = (c: ChartElement) => c.categories.length >= 3 && c.categories.filter((x) => MONTH.test(x.trim())).length >= c.categories.length * 0.6;
 
-// Which way is best for the chart's first series: its name, then the slide title.
+// Which way is best for the chart's first series: its name, then the slide title; "neutral" when neither says.
 // The title counts only when it is about that series (a one-series chart, or a series without a name).
 export function betterOf(chart: ChartElement, slide: Pick<Slide, "title">): ChartHighlight["better"] {
-    const name = chart.series[0]?.name ?? "";
-    const titleCounts = chart.series.length === 1 || !name.trim();
-    return lowerIsBetter(name) || (titleCounts && lowerIsBetter(slide.title)) ? "lower" : "higher";
+    return contextSense(chart.series[0]?.name, slide.title, chart.series.length === 1);
 }
 
 const chartsOf = (slide: Slide) => slide.elements.filter((e): e is ChartElement => e.kind === "chart" && !e.locked && e.series.length > 0 && e.categories.length > 0);
@@ -45,8 +47,8 @@ export function chartBeautifyOptions(slide: Slide, theme: Theme): ChartBeautifyO
     const charts = chartsOf(slide);
     if (!charts.length) return [];
     const out: ChartBeautifyOption[] = [];
-    const add = (name: string, s: Slide | null) => {
-        if (s && !out.some((o) => JSON.stringify(o.slide) === JSON.stringify(s))) out.push({ name, slide: s });
+    const add = (key: ChartBeautifyOption["key"], name: string, detail: string, s: Slide | null) => {
+        if (s && !out.some((o) => JSON.stringify(o.slide) === JSON.stringify(s))) out.push({ key, name, detail, slide: s });
     };
     const hasTarget = (c: ChartElement) => c.chartType === "barTarget" && c.series.length >= 2;
     // 1. best month (or best point) highlighted, values shown, clean look; target line on barTarget charts
@@ -56,9 +58,12 @@ export function chartBeautifyOptions(slide: Slide, theme: Theme): ChartBeautifyO
         return { clean: true, showValues: true, highlightBest, targetLine: hasTarget(c) ? true : undefined };
     });
     const monthly = charts.some(looksMonthly);
-    add(monthly ? "Highlight best month" : "Highlight best", highlighted);
+    const known = charts.some((c) => betterOf(c, slide) !== "neutral");
+    const callout = highlighted ? chartsOf(highlighted).map(bestPoint).find(Boolean)?.label : undefined;
+    add("highlight", `Highlight ${known ? "best" : "highest"}${monthly ? " month" : ""}`,
+        `Chart: ${callout ? `"${callout}" marked` : "top value marked"}, values shown${charts.some(hasTarget) ? ", target line" : ""}`, highlighted);
     // 2. values + target line (barTarget) / clean values (other charts), no highlight
-    if (charts.some(hasTarget)) add("Values + target", withCharts(slide, (c) => ({ clean: true, showValues: true, highlightBest: undefined, targetLine: hasTarget(c) ? true : undefined })));
-    else add("Clean values", withCharts(slide, () => ({ clean: true, showValues: true, highlightBest: undefined })));
+    if (charts.some(hasTarget)) add("target", "Values + target", "Chart: every value shown, target as one dashed line", withCharts(slide, (c) => ({ clean: true, showValues: true, highlightBest: undefined, targetLine: hasTarget(c) ? true : undefined })));
+    else add("clean", "Clean values", "Chart: lighter grid, round axis, values shown without overlap", withCharts(slide, () => ({ clean: true, showValues: true, highlightBest: undefined })));
     return out;
 }

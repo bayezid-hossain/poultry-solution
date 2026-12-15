@@ -48,7 +48,9 @@ export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number
 export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: number };
 // look "styled": Beautify's table styling (table-look.ts: accent header, bands, highlighted highest / lowest values, a
 // bold total row), worked out from the cells when drawn, so edits and theme switches keep it right. Missing = plain.
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[]; look?: "styled" };
+// better: set with the styled look when the table's one series row has a name with no direction ("Ton") but the slide
+// title gives one ("Monthly Feed Sale"): the same direction the chart highlight uses (table-look.ts contextSense).
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[]; look?: "styled"; better?: "higher" | "lower" };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
@@ -56,9 +58,9 @@ export type ChartSeries = { name: string; values: (number | null)[] };
 // Chart beautify (beautify-chart.ts, drawn by chart-style.ts), all optional (older charts look as before):
 // clean: lighter grid, muted value axis, consistent number format, value labels thinned so none overlap, a legend
 // only with several series. highlightBest: the best point of the first series (computed from the data on every
-// draw, so it follows data edits) in the theme's highlight colour with a "Best: <category>" callout; `better`
-// says which way is best. targetLine: the target series of a barTarget chart as one thick dashed line labelled "Target".
-export type ChartHighlight = { better: "higher" | "lower" };
+// draw, so it follows data edits; every tied point) in the theme's highlight colour with a "Best: <category>" callout;
+// `better` says which way is best ("neutral": no known direction, the highest is marked and called "Highest"). targetLine: the target series of a barTarget chart as one thick dashed line labelled "Target".
+export type ChartHighlight = { better: "higher" | "lower" | "neutral" };
 export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[]; tableTotal?: boolean; clean?: boolean; highlightBest?: ChartHighlight; targetLine?: boolean };
 // shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
 export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };

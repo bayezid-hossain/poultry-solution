@@ -2,12 +2,12 @@
 // decides what is shown, the same as ChartView). Two parts:
 // - chartLook: pptxgenjs options for addChart (number format, label size, grid, legend, the dashed target line);
 // - injectChartStyles: what pptxgenjs 3.12 cannot write, added to the chart XML of the written file: the best
-//   point's own colour (<c:dPt>), its "Best: Nov" callout and the "Target" label (rich-text <c:dLbl>), and the
+//   point's own colour (<c:dPt>, every tied point), its "Best: Nov" callout and the "Target" label (rich-text <c:dLbl>), and the
 //   value labels left out so none overlap (<c:dLbl><c:delete/>). Charts are found by shape name (pptx-anim.ts).
 // Pure TypeScript (JSZip only): runs on Hermes and in Node.
 import type PptxGenJS from "pptxgenjs";
 import JSZip from "jszip";
-import { calloutColor, cleanBaseColor, cleanGridColor, formatCode, formatValue, highlightColor, isBeautified, labelPlan, lineSeries, showLegend, stepDecimals, targetColor, valueAxis, valueFormat } from "./chart-style";
+import { calloutColor, cleanBaseColor, cleanGridColor, formatCode, formatValue, highlightColor, isBeautified, isBestPoint, labelPlan, lineSeries, showLegend, stepDecimals, targetColor, valueAxis, valueFormat } from "./chart-style";
 import { slideBackground, type ChartElement, type Slide } from "./model";
 import { shapeName } from "./pptx-anim";
 import type { Theme } from "./themes";
@@ -81,14 +81,14 @@ export function patchChartXml(xml: string, el: ChartElement, theme: Theme, backg
             }
         } else {
             values.forEach((v, i) => {
-                const isBest = !!best && best.series === si && best.index === i;
-                if (isBest) {
+                if (isBestPoint(best, si, i)) {
                     dPts.push(isLine
                         ? `<c:dPt><c:idx val="${i}"/><c:marker><c:symbol val="circle"/><c:size val="10"/><c:spPr><a:solidFill><a:srgbClr val="${hex(hl)}"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="${hex(theme.background)}"/></a:solidFill></a:ln></c:spPr></c:marker><c:bubble3D val="0"/></c:dPt>`
                         : `<c:dPt><c:idx val="${i}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${hex(hl)}"/></a:solidFill></c:spPr></c:dPt>`);
-                    const callout = { t: best.label, color: calloutColor(el, theme), bold: true };
-                    const lbl = el.showValues && v != null ? [callout, { t: formatValue(v, fmt), color: theme.bodyColor, bold: true }] : [callout];
-                    dLbls.push(richLabel(i, lbl, plan.pt, font, isLine ? "t" : "outEnd", boxed));
+                    // every tied point in the highlight colour; the callout only on the last one (its value in bold)
+                    const value = el.showValues && v != null ? [{ t: formatValue(v, fmt), color: theme.bodyColor, bold: true }] : [];
+                    const lbl = i === best!.index ? [{ t: best!.label, color: calloutColor(el, theme), bold: true }, ...value] : value;
+                    if (lbl.length) dLbls.push(richLabel(i, lbl, plan.pt, font, isLine ? "t" : "outEnd", boxed));
                 } else if (el.showValues && v != null && !plan.show[si]?.[i]) dLbls.push(deleted(i));
             });
         }
