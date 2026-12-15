@@ -1,0 +1,219 @@
+// Beautify of report tables (no AI): the "styled" table look (table-look.ts) and a strip of big-number KPI cards
+// above the chart / table, its numbers copied from the slide's own table (the cell's text as it is: never computed,
+// rounded or reformatted). Cell text never changes; linked tables keep their link (only their look changes).
+// Pure functions: used by Beautify, the tests and the PowerPoint fixture.
+import { cellNumber } from "./chart-link";
+import { isFixed, isLogo } from "./beautify";
+import { fitFontSize, slotMap } from "./layout-variants";
+import { newId, SLIDE_H, SLIDE_W, type Rect, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
+import { filledRows } from "./table-merge";
+import { isIdHeader, tableShape, valueSense } from "./table-look";
+import { themed, type Theme } from "./themes";
+
+const LEFT = 64, RIGHT = SLIDE_W - 64, TOP = 130, BOTTOM = SLIDE_H - 20;
+const CARD_H = 104, CARD_GAP = 24, STRIP_GAP = 20;
+export const KPI_SLOT = "kpiStrip";
+const MAX_KPIS = 4;
+
+const bottom = (r: Rect) => r.y + r.h;
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < bottom(b) - 0.5 && b.y < bottom(a) - 0.5;
+const tablesOf = (s: Slide) => s.elements.filter((e): e is TableElement => e.kind === "table" && !isFixed(e));
+const hasKpis = (s: Slide) => s.elements.some((e) => e.slot?.startsWith(KPI_SLOT)) || [...slotMap(s).values()].includes("kpi");
+
+// ---------------------------------------------------------------- styled table
+
+// Every table of the slide (not locked ones, tables of one row) in the "styled" look. The same slide object when
+// nothing changes.
+export function styleTables(slide: Slide): Slide {
+    let changed = false;
+    const elements = slide.elements.map((e) => {
+        if (e.kind !== "table" || isFixed(e) || e.look === "styled" || e.rows.length < 2) return e;
+        changed = true;
+        return { ...e, look: "styled" as const };
+    });
+    return changed ? { ...slide, elements } : slide;
+}
+
+// ---------------------------------------------------------------- KPI numbers
+
+export type Kpi = { value: string; label: string; r: number; c: number };
+// A row label that is a period: a month name, a date or a year.
+const TIME = /^((jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-',]?\s*\d{2,4})?|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}(-\d{2})?|(জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর).*)$/i;
+const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-']?\s*\d{2,4})?$/i;
+
+// The numbers a KPI strip shows, copied from the table (max 4, at least 2 or none):
+// - a chart's table (a series per row): each series' Total column, its latest month (or, when the categories are not
+//   months, its highest category), the target of that month, then the highest / lowest month;
+// - a record table: the Total row's numbers; else, when its rows are periods (months, dates), the latest one's (label:
+//   column header and row name); a list of farmers without a Total row has none. Columns with a known meaning (FCR,
+//   survival, EPI...) come first; serial number, id and phone columns are left out.
+export function pickKpis(t: Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId">): Kpi[] {
+    if (!t.headerRow || t.rows.length < 2) return [];
+    const shape = tableShape(t);
+    const rows = filledRows(t.rows, t.merges);
+    const raw = t.rows;
+    const head = rows[0] ?? [];
+    const nCols = Math.max(0, ...rows.map((r) => r.length));
+    const num = (r: number, c: number) => cellNumber(raw[r]?.[c] ?? "");
+    const cell = (r: number, c: number) => (raw[r]?.[c] ?? "").trim();
+    const out: Kpi[] = [];
+    const push = (r: number, c: number, label: string) => {
+        if (out.length >= MAX_KPIS || num(r, c) == null || out.some((k) => k.r === r && k.c === c)) return;
+        out.push({ value: cell(r, c), label: label.replace(/\s+/g, " ").trim(), r, c });
+    };
+    const body = rows.map((_, i) => i).filter((r) => r > 0 && r !== shape.totalRow);
+    if (shape.series) {
+        const cats = Array.from({ length: nCols }, (_, c) => c).filter((c) => c > 0 && c !== shape.totalCol);
+        const months = cats.length > 0 && cats.every((c) => !cell(0, c) || MONTH.test(cell(0, c)));
+        const named = body.filter((r) => cats.some((c) => num(r, c) != null));
+        const primary = named.filter((r) => !/target/i.test(rows[r][0] ?? ""));
+        const targets = named.filter((r) => /target/i.test(rows[r][0] ?? ""));
+        const name = (r: number) => (rows[r][0] ?? "").trim() || "Value";
+        const valued = (r: number) => cats.filter((c) => num(r, c) != null);
+        if (shape.totalCol != null) for (const r of primary) push(r, shape.totalCol, /^total\b/i.test(name(r)) ? name(r) : `Total ${name(r)}`);
+        for (const r of primary) {
+            const cs = valued(r);
+            if (!cs.length) continue;
+            if (months) push(r, cs[cs.length - 1], `${name(r)} · ${cell(0, cs[cs.length - 1])} (latest)`);
+            else { const c = cs.reduce((a, b) => (num(r, b)! > num(r, a)! ? b : a)); push(r, c, `${name(r)} · ${cell(0, c)} (highest)`); }
+        }
+        if (months && primary.length) {
+            const lastC = valued(primary[0]).at(-1);
+            if (lastC != null) for (const r of targets) push(r, lastC, `${name(r)} · ${cell(0, lastC)}`);
+        }
+        for (const r of primary) {
+            const cs = valued(r);
+            if (cs.length < 2) continue;
+            const hi = cs.reduce((a, b) => (num(r, b)! > num(r, a)! ? b : a)), lo = cs.reduce((a, b) => (num(r, b)! < num(r, a)! ? b : a));
+            const sense = valueSense(name(r));
+            const order = sense === "lower" ? [lo, hi] : [hi, lo];
+            const word = (c: number) => (sense === "lower" && c === lo) || (sense === "higher" && c === hi) ? "best" : c === hi ? "highest" : "lowest";
+            for (const c of order) push(r, c, `${name(r)} · ${cell(0, c)} (${word(c)})`);
+        }
+    } else {
+        // columns whose meaning is known (FCR, survival, EPI...) first, then the others, in table order
+        const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => !(c === 0 && shape.labelCol) && !isIdHeader(head[c]) && (head[c] ?? "").trim() !== "")
+            .sort((a, b) => Number(valueSense(head[a]) === "neutral") - Number(valueSense(head[b]) === "neutral") || a - b);
+        if (shape.totalRow != null) {
+            for (const c of cols) push(shape.totalRow, c, head[c]);
+        } else if (shape.labelCol && body.some((r) => TIME.test((rows[r][0] ?? "").trim()))) {
+            // the latest period of a month-by-month table (a list of farmers has no "latest" row)
+            const last = [...body].reverse().find((r) => cols.some((c) => num(r, c) != null));
+            const rowName = last != null && shape.labelCol ? (rows[last][0] ?? "").trim() : "";
+            if (last != null) for (const c of cols) push(last, c, rowName ? `${head[c]} · ${rowName}` : head[c]);
+        }
+    }
+    return out.length >= 2 ? out : [];
+}
+
+// ---------------------------------------------------------------- KPI strip
+
+// The table the KPIs come from: the chart's linked table, else the slide's "table" slot, else the biggest table.
+function sourceTable(slide: Slide): TableElement | undefined {
+    const tables = tablesOf(slide);
+    const slots = slotMap(slide);
+    return tables.find((t) => t.linkedChartId) ?? tables.find((t) => slots.get(t.id) === "table") ?? [...tables].sort((a, b) => b.w * b.h - a.w * a.h)[0];
+}
+
+function cardElements(k: Kpi, r: Rect, z: number, theme: Theme): SlideElement[] {
+    const id = () => newId();
+    const card: ShapeElement = { id: id(), kind: "shape", shape: "roundRect", ...r, rotation: 0, z, slot: `${KPI_SLOT}:card`, style: { radius: 16, ...themed(theme, { fill: "cardFill", borderColor: "cardBorder" }) } };
+    const bar: ShapeElement = { id: id(), kind: "shape", shape: "roundRect", x: r.x + 18, y: r.y + 22, w: 6, h: r.h - 44, rotation: 0, z: z + 1, slot: `${KPI_SLOT}:bar`, style: { radius: 3, ...themed(theme, { fill: "accent" }) } };
+    const tx = r.x + 34, tw = r.w - 48;
+    const value: TextElement = {
+        id: id(), kind: "text", text: k.value, x: tx, y: r.y + 10, w: tw, h: 52, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:value`,
+        style: { fontSize: fitFontSize(k.value, tw, 52, 28, 16), bold: true, font: "title", ...themed(theme, { color: "titleColor" }) },
+    };
+    const label: TextElement = {
+        id: id(), kind: "text", text: k.label, x: tx, y: r.y + 60, w: tw, h: r.h - 64, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:label`,
+        style: { fontSize: fitFontSize(k.label, tw, r.h - 64, 12, 9), ...themed(theme, { color: "mutedColor" }) },
+    };
+    return [card, bar, value, label];
+}
+
+// Moves content down / shrinks it vertically: [from, to] maps onto [ny, ny + (to - from) * k]. Text sizes refit.
+function squeeze(e: SlideElement, from: number, ny: number, k: number): SlideElement {
+    const y = Math.round(ny + (e.y - from) * k), h = Math.max(20, Math.round(e.h * k));
+    if (e.kind === "text") {
+        const size = e.style.fontSize ?? 18;
+        return { ...e, y, h, style: { ...e.style, fontSize: fitFontSize(e.text, e.w, h, size, Math.min(10, size)) } };
+    }
+    return { ...e, y, h } as SlideElement;
+}
+
+// `kpiStrip`: 2-4 big-number cards (rounded card, accent bar, the number, a small label) across the top of the content
+// of a chart + table (or table) slide, the numbers copied from its table (pickKpis). The chart (and anything else
+// above the table) moves down and gets shorter to make room; when that would squash it, all the content below the
+// strip shrinks together. Title, logo and locked elements never move; nothing overlaps; everything stays inside the
+// slide. Null when it does not apply: no table, too few numbers, KPI cards already there (or the "Target Achieved"
+// KPI), or no room.
+export function kpiStrip(slide: Slide, theme: Theme): Slide | null {
+    if (slide.type !== "chartTable" && slide.type !== "table") return null;
+    if (hasKpis(slide)) return null;
+    const table = sourceTable(slide);
+    if (!table) return null;
+    const kpis = pickKpis(table);
+    if (!kpis.length) return null;
+
+    // header band: title, logo, a subtitle line just under the title
+    const inHeader = (e: SlideElement) => e.y < 120 && bottom(e) <= 140;
+    const header = slide.elements.filter((e) => isLogo(e) || inHeader(e));
+    const content = slide.elements.filter((e) => !header.includes(e));
+    if (!content.length || content.some((e) => isFixed(e) || e.rotation)) return null;
+    const stripTop = Math.max(TOP, ...header.filter((e) => e.x < RIGHT && e.x + e.w > LEFT).map((e) => Math.ceil(bottom(e) + 6)));
+    const newTop = stripTop + CARD_H + STRIP_GAP;
+    const oldTop = Math.min(...content.map((e) => e.y));
+    const end = Math.min(SLIDE_H - 4, Math.max(BOTTOM, ...content.map(bottom)));
+
+    let moved: SlideElement[] | null = null;
+    // 1. Only what is above the lowest table moves (the table keeps its place and size).
+    const low = [...tablesOf(slide)].filter((t) => content.includes(t)).sort((a, b) => b.y - a.y)[0];
+    if (low) {
+        const above = content.filter((e) => bottom(e) <= low.y + 1);
+        const rest = content.filter((e) => !above.includes(e));
+        if (above.length && rest.every((e) => e.y >= low.y - 1)) {
+            const aboveBottom = Math.max(...above.map(bottom));
+            const gap = Math.max(16, Math.min(24, low.y - aboveBottom));
+            const k = (low.y - gap - newTop) / (aboveBottom - oldTop);
+            const fits = above.every((e) => e.kind !== "chart" || e.h * k >= 180);
+            if (k > 0 && k <= 1 && fits) moved = content.map((e) => (above.includes(e) ? squeeze(e, oldTop, newTop, k) : e));
+        }
+    }
+    // 2. Everything below the strip shrinks together (table rows stay readable).
+    if (!moved) {
+        const k = (end - newTop) / (end - oldTop);
+        const readable = content.every((e) => e.kind !== "table" || (e.h * k) / Math.max(1, e.rows.length) >= 24);
+        const chartOk = content.every((e) => e.kind !== "chart" || e.h * k >= 160);
+        if (!(k > 0.5 && k <= 1) || !readable || !chartOk) return null;
+        moved = content.map((e) => squeeze(e, oldTop, newTop, k));
+    }
+
+    const n = kpis.length;
+    const cw = (RIGHT - LEFT - (n - 1) * CARD_GAP) / n;
+    let z = Math.max(0, ...slide.elements.map((e) => e.z)) + 1;
+    const cards: SlideElement[] = [];
+    kpis.forEach((k, i) => {
+        cards.push(...cardElements(k, { x: Math.round(LEFT + i * (cw + CARD_GAP)), y: stripTop, w: Math.round(cw), h: CARD_H }, z, theme));
+        z += 3;
+    });
+    const strip: Rect = { x: LEFT, y: stripTop, w: RIGHT - LEFT, h: CARD_H };
+    const kept = slide.elements.map((e) => moved!.find((m) => m.id === e.id) ?? e);
+    if (kept.some((e) => overlaps(e, strip))) return null;
+    return { ...slide, elements: [...kept, ...cards] };
+}
+
+// ---------------------------------------------------------------- options for Beautify
+
+export type TableBeautifyOption = { key: "styledTable" | "kpiCards"; name: string; slide: Slide };
+
+// The table designs Beautify can offer for a slide (each one visibly different from it), or [] when the slide has no
+// table: "Styled table" (when its tables are not styled yet) and "KPI cards + styled table" (when kpiStrip applies).
+export function tableBeautifyOptions(slide: Slide, theme: Theme): TableBeautifyOption[] {
+    if (!tablesOf(slide).length) return [];
+    const out: TableBeautifyOption[] = [];
+    const styled = styleTables(slide);
+    if (styled !== slide) out.push({ key: "styledTable", name: "Styled table", slide: styled });
+    const kpi = kpiStrip(styled, theme);
+    if (kpi) out.push({ key: "kpiCards", name: "KPI cards + styled table", slide: kpi });
+    return out;
+}

@@ -6,6 +6,7 @@ import { slideBackground, type ChartElement, type Deck, type ElementStyle, type 
 import { injectAnimations, shapeName } from "./pptx-anim";
 import { runsOf, splitRunLines } from "./rich-text";
 import { mergesOf } from "./table-merge";
+import { tableLook, type CellLook } from "./table-look";
 import { getTheme, type Theme } from "./themes";
 
 // Slide space is 1280 x 720 units on a 13.333 x 7.5 in slide: 96 units per inch.
@@ -135,6 +136,7 @@ function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
     const span = new Map(merges.map((m) => [`${m.r},${m.c}`, m]));
     const covered = new Set<string>();
     for (const m of merges) for (let i = m.r; i < m.r + m.rowSpan; i++) for (let j = m.c; j < m.c + m.colSpan; j++) if (i !== m.r || j !== m.c) covered.add(`${i},${j}`);
+    const look = el.look ? tableLook(el, theme) : null;   // Beautify's "styled" look (table-look.ts), as SlideCanvas
     return rows.map((r, i) => {
         // new option objects per cell: pptxgenjs mutates them
         const fill = () => i === 0 && el.headerRow
@@ -144,10 +146,25 @@ function tableRows(el: TableElement, theme: Theme): PptxGenJS.TableRow[] {
         r.forEach((text, j) => {
             if (covered.has(`${i},${j}`)) return;
             const m = span.get(`${i},${j}`);
-            out.push({ text, options: { ...fill(), ...(m && m.rowSpan > 1 ? { rowspan: m.rowSpan } : {}), ...(m && m.colSpan > 1 ? { colspan: m.colSpan } : {}) } });
+            out.push({ text, options: { ...fill(), ...(look ? lookOptions(look, i, j, m?.rowSpan ?? 1, theme) : {}), ...(m && m.rowSpan > 1 ? { rowspan: m.rowSpan } : {}), ...(m && m.colSpan > 1 ? { colspan: m.colSpan } : {}) } });
         });
         return out;
     });
+}
+
+// A "styled" cell: its colours, weight and alignment, and horizontal rules only (a heavier one over a total row; the
+// cell above it gets the same line as its bottom so PowerPoint draws one line).
+function lookOptions(look: Map<string, CellLook>, i: number, j: number, rowSpan: number, theme: Theme): PptxGenJS.TableCellProps {
+    const lk = look.get(`${i},${j}`);
+    if (!lk) return {};
+    const thin = (): PptxGenJS.BorderProps => ({ type: "solid", pt: 0.5, color: hex(theme.tableBorder) });
+    const rule = (r?: CellLook["ruleTop"]): PptxGenJS.BorderProps => (r ? { type: "solid", pt: r.pt, color: hex(r.color) } : thin());
+    const below = look.get(`${i + rowSpan},${j}`)?.ruleTop;
+    return {
+        bold: lk.bold, color: hex(lk.color), fill: { color: hex(lk.fill)! }, align: lk.align,
+        border: [rule(lk.ruleTop), { type: "none" }, rule(below), { type: "none" }],
+        ...(lk.align === "left" ? { margin: [0.04, 0.04, 0.04, 0.1] } : {}),
+    };
 }
 
 function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, theme: Theme, box: Box) {

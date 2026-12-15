@@ -5,6 +5,7 @@ import { isIconName } from "@/lib/presentation/infographic-layouts";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "@/lib/presentation/model";
 import { mergesOf, visibleCells } from "@/lib/presentation/table-merge";
+import { tableLook } from "@/lib/presentation/table-look";
 import { runsOf, splitRunLines } from "@/lib/presentation/rich-text";
 import type { Theme } from "@/lib/presentation/themes";
 import { Image } from "expo-image";
@@ -180,19 +181,23 @@ const TableBody = memo(function TableBody({ el, theme, scale }: { el: TableEleme
         const nRows = Math.max(1, el.rows.length), nCols = Math.max(1, ...el.rows.map((r) => r.length));
         return { nRows, nCols, cells: visibleCells(el.rows.length, nCols, mergesOf(el)) };
     }, [el.rows, el.merges]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Beautify's "styled" look (table-look.ts): per-cell colours, horizontal rules only.
+    const look = useMemo(() => (el.look ? tableLook(el, theme) : null), [el.look, el.rows, el.merges, el.headerRow, el.linkedChartId, theme]); // eslint-disable-line react-hooks/exhaustive-deps
     const cw = (el.w * scale) / layout.nCols, rh = (el.h * scale) / layout.nRows;
     const fontSize = (el.style.fontSize ?? 12) * PT_TO_UNITS * scale;
     return (
         <View style={{ flex: 1 }}>
             {layout.cells.map((c) => {
                 const header = c.r === 0 && el.headerRow;
+                const lk = look?.get(`${c.r},${c.c}`);
                 return (
                     <View key={`${c.r}-${c.c}`}
                         style={{ position: "absolute", left: c.c * cw, top: c.r * rh, width: c.colSpan * cw, height: c.rowSpan * rh, justifyContent: "center",
-                            backgroundColor: header ? theme.tableHeaderFill : c.r % 2 === 0 ? theme.tableStripe : theme.tableRow,
-                            borderWidth: 0.5, borderColor: theme.tableBorder, paddingHorizontal: 2 * scale }}>
+                            backgroundColor: lk ? lk.fill : header ? theme.tableHeaderFill : c.r % 2 === 0 ? theme.tableStripe : theme.tableRow,
+                            ...(lk ? { borderBottomWidth: 0.5, borderColor: theme.tableBorder, borderTopWidth: lk.ruleTop ? Math.max(1, 1.5 * scale) : 0, borderTopColor: lk.ruleTop?.color } : { borderWidth: 0.5, borderColor: theme.tableBorder }),
+                            paddingHorizontal: (lk?.align === "left" ? 8 : 2) * scale }}>
                         <Text numberOfLines={2 * c.rowSpan}
-                            style={{ textAlign: "center", fontSize, fontWeight: header ? "700" : "400", color: header ? theme.tableHeaderColor : theme.bodyColor }}>
+                            style={{ textAlign: lk?.align ?? "center", fontSize, fontWeight: (lk ? lk.bold : header) ? "700" : "400", color: lk ? lk.color : header ? theme.tableHeaderColor : theme.bodyColor }}>
                             {el.rows[c.r]?.[c.c] ?? ""}
                         </Text>
                     </View>

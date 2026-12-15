@@ -46,7 +46,9 @@ export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number
 // merges: merged cells (table-merge.ts): 0-based rectangles into `rows`, the text in the top-left cell, covered
 // cells "". Missing on older decks and on tables without merged cells; readers clean them (mergesOf).
 export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: number };
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[] };
+// look "styled": Beautify's table styling (table-look.ts: accent header, bands, highlighted highest / lowest values, a
+// bold total row), worked out from the cells when drawn, so edits and theme switches keep it right. Missing = plain.
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[]; look?: "styled" };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
