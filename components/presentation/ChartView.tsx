@@ -1,4 +1,5 @@
 import { seriesColor } from "@/lib/presentation/chart-link";
+import { calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
 import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
 import type { Theme } from "@/lib/presentation/themes";
 import { memo, useMemo } from "react";
@@ -16,84 +17,136 @@ const DEFAULT_CHART_PT = 10;
 
 // Memoized: slides are immutable, so an unchanged chart keeps its `el` and is not redrawn when another
 // element on the slide changes. The scales are derived from el and the size only.
+// Beautified charts (el.clean / highlightBest / targetLine, see chart-style.ts) get a fainter grid, a legend with
+// several series, value labels thinned so none overlap, the best point highlighted with a callout and the target
+// as one dashed line; pptx-chart.ts writes the same into the PowerPoint chart.
 export const ChartView = memo(function ChartView({ el, theme, width, height, scale }: { el: ChartElement; theme: Theme; width: number; height: number; scale: number }) {
-    const { fs, fontScale, padL, padR, padT, n, slot, top, bottom, range, plotH } = useMemo(() => {
-        const fs = (el.style.fontSize ?? DEFAULT_CHART_PT) * (SLIDE_H / 540) * scale;
-        // Padding, offsets and stroke widths stay proportional to the text size (9 px of text per unit).
-        const fontScale = fs / 9;
-        const padL = 40 * fontScale, padB = 24 * fontScale, padT = 18 * fontScale, padR = 8 * fontScale;
-        const plotW = Math.max(1, width - padL - padR), plotH = Math.max(1, height - padT - padB);
-        const all = el.series.flatMap((s) => s.values.filter((v): v is number => v != null && Number.isFinite(v)));
-        const top = Math.max(1, ...all) * 1.1;
-        const bottom = Math.min(0, ...all) * 1.1;
-        const range = top - bottom || 1;
-        const n = Math.max(1, el.categories.length);
-        const slot = plotW / n;
-        return { fs, fontScale, padL, padR, padT, n, slot, top, bottom, range, plotH };
-    }, [el, width, height, scale]);
-    const y = (v: number) => padT + plotH - ((v - bottom) / range) * plotH;
+    const g = useMemo(() => chartGeometry(el, width, height, (el.style.fontSize ?? DEFAULT_CHART_PT) * (SLIDE_H / 540) * scale), [el, width, height, scale]);
+    const plan = useMemo(() => (el.clean || el.highlightBest ? labelPlan(el) : null), [el]);
+    const fmt = useMemo(() => valueFormat(el), [el]);
+    const { fs, fontScale, padL, padR, n, slot, ticks, axis, y } = g;
     const y0 = y(0);
     const color = (i: number) => seriesColor(el, i, theme.chartColors);
+    const clean = !!el.clean;
+    const best = plan?.best ?? null;
+    const hl = best ? highlightColor(el, theme) : undefined;
+    const label = (v: number) => (clean ? formatValue(v, fmt) : formatChartValue(v));
+    const lfs = plan ? fs * (plan.pt / (el.style.fontSize ?? DEFAULT_CHART_PT)) : fs;
+    const shown = (si: number, i: number) => !plan || !!plan.show[si]?.[i];
+    const boxed = !!plan && el.chartType === "barTarget" && !!el.targetLine;
 
-    const bars = el.chartType === "line" ? [] : el.chartType === "barTarget" ? el.series.slice(0, 1) : el.series;
-    const lines = el.chartType === "line" ? el.series : el.chartType === "barTarget" ? el.series.slice(1) : [];
-    const barW = (slot * 0.6) / Math.max(1, bars.length);
-    // Grid from the data floor (0 or the lowest negative) to the data ceiling, leaving the 10% headroom free for labels.
-    const lo = bottom / 1.1, hi = top / 1.1;
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => lo + (hi - lo) * f);
+    const barIdx = el.chartType === "line" ? [] : el.chartType === "barTarget" ? [0] : el.series.map((_, i) => i);
+    const lineIdx = el.chartType === "line" ? el.series.map((_, i) => i) : el.chartType === "barTarget" ? el.series.map((_, i) => i).slice(1) : [];
+    const barW = (slot * 0.6) / Math.max(1, barIdx.length);
     const cx = (i: number) => padL + i * slot + slot / 2;
+    const bx = (bi: number, i: number) => padL + i * slot + slot * 0.2 + bi * barW;
     const valid = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+    const isBest = (si: number, i: number) => !!best && best.series === si && best.index === i;
+    const gridColor = clean ? cleanGridColor(theme) : theme.gridColor;
+    const legend = g.legend ? el.series.map((s, i) => ({ name: s.name, color: color(i), line: lineIdx.includes(i) })) : [];
+    // label positions: bars above the bar end, line points above the point
+    const labelY = (si: number, v: number) => (barIdx.includes(si) ? Math.min(y(v), y0) - 3 * fontScale : y(v) - 4 * fontScale);
 
     return (
         <Svg width={width} height={height}>
             {ticks.map((t, i) => (
-                <Line key={`g${i}`} x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={theme.gridColor} strokeWidth={1} />
+                <Line key={`g${i}`} x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={clean && i === 0 ? cleanBaseColor(theme) : gridColor} strokeWidth={clean ? 0.75 * fontScale : 1} />
             ))}
             {ticks.map((t, i) => (
-                <SvgText key={`gl${i}`} x={padL - 4 * fontScale} y={y(t) + fs / 3} fontSize={fs * 0.9} fill={theme.bodyColor} textAnchor="end">
-                    {formatChartValue(Math.round(t * 100) / 100)}
+                <SvgText key={`gl${i}`} x={padL - 4 * fontScale} y={y(t) + fs / 3} fontSize={fs * (clean ? 0.85 : 0.9)} fill={clean ? theme.mutedColor : theme.bodyColor} textAnchor="end">
+                    {axis ? formatValue(t, { decimals: stepDecimals(axis.step) }) : formatChartValue(Math.round(t * 100) / 100)}
                 </SvgText>
             ))}
-            {bars.map((s, si) =>
-                s.values.slice(0, n).map((v, i) =>
+            {legend.map((l, i) => {
+                // centred row of swatch + name at the top
+                const widths = legend.map((x) => fs * 1.6 + x.name.length * fs * 0.55 + fs * 1.2);
+                const total = widths.reduce((a, b) => a + b, 0);
+                const x0 = (width - total) / 2 + widths.slice(0, i).reduce((a, b) => a + b, 0);
+                const ly = 9 * fontScale;
+                return [
+                    l.line
+                        ? <Line key={`lg${i}`} x1={x0} x2={x0 + fs * 1.1} y1={ly} y2={ly} stroke={l.color} strokeWidth={2 * fontScale} />
+                        : <Rect key={`lg${i}`} x={x0} y={ly - fs * 0.4} width={fs * 1.1} height={fs * 0.8} rx={fs * 0.15} fill={l.color} />,
+                    <SvgText key={`lt${i}`} x={x0 + fs * 1.5} y={ly + fs * 0.33} fontSize={fs * 0.95} fill={theme.bodyColor}>{l.name}</SvgText>,
+                ];
+            })}
+            {barIdx.map((si, bi) =>
+                el.series[si].values.slice(0, n).map((v, i) =>
                     !valid(v) ? null : (
-                        <Rect key={`b${si}-${i}`} x={padL + i * slot + slot * 0.2 + si * barW} y={Math.min(y(v), y0)} width={barW}
-                            height={Math.abs(y0 - y(v))} fill={color(si)} />
+                        <Rect key={`b${si}-${i}`} x={bx(bi, i)} y={Math.min(y(v), y0)} width={barW}
+                            height={Math.abs(y0 - y(v))} fill={isBest(si, i) ? hl : color(si)} />
                     ),
                 ),
             )}
-            {lines.map((s, si) =>
-                el.chartType === "barTarget"
+            {lineIdx.map((si) => {
+                const s = el.series[si];
+                if (el.chartType === "barTarget" && el.targetLine) {
+                    // the target as one thick dashed line through the category centres, labelled "Target" at its end
+                    const tc = targetColor(el, theme);
+                    const pts = s.values.slice(0, n).map((v, i) => (valid(v) ? { x: cx(i), y: y(v) } : null));
+                    const segs: { x: number; y: number }[][] = [[]];
+                    pts.forEach((p) => (p ? segs[segs.length - 1].push(p) : segs[segs.length - 1].length && segs.push([])));
+                    const last = [...pts].reverse().find(Boolean);
+                    return [
+                        ...segs.filter((sg) => sg.length).map((sg, k) => sg.length === 1
+                            ? <Line key={`tl${si}-${k}`} x1={sg[0].x - slot * 0.35} x2={sg[0].x + slot * 0.35} y1={sg[0].y} y2={sg[0].y} stroke={tc} strokeWidth={2.5 * fontScale} strokeDasharray={`${6 * fontScale},${4 * fontScale}`} />
+                            : <Polyline key={`tl${si}-${k}`} fill="none" stroke={tc} strokeWidth={2.5 * fontScale} strokeDasharray={`${6 * fontScale},${4 * fontScale}`} strokeLinejoin="round"
+                                points={sg.map((p) => `${p.x},${p.y}`).join(" ")} />),
+                        last ? <SvgText key={`tlab${si}`} x={last.x + 5 * fontScale} y={last.y + fs / 3} fontSize={lfs} fontWeight="700" fill={tc} textAnchor="start">Target</SvgText> : null,
+                    ];
+                }
+                return el.chartType === "barTarget"
                     ? s.values.slice(0, n).map((v, i) =>
                         !valid(v) ? null : (
                             <Line key={`t${si}-${i}`} x1={padL + i * slot + slot * 0.12} x2={padL + (i + 1) * slot - slot * 0.12} y1={y(v)} y2={y(v)}
-                                stroke={color(si + 1)} strokeWidth={3 * fontScale} />
+                                stroke={color(si)} strokeWidth={3 * fontScale} />
                         ),
                     )
                     : [
                         <Polyline key={`l${si}`} fill="none" stroke={color(si)} strokeWidth={2 * fontScale}
                             points={s.values.slice(0, n).map((v, i) => (valid(v) ? `${cx(i)},${y(v)}` : null)).filter(Boolean).join(" ")} />,
-                        ...s.values.slice(0, n).map((v, i) => (!valid(v) ? null : <Circle key={`p${si}-${i}`} cx={cx(i)} cy={y(v)} r={2.5 * fontScale} fill={color(si)} />)),
-                    ],
-            )}
+                        ...s.values.slice(0, n).map((v, i) => (!valid(v) ? null : isBest(si, i)
+                            ? <Circle key={`p${si}-${i}`} cx={cx(i)} cy={y(v)} r={4.5 * fontScale} fill={hl} stroke={theme.background} strokeWidth={1.5 * fontScale} />
+                            : <Circle key={`p${si}-${i}`} cx={cx(i)} cy={y(v)} r={2.5 * fontScale} fill={color(si)} />)),
+                    ];
+            })}
             {el.showValues &&
-                bars.map((s, si) =>
-                    s.values.slice(0, n).map((v, i) =>
-                        !valid(v) ? null : (
-                            <SvgText key={`bv${si}-${i}`} x={padL + i * slot + slot * 0.2 + si * barW + barW / 2} y={Math.min(y(v), y0) - 3}
-                                fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{formatChartValue(v)}</SvgText>
+                barIdx.map((si, bi) =>
+                    el.series[si].values.slice(0, n).map((v, i) =>
+                        !valid(v) || !shown(si, i) ? null : [
+                            // with a target line the label sits on a box in the slide colour, so the line passes behind it
+                            boxed ? <Rect key={`bb${si}-${i}`} x={bx(bi, i) + barW / 2 - (textWidth(label(v), plan!.pt) * scale) / 2 - 2 * fontScale}
+                                y={labelY(si, v) - lfs * (isBest(si, i) ? 2.2 : 1) - fontScale} width={textWidth(label(v), plan!.pt) * scale + 4 * fontScale}
+                                height={lfs * (isBest(si, i) ? 2.2 : 1.1) + 2 * fontScale} fill={theme.background} /> : null,
+                            <SvgText key={`bv${si}-${i}`} x={bx(bi, i) + barW / 2} y={plan ? labelY(si, v) : Math.min(y(v), y0) - 3}
+                                fontSize={lfs} fontWeight={isBest(si, i) ? "700" : "400"} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>,
+                        ],
+                    ),
+                )}
+            {el.showValues && el.chartType === "line" &&
+                lineIdx.map((si) =>
+                    el.series[si].values.slice(0, n).map((v, i) =>
+                        !valid(v) || !shown(si, i) ? null : (
+                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={lfs} fontWeight={isBest(si, i) ? "700" : "400"} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>
                         ),
                     ),
                 )}
-            {el.showValues &&
-                lines.map((s, si) =>
-                    s.values.slice(0, n).map((v, i) =>
+            {el.showValues && el.chartType === "barTarget" && !el.targetLine &&
+                lineIdx.map((si) =>
+                    el.series[si].values.slice(0, n).map((v, i) =>
                         !valid(v) ? null : (
                             <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{formatChartValue(v)}</SvgText>
                         ),
                     ),
                 )}
-            {el.categories.map((c, i) => (
+            {best && (() => {
+                // the callout sits one line above the best value (or where the value would be)
+                const bi = barIdx.indexOf(best.series);
+                const x = bi >= 0 ? bx(bi, best.index) + barW / 2 : cx(best.index);
+                const base = labelY(best.series, best.value) - (el.showValues ? lfs * 1.2 : 0);
+                return <SvgText x={x} y={base} fontSize={lfs} fontWeight="700" fill={calloutColor(el, theme)} textAnchor="middle">{best.label}</SvgText>;
+            })()}
+            {el.categories.map((c, i) => (plan && i % plan.catEvery !== 0 ? null :
                 <SvgText key={`c${i}`} x={cx(i)} y={height - 6 * fontScale} fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{c}</SvgText>
             ))}
         </Svg>

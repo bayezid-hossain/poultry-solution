@@ -4,6 +4,7 @@ import { iconPoints } from "./infographic-layouts";
 import { LOGO_URI } from "./layouts";
 import { slideBackground, type ChartElement, type Deck, type ElementStyle, type Slide, type SlideElement, type TableElement, type TextRun } from "./model";
 import { injectAnimations, shapeName } from "./pptx-anim";
+import { chartLook, injectChartStyles } from "./pptx-chart";
 import { runsOf, splitRunLines } from "./rich-text";
 import { mergesOf } from "./table-merge";
 import { tableLook, type CellLook } from "./table-look";
@@ -188,12 +189,15 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
         valGridLine: { color: hex(theme.gridColor)!, size: 0.5 }, catAxisLineShow: true,
         displayBlanksAs: "gap", chartColors: colors,
     };
+    // Beautified charts (pptx-chart.ts): number format, label size, grid, legend, dashed target line.
+    const look = chartLook(el, theme);
+    if (look) Object.assign(common, look.common);
     if (el.chartType === "barTarget" && data.length >= 2) {
         // Combo chart: actual = clustered bars, target = dashed line with markers over the bars, same axes.
         // Target values are not labelled (they collide with the bar labels; the table below lists them).
         const types: PptxGenJS.IChartMulti[] = [
             { type: pptx.ChartType.bar, data: [data[0]], options: { barDir: "col", barGapWidthPct: 60, chartColors: [colors[0]] } },
-            { type: pptx.ChartType.line, data: data.slice(1), options: { showValue: false, chartColors: [colors[1]], lineSize: 2, lineDash: "dash", lineDataSymbol: "dash", lineDataSymbolSize: 14, lineDataSymbolLineColor: colors[1] } },
+            { type: pptx.ChartType.line, data: data.slice(1), options: { showValue: false, chartColors: [colors[1]], lineSize: 2, lineDash: "dash", lineDataSymbol: "dash", lineDataSymbolSize: 14, lineDataSymbolLineColor: colors[1], ...look?.target } },
         ];
         // Multi-type signature: addChart(types, options). The options go in the `data` slot (pptxgenjs reads
         // `data || options`); passing them in both slots also gets `_type` set on the object it uses.
@@ -201,7 +205,7 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
         return;
     }
     if (el.chartType === "line") {
-        slide.addChart(pptx.ChartType.line, data, { ...common, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 7 });
+        slide.addChart(pptx.ChartType.line, data, { ...common, lineSize: 2, lineDataSymbol: "circle", lineDataSymbolSize: 7, ...look?.line });
         return;
     }
     slide.addChart(pptx.ChartType.bar, data, { ...common, barDir: "col", barGapWidthPct: 60 });
@@ -227,5 +231,5 @@ export async function buildPptxBase64(deck: Deck, images: Record<string, string>
     const slides = deck.slides.filter((s) => !s.hidden);
     for (const s of slides) addSlide(pptx, s, theme, images, opts.logoDataUrl);
     const b64 = (await pptx.write({ outputType: "base64", compression: true })) as string;
-    return injectAnimations(b64, slides);
+    return injectAnimations(await injectChartStyles(b64, slides, theme), slides);
 }
