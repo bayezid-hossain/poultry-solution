@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import JSZip from "jszip";
+import { checkDrawnChart, drawnChartNote, replaceDrawnChart, type DrawnCheck } from "../lib/presentation/drawn-chart";
 import { applyChartData, applyTableEdit, chartFromTable, chartTableRows, linkedTable, toggleTableLink } from "../lib/presentation/chart-link";
 import { applyImportChoices } from "../lib/presentation/import-apply";
 import { formatLike, labelKey, linkImportedCharts, looseNumber, mappedLinkCount, matchChartTable } from "../lib/presentation/import-link";
@@ -53,8 +54,74 @@ const editCell = (rows: string[][], r: number, c: number, v: string) => rows.map
         assert.equal(rr.stats.charts, 0, "the standard deck has no chart objects");
         const linked = rr.deck.slides.map((s, i) => [i + 1, mappedLinkCount(linkImportedCharts(s))]).filter(([, n]) => n);
         assert.deepEqual(linked, [], "no links without chart objects");
+
+        // ---- 2a. its DRAWN charts read by position and compared with the tables
+        const checks = rr.deck.slides.map((s) => checkDrawnChart(s));
+        const kinds = Object.fromEntries(checks.map((c, i) => [i + 1, c?.kind]).filter(([, k]) => k));
+        assert.deepEqual(kinds, { 5: "agree", 6: "agree", 8: "differ", 9: "agree", 26: "differ", 27: "differ" }, "drawn chart verdicts");
+        const diffsOf = (n: number) => (checks[n - 1] as Extract<DrawnCheck, { kind: "differ" }>).diffs.map((d) => [d.series, d.category, d.chart, d.table]);
+        assert.deepEqual(diffsOf(8), [["Total Quantity", "Bhaluka", "16,700", "21,500"], ["Total Quantity", "Total", "75,000", "60,000"]]);
+        assert.deepEqual(diffsOf(26), [["FCR", "Oct", "1.60", ""], ["FCR", "Nov", "1.46", ""]]);
+        assert.deepEqual(diffsOf(27), [["Avg Price", "Oct", "133.82", ""], ["Avg Price", "Nov", "125.39", ""]]);
+        assert.equal(drawnChartNote(checks[25]), "The chart shows Oct 1.60, Nov 1.46 but the table is empty there.");
+        assert.equal(drawnChartNote(checks[26]), "The chart shows Avg Price Oct 133.82, Avg Price Nov 125.39 but the table is empty there.");
+        assert.equal(drawnChartNote(checks[7]), "The chart shows Total Quantity Bhaluka 16,700 (table 21,500), Total Quantity Total 75,000 (table 60,000).");
+        const r9 = (checks[8] as Extract<DrawnCheck, { kind: "agree" }>).reading;
+        assert.deepEqual(r9.series.map((x) => [x.name, x.kind]), [["Actual", "bar"], ["Target", "marker"]]);
+        assert.equal(r9.series[0].labels[10], null, "Nov's bar has no number on it");
+        assert.equal(r9.categories.length, 12, "Dec kept (no bar yet)");
+        assert.deepEqual((checks[5] as Extract<DrawnCheck, { kind: "agree" }>).reading.categories, ["DOC Target", "DOC IN"], "the label under the 124% circle is not a category");
+
+        // replaced: a real chart where the drawing was, linked; nothing but the drawing removed
+        for (const n of [6, 9]) {
+            const s = rr.deck.slides[n - 1];
+            const parts = new Set((checks[n - 1] as Extract<DrawnCheck, { kind: "agree" }>).reading.parts);
+            const out = replaceDrawnChart(s);
+            const ch = chartOf(out), t = tableOf(out);
+            assert.equal(t.linkedChartId, ch.id, `slide ${n}: linked`);
+            assert.ok(t.chartMap, `slide ${n}: cell map`);
+            assert.deepEqual(t.rows, tableOf(s).rows, `slide ${n}: table unchanged`);
+            for (const e of s.elements) if (!parts.has(e.id) && e.kind !== "table") assert.ok(out.elements.some((x) => x === e), `slide ${n}: ${e.kind} ${e.kind === "text" ? e.text : ""} kept`);
+            assert.equal(out.elements.length, s.elements.length - parts.size + 1);
+            assert.ok(ch.x >= 0 && ch.y > 100 && ch.y + ch.h <= tableOf(s).y + 6, `slide ${n}: chart in the drawing's place`);
+        }
+        const r6 = replaceDrawnChart(rr.deck.slides[5]);
+        assert.ok(r6.elements.some((e) => e.kind === "text" && e.text === "124%") && r6.elements.some((e) => e.kind === "text" && e.text === "Target Achieved"), "KPI circle kept");
+        assert.deepEqual(chartOf(r6).series[0].values, [40000, 49540]);
+        assert.deepEqual(tableOf(r6).chartMap!.formulas?.map((f) => f.op), ["pct"], "124% recomputed from the chart's bars");
+        const s9 = replaceDrawnChart(rr.deck.slides[8]);
+        assert.equal(chartOf(s9).chartType, "barTarget");
+        assert.equal(chartOf(s9).series[0].values[10], 49540, "Nov from the table");
+        assert.deepEqual(chartOf(s9).seriesColors, ["#7AC143", "#1F5C3A"], "drawn colours kept");
+        const e9 = applyTableEdit(s9, tableOf(s9).id, editCell(tableOf(s9).rows, 1, 12, "41000"));
+        assert.equal(chartOf(e9).series[0].values[11], 41000, "editing the table updates the replaced chart");
+        // differing slides stay as imported unless the officer chose Fill
+        for (const n of [8, 26, 27]) assert.equal(replaceDrawnChart(rr.deck.slides[n - 1]), rr.deck.slides[n - 1], `slide ${n} kept as is`);
+        const f26 = replaceDrawnChart(rr.deck.slides[25], true);
+        assert.deepEqual(tableOf(f26).rows[1].slice(10), ["1.60", "1.46", ""], "Oct / Nov written like their neighbours");
+        assert.deepEqual(chartOf(f26).series[0].values.slice(8), [1.59, 1.6, 1.46, null]);
+        assert.equal(tableOf(f26).linkedChartId, chartOf(f26).id);
+        assert.deepEqual(tableOf(f26).rows[0], tableOf(rr.deck.slides[25]).rows[0]);
+        const f8 = replaceDrawnChart(rr.deck.slides[7], true);
+        assert.deepEqual(tableOf(f8).rows[1], ["Total Quantity", "16,700", "18,000", "6,500", "14,500", "3,000", "9,000", "75,000"], "conflicts overwritten with the chart's numbers");
+        assert.deepEqual(tableOf(f8).rows[2], tableOf(rr.deck.slides[7]).rows[2], "Farmer No untouched");
+        const f27 = replaceDrawnChart(rr.deck.slides[26], true);
+        assert.equal(chartOf(f27).chartType, "line");
+        assert.deepEqual(tableOf(f27).rows[2].slice(10), ["133.82", "125.39", ""]);
+        assert.deepEqual(chartOf(f27).series[0].values, Array(12).fill(151), "Our Price from the table");
+        // a value label that sits on no bar: unreadable, kept as is with the Make chart hint
+        const moved = { ...rr.deck.slides[25], elements: rr.deck.slides[25].elements.map((e) => (e.kind === "text" && e.text === "1.53" ? { ...e, x: e.x + 45 } : e)) };
+        const un = checkDrawnChart(moved);
+        assert.equal(un?.kind, "unreadable");
+        assert.equal(drawnChartNote(un), "Chart is a drawing; select the table → Make chart to link it.");
+        assert.equal(replaceDrawnChart(moved, true), moved);
+        // through the import: defaults replace 5, 6, 9; Fill chosen on 8, 26, 27 replaces them too
         const deck = applyImportChoices(rr, { month: "2026-12", updateReports: false });
-        assert.ok(deck.slides.every((s) => s.elements.every((e) => e.kind !== "table" || !e.linkedChartId)));
+        const linkedAt = (d: Deck) => d.slides.map((s, i) => (s.elements.some((e) => e.kind === "table" && e.linkedChartId && e.chartMap) ? i + 1 : 0)).filter(Boolean);
+        assert.deepEqual(linkedAt(deck), [5, 6, 9]);
+        const filledDeck = applyImportChoices(rr, { month: "2026-12", updateReports: false, fillDrawn: [7, 25, 26] });
+        assert.deepEqual(linkedAt(filledDeck), [5, 6, 8, 9, 26, 27]);
+        assert.equal(filledDeck.slides[25].elements.filter((e) => e.kind !== "chart").length, rr.deck.slides[25].elements.length - (checks[25] as Extract<DrawnCheck, { kind: "differ" }>).reading.parts.length);
 
         // "Make chart" on its tables: a table in its own layout is linked cell by cell, never rewritten
         // slide 8: area capacity with a Total column (Farmer No total holds: 48; Total Quantity's 60,000 does not: 72,500)
@@ -89,7 +156,7 @@ const editCell = (rows: string[][], r: number, c: number, v: string) => rows.map
             assert.deepEqual(t.rows, tableOf(s).rows, `slide ${n}: table untouched`);
             assert.equal(t.linkedChartId, m.chartId);
         }
-        console.log("standard deck: 0 chart objects, 0 links at import; Make chart on slides 6/8/26/27 keeps the tables");
+        console.log("standard deck: drawn charts on 5/6/9 replaced and linked, 8/26/27 kept with notes (Fill links them); Make chart keeps the tables");
     }
 
     // ---- 3. our own exported deck re-imported: its chart + table slides come back linked
