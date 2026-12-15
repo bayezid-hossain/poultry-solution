@@ -50,7 +50,17 @@ export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: numbe
 // bold total row), worked out from the cells when drawn, so edits and theme switches keep it right. Missing = plain.
 // better: set with the styled look when the table's one series row has a name with no direction ("Ton") but the slide
 // title gives one ("Monthly Feed Sale"): the same direction the chart highlight uses (table-look.ts contextSense).
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[]; look?: "styled"; better?: "higher" | "lower" };
+// chartMap: a NON-destructive link (import-link.ts), set when an imported table already holds the chart's numbers in
+// its own layout (transposed, extra Total / % columns, units, blank future months): only the mapped cells follow the
+// chart and the chart follows them; every other cell stays as typed. Missing = the table is rewritten from the chart.
+export type TableCell = [number, number];
+// A cell that was a formula of mapped cells when linked (the numbers held within rounding), recomputed when they change.
+// sample: its text then (format: decimals, %, thousands separators, units).
+export type ChartFormula = { cell: TableCell; op: "sum" | "pct"; refs: TableCell[]; sample: string };
+// categories[i] / series[j]: the label cell of the chart's category i / series j (null: not in the table);
+// values[j][i]: the cell of series j's value for category i (null: not in the table).
+export type ChartMap = { orientation: "rows" | "cols"; categories: (TableCell | null)[]; series: (TableCell | null)[]; values: (TableCell | null)[][]; formulas?: ChartFormula[] };
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; chartMap?: ChartMap; merges?: TableMerge[]; look?: "styled"; better?: "higher" | "lower" };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.

@@ -1,6 +1,7 @@
 // Turns a reviewed import into the officer's deck. Same rules as "From last month": recognised report slides are
 // regenerated from the officer's data (one fresh set where the first of them was) when the review's switch is on,
 // every other slide is copied with last month's label ("November - 2026") changed to the new month.
+import { linkImportedCharts } from "./import-link";
 import type { Deck } from "./model";
 import { guessMonthWithoutYear } from "./month-label";
 import type { ImportResult } from "./pptx-import";
@@ -28,7 +29,8 @@ export function applyImportChoices(result: ImportResult, p: { month: string; upd
         // The file's own month, so carryOver relabels "November - 2026" to the chosen month. A file that names its
         // month without a year ("Doc Placement October") is read as that month before the chosen one.
         month: result.fileMonth ?? guessMonthWithoutYear(result.deck.slides.map((s) => s.title ?? ""), p.month) ?? p.month,
-        slides: result.deck.slides.map((s, i) => {
+        // a chart and the table showing its numbers are linked cell by cell (import-link.ts)
+        slides: result.deck.slides.map(linkImportedCharts).map((s, i) => {
             const recognised = result.report[i]?.recognisedSource;
             const { source: _old, reportSource: _r, ...rest } = s;
             if (!recognised) return rest;

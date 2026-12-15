@@ -7,11 +7,12 @@ import { AppModal } from "@/components/ui/app-modal";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { linkImportedCharts, mappedLinkCount } from "@/lib/presentation/import-link";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { monthLabel, SLIDE_H, SLIDE_W } from "@/lib/presentation/model";
 import type { ImportResult } from "@/lib/presentation/pptx-import";
 import { getTheme } from "@/lib/presentation/themes";
-import { AlertTriangle, BarChart3, RefreshCw, Table2, X } from "lucide-react-native";
+import { AlertTriangle, BarChart3, Link2, RefreshCw, Table2, X } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -139,6 +140,8 @@ const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, r
     recognised: boolean; updating: boolean;
 }) {
     const on = recognised && updating;
+    // charts that get linked to their table when the deck is made (import-apply.ts)
+    const links = useMemo(() => mappedLinkCount(linkImportedCharts(slide)), [slide]);
     return (
         <View className="rounded-2xl border border-border/50 bg-card p-3 gap-3">
             <View className="flex-row gap-3">
@@ -160,6 +163,12 @@ const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, r
                 <View className="flex-row gap-2 rounded-xl bg-muted/40 px-3 py-2">
                     <Icon as={Table2} size={14} className="text-muted-foreground mt-0.5" />
                     <Text variant="muted" className="flex-1 text-[11px] leading-4">Has pictures — select one in the editor and use AI → Convert to table if it shows a table.</Text>
+                </View>
+            )}
+            {!on && links > 0 && (
+                <View className="flex-row gap-2 rounded-xl bg-primary/10 px-3 py-2">
+                    <Icon as={Link2} size={14} className="text-primary mt-0.5" />
+                    <Text className="flex-1 text-[11px] leading-4 text-primary">Chart and table linked: editing the table updates the chart.</Text>
                 </View>
             )}
             {skipped.length > 0 && (

@@ -58,7 +58,7 @@ export function contextSense(name: string | undefined, title: string | undefined
     return own !== "neutral" || !(single || !(name ?? "").trim()) ? own : valueSense(title);
 }
 
-export type TableLike = Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId" | "better">;
+export type TableLike = Pick<TableElement, "rows" | "merges" | "headerRow" | "linkedChartId" | "better"> & Partial<Pick<TableElement, "chartMap">>;
 
 const width = (rows: string[][]) => Math.max(0, ...rows.map((r) => r.length));
 
@@ -77,7 +77,8 @@ export function tableShape(t: TableLike): TableShape {
     const nCols = width(rows);
     const head = t.headerRow ? 0 : -1;
     const header = head === 0 ? rows[0] ?? [] : [];
-    const series = !!t.linkedChartId || (t.headerRow && nCols >= 3 && !(header[0] ?? "").trim());
+    // a transposed imported table (chartMap "cols") runs its series down the columns: not a series table here
+    const series = (!!t.linkedChartId && t.chartMap?.orientation !== "cols") || (t.headerRow && nCols >= 3 && !(header[0] ?? "").trim());
     let totalRow: number | null = null;
     for (let r = rows.length - 1; r > head; r--) if (isTotalLabel(rows[r]?.[0])) { totalRow = r; break; }
     const totalCol = t.headerRow && nCols > 2 && (header[nCols - 1] ?? "").trim().toLowerCase() === TOTAL_HEADER.toLowerCase() ? nCols - 1 : null;

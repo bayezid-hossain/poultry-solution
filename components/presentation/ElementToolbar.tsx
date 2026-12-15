@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { elementJob } from "@/components/presentation/ai-jobs";
 import { ActionSheet, ChartEditModal, TableEditModal, TextEditModal } from "@/components/presentation/EditModals";
-import { applyChartData, chartFromTable, linkedTable, seriesColor, setSeriesColor, toggleTableLink } from "@/lib/presentation/chart-link";
+import { applyChartData, applyTableEdit, chartFromTable, linkedTable, seriesColor, setSeriesColor, toggleTableLink, unlinkTable } from "@/lib/presentation/chart-link";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import {
@@ -171,6 +171,15 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 <ToolButton label="Ratio" icon={Proportions} onPress={originalRatio} />
             </>
         );
+    } else if (el.kind === "table" && linkedChart && el.chartMap) {
+        // Linked cell by cell (an imported table in its own layout): edit the table itself, the chart follows.
+        tools = (
+            <>
+                <ToolButton label="Edit" icon={Table2} onPress={() => setModal("table")} />
+                <ToolButton label="Chart data" icon={Pencil} onPress={() => setModal("chart")} />
+                <ToolButton label="Unlink" icon={Link2Off} onPress={() => editSlide((s) => ({ ...s, elements: s.elements.map((e) => (e.id === el.id && e.kind === "table" ? unlinkTable(e) : e)) }))} />
+            </>
+        );
     } else if (el.kind === "table" && linkedChart) {
         // A linked table mirrors its chart: edit the chart's data instead, or unlink to edit freely.
         tools = (
@@ -280,7 +289,7 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                     onCancel={() => setModal(null)} onSave={(v) => { setModal(null); patch({ text: v.text, runs: v.runs }); }} />
             )}
             {el.kind === "table" && (
-                <TableEditModal open={modal === "table"} initial={el.rows} initialMerges={el.merges} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows, merges) => { setModal(null); patch({ rows, merges: merges.length ? merges : undefined }); }} />
+                <TableEditModal open={modal === "table"} initial={el.rows} initialMerges={el.merges} headerRow={el.headerRow} onCancel={() => setModal(null)} onSave={(rows, merges) => { setModal(null); editSlide((s) => applyTableEdit(s, el.id, rows, merges)); }} />
             )}
             {dataChart && (
                 <ChartEditModal open={modal === "chart"} categories={dataChart.categories} series={dataChart.series} onCancel={() => setModal(null)}
