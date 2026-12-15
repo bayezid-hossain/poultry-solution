@@ -1,4 +1,5 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
+import { ColourSwatches } from "@/components/presentation/ColourSwatches";
 import { selectionJob } from "@/components/presentation/ai-jobs";
 import { ORIENTATIONS, Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
@@ -8,8 +9,8 @@ import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
 import type { ChartSeries, TextRun } from "@/lib/presentation/model";
 import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
-import { contrastRatio, dominantColor, editorBackground } from "@/lib/presentation/themes";
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Check, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, Trash2, Underline, Ungroup } from "lucide-react-native";
+import { dominantColor, editorBackground } from "@/lib/presentation/themes";
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, TextSelect, Trash2, Underline, Ungroup } from "lucide-react-native";
 import { deleteColT, deleteRowT, insertColT, insertRowT, mergeAt, mergeCells, moveColT, moveRowT, normalizeTable, unmergeCell, visibleCells, type Merge, type MergedTable } from "@/lib/presentation/table-merge";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text as RNText, ScrollView, TextInput, View } from "react-native";
@@ -167,6 +168,11 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
     const colour = target ? rangeColor(runs, target[0], target[1], base.color)
         : ((pending && "c" in pending.patch ? pending.patch.c : undefined) ?? caretStyle.c ?? base.color).toUpperCase();
 
+    const inputRef = useRef<TextInput>(null);
+    const keepSelection = (a: number, b: number) => {
+        setSel({ start: a, end: b });
+        requestAnimationFrame(() => requestAnimationFrame(() => inputRef.current?.setSelection(a, b)));
+    };
     const onChangeText = (next: string) => {
         const cur = runsRef.current;
         const d = diffText(cur.map((r) => r.t).join(""), next);
@@ -188,6 +194,9 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
     const apply = (patch: RunPatch) => {
         if (target) {
             updateRuns(styleRange(runsRef.current, target[0], target[1], patch));
+            // Restyled text makes Android drop the selection: put it back so several colours / B / I / U can be
+            // tried on the same words without selecting them again.
+            if (e > s) keepSelection(s, e);
             return;
         }
         const p = pendingRef.current;
@@ -199,6 +208,14 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
         apply({ [k]: v === baseOf[k] ? null : v });
     };
     const setColour = (c: string) => apply({ c: c.toUpperCase() === base.color.toUpperCase() ? null : c });
+    // One tap to select everything, so a colour (or B / I / U) can go on all the text at once.
+    const selectAll = () => {
+        const n = runsRef.current.map((r) => r.t).join("").length;
+        setSel({ start: 0, end: n });
+        updatePending(null);
+        inputRef.current?.focus();
+        keepSelection(0, n);
+    };
 
     // AI rewrites the selected words, or all the text. The answer goes in through applyTextEdit, so the
     // formatting of the words around it (and of words AI kept) survives; Save then commits as usual.
@@ -223,33 +240,11 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
 
     return (
         <Sheet open={open} onClose={onCancel} title="Edit text" full compact={keyboard}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" className="grow-0"
-                contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 6, gap: 6, alignItems: "center" }}>
-                <FormatButton label="Bold" icon={Bold} active={isOn("b")} onPress={() => toggle("b")} />
-                <FormatButton label="Italic" icon={Italic} active={isOn("i")} onPress={() => toggle("i")} />
-                <FormatButton label="Underline" icon={Underline} active={isOn("u")} onPress={() => toggle("u")} />
-                <View className="w-px h-7 bg-border mx-1" />
-                {swatches.map((c) => {
-                    const current = colour === c.toUpperCase();
-                    // the chosen colour: a blue ring around it and a tick inside, drawn in black or white, whichever reads on it
-                    const tick = contrastRatio("#FFFFFF", c) >= contrastRatio("#111827", c) ? "#FFFFFF" : "#111827";
-                    return (
-                        <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => setColour(c)}
-                            style={{ width: 34, height: 34, borderRadius: 17, borderWidth: current ? 3 : 0, borderColor: "#3B82F6", alignItems: "center", justifyContent: "center" }}>
-                            <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: c, borderWidth: 1, borderColor: "#9CA3AF", alignItems: "center", justifyContent: "center" }}>
-                                {current ? <Check size={16} color={tick} strokeWidth={3} /> : null}
-                            </View>
-                        </Pressable>
-                    );
-                })}
-                <View className="w-px h-7 bg-border mx-1" />
-                <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
-                <View className="w-px h-7 bg-border mx-1" />
-                <FormatButton label={e > s ? "AI for the selected words" : "AI for all the text"} icon={Sparkles} onPress={() => { if (text.trim()) askAi(); }} />
-                {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
-            </ScrollView>
-            <View className="flex-1 px-5 pb-2">
+            {/* Text box first, the format row under it (above the keyboard): Android's Cut / Copy / Share bar
+                opens next to the selected words and used to cover the colours when they sat on top. */}
+            <View className="flex-1 px-5 pt-1">
                 <TextInput
+                    ref={inputRef}
                     onChangeText={onChangeText}
                     onSelectionChange={onSelectionChange}
                     multiline
@@ -262,6 +257,23 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
                     {runs.map((r, k) => <RNText key={k} style={runFull(r)}>{r.t}</RNText>)}
                 </TextInput>
             </View>
+            <Text className="px-5 pt-1 text-[11px] text-muted-foreground">
+                {e > s ? "Colour and B / I / U change the selected words." : target ? "Changes the word at the cursor. Select words, or tap All, to change more." : "Changes what you type next. Tap All to change all the text."}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" className="grow-0"
+                contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 6, alignItems: "center" }}>
+                <FormatButton label="Select all the text" icon={TextSelect} active={text.length > 0 && s === 0 && e === text.length} onPress={selectAll} />
+                <FormatButton label="Bold" icon={Bold} active={isOn("b")} onPress={() => toggle("b")} />
+                <FormatButton label="Italic" icon={Italic} active={isOn("i")} onPress={() => toggle("i")} />
+                <FormatButton label="Underline" icon={Underline} active={isOn("u")} onPress={() => toggle("u")} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <ColourSwatches theme={swatches} current={colour} onPick={setColour} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label={e > s ? "AI for the selected words" : "AI for all the text"} icon={Sparkles} onPress={() => { if (text.trim()) askAi(); }} />
+                {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
+            </ScrollView>
             {!keyboard && <Footer onCancel={onCancel} onSave={() => onSave({ text, runs: compactRuns(runs) })} />}
             {ai.sheets}
         </Sheet>

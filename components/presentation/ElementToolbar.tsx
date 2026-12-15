@@ -11,6 +11,7 @@ import {
 import { coverCrop, fitRect, newImageElement, NO_CROP } from "@/lib/presentation/images";
 import { importPhoto } from "@/lib/presentation/photos";
 import { clearRunKey, compactRuns, runsOf, type RunKey } from "@/lib/presentation/rich-text";
+import { ColourSwatches } from "@/components/presentation/ColourSwatches";
 import { pickColor, themeSwatches, type Theme } from "@/lib/presentation/themes";
 import { DIRECTION_NAMES, DIRECTIONS, EFFECT_NAMES, EFFECTS, moveAnimation, setAnimation } from "@/lib/presentation/animation";
 import type { LucideIcon } from "lucide-react-native";
@@ -252,14 +253,8 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 </ScrollView>
             )}
             {(el.kind === "text" || el.kind === "shape") && colours && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 10, paddingVertical: 6 }}>
-                    {swatches.map((c) => {
-                        const current = ((colourProp === "fill" ? el.style.fill : el.style.color) ?? "").toUpperCase() === c;
-                        return (
-                            <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" onPress={() => setColour(colourProp, c)}
-                                style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
-                        );
-                    })}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 6, alignItems: "center" }}>
+                    <ColourSwatches theme={swatches} size={36} current={colourProp === "fill" ? el.style.fill : el.style.color} onPick={(c) => setColour(colourProp, c)} />
                 </ScrollView>
             )}
             {el.kind === "chart" && colours && el.series.map((s, i) => {
@@ -267,11 +262,8 @@ export function ElementToolbar({ el, slide, theme, commit, cropMode, setCropMode
                 return (
                     <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 4, alignItems: "center" }}>
                         <Text numberOfLines={1} className="text-xs font-semibold w-20">{s.name || `Series ${i + 1}`}</Text>
-                        {swatches.map((c) => (
-                            <Pressable key={c} accessibilityLabel={`${s.name} colour ${c}`} accessibilityRole="button"
-                                onPress={() => commit((d) => updateElement(d, slide.id, el.id, { seriesColors: setSeriesColor(el, i, c).seriesColors }))}
-                                style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: current === c ? 3 : 1, borderColor: current === c ? "#3B82F6" : "#9CA3AF" }} />
-                        ))}
+                        <ColourSwatches theme={swatches} size={30} label={`${s.name} colour`} current={current}
+                            onPick={(c) => commit((d) => updateElement(d, slide.id, el.id, { seriesColors: setSeriesColor(el, i, c).seriesColors }))} />
                     </ScrollView>
                 );
             })}
