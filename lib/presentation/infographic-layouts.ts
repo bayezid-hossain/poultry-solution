@@ -1,6 +1,6 @@
 // AI infographics: the backend's JSON (ai.presentation.infographic, feed-reminder-up lib/ai/infographic.ts) as an
 // editable slide of native shapes, text, a table and line icons. Five layouts: cycle, steps, timeline, comparison,
-// tableCards. Every colour comes from the theme with its role (theme switching restyles the slide), everything
+// tableCards; plus "grid" (numbered icon cards in 1-4 columns) used by Beautify's list redesign. Every colour comes from the theme with its role (theme switching restyles the slide), everything
 // stays inside the 1280 x 720 slide, and text sizes are chosen so the text fits its box (Bangla measured wider).
 // Pure: used by the app, the tests and the PowerPoint fixture.
 import { ICON_PATHS, type IconName } from "./infographic-icons";
@@ -20,7 +20,9 @@ export type Infographic =
     | (Head & { layout: "steps"; items: InfographicItem[] })
     | (Head & { layout: "timeline"; items: InfographicItem[] })
     | (Head & { layout: "comparison"; items: InfographicColumn[] })
-    | (Head & { layout: "tableCards"; items: InfographicItem[]; table: string[][] });
+    | (Head & { layout: "tableCards"; items: InfographicItem[]; table: string[][] })
+    // Beautify only (not offered by the AI infographic): 1-8 numbered icon cards; `columns` 1 = a numbered list of rows.
+    | (Head & { layout: "grid"; items: InfographicItem[]; columns?: number });
 
 const PT = SLIDE_H / 540;           // units per point
 const L = 64, R = SLIDE_W - 64;     // side margins
@@ -274,6 +276,76 @@ function tableCards(g: Extract<Infographic, { layout: "tableCards" }>, theme: Th
     return els;
 }
 
+// Numbered icon cards (Beautify's list redesign): up to 8 items in `columns` columns (default: 3 for 3, 5 and 6 items,
+// 2 otherwise); a short last row is centred. Each card: a number badge, an icon in a tinted circle and the heading +
+// text. 1-2 columns: badge and icon on the left, the text beside them; 3-4 columns: badge and icon on top, the text
+// under them. One text size for all cards; the cards fill the space evenly.
+function grid(g: Extract<Infographic, { layout: "grid" }>, theme: Theme, top: number, bottom: number): SlideElement[] {
+    const items = g.items.slice(0, 8);
+    const n = Math.max(1, items.length);
+    const cols = Math.max(1, Math.min(n, 4, Math.round(g.columns ?? (n === 3 || n === 5 || n === 6 ? 3 : 2))));
+    const rows = Math.ceil(n / cols);
+    const gapX = 24, gapY = rows >= 4 ? 14 : 20;
+    const cw = (W - (cols - 1) * gapX) / cols;
+    const room = bottom - top - 8;
+    const maxCh = (room - (rows - 1) * gapY) / rows;
+    const stacked = cols >= 3;
+    const pad = 18;
+    const d = Math.round(Math.max(28, Math.min(stacked ? 52 : 60, stacked ? 52 : maxCh - 28, maxCh - 14)));   // number badge
+    const ic = Math.round(d * 0.82);                                                                            // icon circle
+    const tx = stacked ? pad : pad + d + 12 + ic + 16;
+    const tw = cw - tx - pad;
+    const textTop = stacked ? 14 + d + 12 : 10;
+    const room2 = maxCh - textTop - (stacked ? 12 : 10);
+    // one column (a numbered list): the heading in its own column beside the text, each on one or two lines
+    const oneCol = cols === 1;
+    const hw = oneCol ? Math.round(Math.min(360, tw * 0.35)) : 0, bw = tw - hw - 20;
+    const rowParts = (it: HB, s: number) => [{ text: it.heading, pt: s, bold: true }];
+    const sizes = oneCol ? [18, 17, 16, 15, 14, 13, 12, 11, 10] : stacked ? [16, 15, 14, 13, 12, 11, 10] : n <= 4 ? [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10] : [17, 16, 15, 14, 13, 12, 11, 10];
+    // a row: the headings' size, and the texts' (no larger than the headings)
+    const hpt = oneCol ? Math.min(...items.map((it) => fit([20, ...sizes.slice(0, -1)], hw, room2, (s) => rowParts(it, s)))) : 0;
+    const pt = oneCol ? Math.min(hpt, ...items.filter((it) => it.body).map((it) => fit(sizes, bw, room2, (s) => [{ text: it.body, pt: s }]))) : groupSize(items, sizes, tw, room2);
+    const need = oneCol ? Math.max(...items.map((it) => Math.max(textBoxHeight(rowParts(it, hpt), hw), it.body ? textBoxHeight([{ text: it.body, pt }], bw) : 0))) : groupNeed(items, pt, tw);
+    const ch = Math.min(maxCh, Math.max(stacked ? textTop + need + 14 : Math.max(d + 20, need + 20), stacked ? 190 : oneCol ? 76 : 150));
+    const y0 = top + 8 + (room - (rows * ch + (rows - 1) * gapY)) / 2;
+    const npt = fit([22, 20, 18, 16, 14, 12], d, d, (s) => [{ text: "08", pt: s, bold: true }]);
+    const els: SlideElement[] = [];
+    items.forEach((it, i) => {
+        const row = Math.floor(i / cols), inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
+        const x0 = L + (W - (inRow * cw + (inRow - 1) * gapX)) / 2;
+        const x = x0 + (i % cols) * (cw + gapX), y = y0 + row * (ch + gapY);
+        els.push(cardShape({ x, y, w: cw, h: ch }, theme));
+        // number badge
+        const bx = x + pad, by = stacked ? y + 14 : y + (ch - d) / 2;
+        els.push(shape("ellipse", { x: bx, y: by, w: d, h: d }, themed(theme, { fill: "accent2" })));
+        const num = String(i + 1).padStart(2, "0");
+        const nh = Math.min(d, textBoxHeight([{ text: num, pt: npt, bold: true }], d, true));
+        els.push(text(num, { x: bx, y: by + (d - nh) / 2, w: d, h: nh }, { fontSize: npt, bold: true, align: "center", ...themed(theme, { color: "onAccent" }) }));
+        // icon in a tinted circle: beside the badge, or top right of a stacked card
+        const cx = stacked ? x + cw - pad - ic : bx + d + 12, cy = stacked ? by + (d - ic) / 2 : y + (ch - ic) / 2;
+        const s = ic * 0.56;
+        els.push(shape("ellipse", { x: cx, y: cy, w: ic, h: ic }, themed(theme, { fill: "accent@30" })));
+        els.push(iconElement(it.icon, { x: cx + (ic - s) / 2, y: cy + (ic - s) / 2, w: s, h: s }, theme, "accent2"));
+        if (!oneCol) {
+            els.push(headed(it, pt, { x: x + tx, y: y + textTop, w: tw, h: ch - textTop - (stacked ? 12 : 10) }, theme, "left", !stacked));
+            return;
+        }
+        // a row: heading and text each centred in the row's height
+        const middle = (t: string, w: number, size: number, bold: boolean) => {
+            const th = Math.min(ch - 8, textBoxHeight([{ text: t, pt: size, bold }], w));
+            const drawn = Math.min(th, textBoxHeight([{ text: t, pt: size, bold }], w, true));
+            return Math.max(y + 4, Math.min(y + ch - 4 - th, y + (ch - drawn) / 2));
+        };
+        const hh = Math.min(ch - 8, textBoxHeight(rowParts(it, hpt), hw));
+        els.push(text(it.heading, { x: x + tx, y: middle(it.heading, hw, hpt, true), w: hw, h: hh }, { fontSize: hpt, bold: true, ...themed(theme, { color: "accent2" }) }));
+        if (it.body) {
+            const bh = Math.min(ch - 8, textBoxHeight([{ text: it.body, pt }], bw));
+            els.push(text(it.body, { x: x + tx + hw + 20, y: middle(it.body, bw, pt, false), w: bw, h: bh }, { fontSize: pt, ...themed(theme, { color: "bodyColor" }) }));
+        }
+    });
+    return els;
+}
+
 const normTable = (t: string[][]): string[][] => {
     const rows = (t ?? []).slice(0, 8).map((r) => (Array.isArray(r) ? r : []).slice(0, 4).map((c) => String(c ?? "").replace(/\s+/g, " ").trim()));
     const w = Math.max(1, ...rows.map((r) => r.length));
@@ -282,6 +354,17 @@ const normTable = (t: string[][]): string[][] => {
 
 // ---------------------------------------------------------------- slide
 
+// The layout's elements (no title, logo or footer) between `top` and `bottom`, 64 units from the slide's sides.
+// Beautify uses it to redesign a slide in place (keeping the slide's own title and logo).
+export function infographicBody(g: Infographic, theme: Theme, top: number, bottom: number): SlideElement[] {
+    return g.layout === "cycle" ? cycle(g, theme, top, bottom)
+        : g.layout === "steps" ? steps(g, theme, top, bottom)
+        : g.layout === "timeline" ? timeline(g, theme, top, bottom)
+        : g.layout === "comparison" ? comparison(g, theme, top, bottom)
+        : g.layout === "grid" ? grid(g, theme, top, bottom)
+        : tableCards(g, theme, top, bottom);
+}
+
 // The infographic as a slide (type "custom", layoutId "infographic:<layout>"). `background`: a photo behind
 // everything, covered by a wash of the theme's background so the text stays readable.
 export function infographicSlide(g: Infographic, theme: Theme, opts: { background?: { uri: string; naturalW: number; naturalH: number } } = {}): Slide {
@@ -289,11 +372,7 @@ export function infographicSlide(g: Infographic, theme: Theme, opts: { backgroun
     const { els, top } = head(g, theme);
     const foot = footer(g, theme);
     const bottom = foot.length ? FOOTER.y - 12 : SLIDE_H - 40;
-    const body = g.layout === "cycle" ? cycle(g, theme, top, bottom)
-        : g.layout === "steps" ? steps(g, theme, top, bottom)
-        : g.layout === "timeline" ? timeline(g, theme, top, bottom)
-        : g.layout === "comparison" ? comparison(g, theme, top, bottom)
-        : tableCards(g, theme, top, bottom);
+    const body = infographicBody(g, theme, top, bottom);
     const back: SlideElement[] = [];
     if (opts.background) {
         const p = opts.background;

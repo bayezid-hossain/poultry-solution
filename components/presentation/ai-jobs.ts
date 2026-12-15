@@ -1,6 +1,6 @@
 // What AI offers at each level (element, text selection, slide, deck) and how each answer is applied.
 // Payloads come from ai-facts, changes from ai-apply; every `apply` is one commit (one undo step).
-import type { ReviewItem } from "@/components/presentation/AiReviewSheet";
+import { reviewSlide, type ReviewItem } from "@/components/presentation/AiReviewSheet";
 import { PHOTO_NOTE, type AiAction, type AiRunOptions } from "@/components/presentation/AiSheet";
 import type { AiJob, AiResult } from "@/components/presentation/AiFlow";
 import { applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, normalizePhotoRows, normalizePhotoTable, photoTableForTable, photoTableSlides } from "@/lib/presentation/ai-apply";
@@ -10,6 +10,7 @@ import {
 } from "@/lib/presentation/ai-client";
 import { draftFacts, draftPayload, draftSlide, insightSlides, rewriteInput } from "@/lib/presentation/ai-facts";
 import { backgroundPrompt, beautifyInput, beautifySlide, canHaveBackground, describeActions, withBackground } from "@/lib/presentation/beautify";
+import { beautifyList, listOf } from "@/lib/presentation/beautify-redesign";
 import { runBeautify } from "@/lib/presentation/extras-client";
 import { infographicSlide, infographicTopics } from "@/lib/presentation/infographic-layouts";
 import { layoutName } from "@/lib/presentation/layout-variants";
@@ -421,7 +422,7 @@ export function selectionJob(p: { utils: AiUtils; text: string; range: [number, 
 
 // ---- beautify
 
-const BEAUTIFY_HINT = "Tidies alignment and spacing; AI picks a layout, highlights and icons. Numbers and names stay.";
+const BEAUTIFY_HINT = "Redesigns lists as icon cards; tidies other slides, AI picks a layout, highlights and icons. Your words, numbers and names stay.";
 
 // Each slide: one AI design pass (one text use each, one after the other), applied with the tidy rules on a copy.
 // A slide whose request fails is skipped (said once); when every one fails the error is shown. `background`: a
@@ -432,6 +433,28 @@ async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, 
     const photos: string[] = [];
     let firstError: unknown = null, failed = 0;
     for (const slide of slides) {
+        // a list slide is redesigned (icon cards, steps, ...): with the AI's headings, icons and fixes, or, when the
+        // server is older or the request fails, with local ones; the officer flips between the styles in the review
+        const list = listOf(slide);
+        if (list) {
+            let redesign: unknown;
+            let failedHere = false;
+            try {
+                redesign = (await runBeautify(utils, beautifyInput(slide, list.items), opts.lang)).redesign;
+            } catch (e) {
+                console.warn("[ai] beautify failed; local redesign", e);
+                failedHere = true;
+            }
+            const red = beautifyList(slide, list, redesign, theme);
+            const first = red.options[0];
+            items.push({
+                id: slide.id, title: label(slide), note: red.note + (failedHere ? " · AI not reached: headings from your words" : ""),
+                slide: first.slide, before: slide, theme,
+                choice: { options: red.options.map((o) => ({ key: o.key, label: o.label })), value: first.key },
+                slides: Object.fromEntries(red.options.map((o) => [o.key, o.slide])),
+            });
+            continue;
+        }
         try {
             const r = await runBeautify(utils, beautifyInput(slide), opts.lang);
             const done = beautifySlide(slide, r.actions, theme, r.textCap);
@@ -465,9 +488,12 @@ async function beautifyFor(utils: AiUtils, slides: Slide[], opts: AiRunOptions, 
         items,
         empty: slides.length > 1 ? "These slides already look good. Nothing to change." : "This slide already looks good. Nothing to change.",
         apply: (sel) => {
-            for (const it of sel) if (it.slide) it.slide.elements.forEach((e) => { if (e.kind === "image") used.add(e.uri); });
+            for (const it of sel) reviewSlide(it)?.elements.forEach((e) => { if (e.kind === "image") used.add(e.uri); });
             for (const uri of photos) if (!used.has(uri)) discardImage(uri);
-            commitAll(commit, sel, (d, it) => (it.slide && slideOf(d, it.id) ? updateSlide(d, it.id, { elements: it.slide.elements, layoutId: it.slide.layoutId }) : d));
+            commitAll(commit, sel, (d, it) => {
+                const s = reviewSlide(it);
+                return s && slideOf(d, it.id) ? updateSlide(d, it.id, { elements: s.elements, layoutId: s.layoutId, type: s.type, title: s.title }) : d;
+            });
         },
         discard: photos.length ? () => { for (const uri of photos) discardImage(uri); } : undefined,
     };

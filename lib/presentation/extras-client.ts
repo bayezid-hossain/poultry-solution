@@ -25,8 +25,9 @@ export async function fetchPresentationExtras(utils: AiUtils, year: number, mont
 
 // One AI design pass for one slide (one text use). The actions are checked again on the phone (beautify.ts).
 // textCap: how many characters of each text the server read (older servers do not say: 300).
-export async function runBeautify(utils: AiUtils, slide: BeautifyInput, lang: AiLang): Promise<{ actions: unknown[]; textCap: number }> {
-    const r = (await client(utils).ai.presentation.beautify.mutate({ lang, slide })) as { actions?: unknown; textCap?: unknown } | null;
+// redesign: for a slide sent with `list`, the AI's headings, icons and light copy-edits (unchecked; older servers: none).
+export async function runBeautify(utils: AiUtils, slide: BeautifyInput, lang: AiLang): Promise<{ actions: unknown[]; textCap: number; redesign?: unknown }> {
+    const r = (await client(utils).ai.presentation.beautify.mutate({ lang, slide })) as { actions?: unknown; textCap?: unknown; redesign?: unknown } | null;
     const cap = typeof r?.textCap === "number" && Number.isFinite(r.textCap) ? Math.max(0, Math.min(TEXT_CAP, Math.floor(r.textCap))) : OLD_SERVER_TEXT_CAP;
-    return { actions: Array.isArray(r?.actions) ? r.actions : [], textCap: cap };
+    return { actions: Array.isArray(r?.actions) ? r.actions : [], textCap: cap, redesign: r?.redesign ?? undefined };
 }

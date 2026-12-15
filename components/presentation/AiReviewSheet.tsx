@@ -17,10 +17,15 @@ import { ActivityIndicator, Image, Pressable, ScrollView, TextInput, View } from
 // note: a short warning under the title.
 // slide + theme: a preview of a new slide; with `before`, the slide before and after the change side by side. choice: a small either/or for how to apply (e.g. replace or add).
 // merges: merged cells of `rows` (table-merge.ts), shown merged and carried to apply.
+// slides: one "after" slide per choice option (Beautify's redesign styles); the chosen one is previewed and applied
+// (reviewSlide), built on the phone, so flipping between them costs no AI use.
 export type ReviewItem = {
     id: string; title: string; text?: string; rows?: string[][]; merges?: Merge[]; imageUri?: string; editableRows?: boolean; note?: string;
     slide?: Slide; before?: Slide; theme?: Theme; choice?: { options: { key: string; label: string }[]; value: string };
+    slides?: Record<string, Slide>;
 };
+// The slide an item applies: the chosen option's when it has one per option.
+export const reviewSlide = (it: ReviewItem): Slide | undefined => (it.slides && it.choice ? it.slides[it.choice.value] ?? it.slide : it.slide);
 
 const MAX_ROWS = 12;        // rows drawn per table preview (weak phones); the rest is counted
 const MAX_EDIT_ROWS = 40;   // a table read from a photo: more rows to check
@@ -155,7 +160,7 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                 {it.note ? <Text className="text-xs text-muted-foreground">{it.note}</Text> : null}
                                 {it.slide && it.before && it.theme ? (
                                     <View onLayout={(e) => setPreviewW(Math.floor(e.nativeEvent.layout.width))} style={{ opacity: on ? 1 : 0.5 }} className="flex-row gap-2">
-                                        {([["Before", it.before], ["After", it.slide]] as const).map(([label, sl]) => (
+                                        {([["Before", it.before], ["After", reviewSlide(it) ?? it.slide]] as const).map(([label, sl]) => (
                                             <View key={label} className="flex-1 gap-1">
                                                 <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{label}</Text>
                                                 <View className="rounded-xl overflow-hidden border border-border/50" accessibilityLabel={`${label} preview`}>

@@ -26,7 +26,9 @@ export type BeautifyElement = {
     id: string; kind: SlideElement["kind"]; x: number; y: number; w: number; h: number;
     role?: string; text?: string; rows?: number; cols?: number; chartType?: ChartType; series?: number; categories?: number; shape?: string; locked?: boolean;
 };
-export type BeautifyInput = { type: SlideType; layout?: string; variants: string[]; width: number; height: number; elements: BeautifyElement[] };
+// list: the slide's list items (beautify-redesign.ts listOf) when it is a list slide; the server then also answers a
+// `redesign` (headings, icons, light copy-edits). Older servers ignore it.
+export type BeautifyInput = { type: SlideType; layout?: string; variants: string[]; width: number; height: number; elements: BeautifyElement[]; list?: string[] };
 
 export const isLogo = (e: SlideElement) => e.kind === "image" && e.uri === LOGO_URI;
 const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:") || e.slot === "background" || e.slot === "wash";
@@ -34,8 +36,8 @@ const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:") || e.slot === 
 export const isFixed = (e: SlideElement) => !!e.locked || isLogo(e);
 
 // The slide as the AI sees it: element kinds, rounded rects, text (300 characters each), table sizes, chart types and
-// the layout variants it may pick. Decoration, icons and the logo are left out.
-export function beautifyInput(slide: Slide): BeautifyInput {
+// the layout variants it may pick. Decoration, icons and the logo are left out. `list`: the list items of a list slide.
+export function beautifyInput(slide: Slide, list?: string[]): BeautifyInput {
     const elements: BeautifyElement[] = [];
     for (const e of slide.elements) {
         if (isLogo(e) || isDeco(e) || (e.kind === "shape" && (e.shape === "icon" || e.shape === "line"))) continue;
@@ -55,6 +57,7 @@ export function beautifyInput(slide: Slide): BeautifyInput {
         variants: layoutVariants(slide).map((v) => v.id).slice(0, 12),
         width: SLIDE_W, height: SLIDE_H,
         elements,
+        ...(list?.length ? { list: list.map((t) => t.slice(0, 300)) } : {}),
     };
 }
 
