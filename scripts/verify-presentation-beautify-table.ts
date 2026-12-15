@@ -4,14 +4,14 @@
 // Look at the export: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-pptx.ps1 -Path tmp/beautify-table.pptx -ExpectFile tmp/beautify-table-expect.json -Basic
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { kpiStrip, KPI_SLOT, pickKpis, styleTables, tableBeautifyOptions } from "../lib/presentation/beautify-table";
-import { applyChartData } from "../lib/presentation/chart-link";
+import { kpiNumber, kpiStrip, KPI_SLOT, pickKpis, styleTables, tableBeautifyOptions } from "../lib/presentation/beautify-table";
+import { applyChartData, cellNumber } from "../lib/presentation/chart-link";
 import * as G from "../lib/presentation/generators";
 import { LOGO_URI, tableSlides } from "../lib/presentation/layouts";
 import { duplicateSlide, newDeck, SLIDE_H, SLIDE_W, type ChartElement, type Rect, type Slide, type TableElement } from "../lib/presentation/model";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { deleteRowT, insertRowT, mergesOrUndefined } from "../lib/presentation/table-merge";
-import { headerRole, isTotalLabel, tableLook, tableShape, valueSense } from "../lib/presentation/table-look";
+import { headerRole, isNotMetric, isTotalLabel, tableLook, tableShape, valueSense } from "../lib/presentation/table-look";
 import { getTheme, listThemes, restyleDeck, roleColor } from "../lib/presentation/themes";
 
 const theme = getTheme("newhope");
@@ -165,6 +165,27 @@ const extremesOf = (t: TableElement) => Object.fromEntries(tableShape(t).extreme
     // covered cells are not drawn
     for (const m of t.merges!) for (let i = m.r + 1; i < m.r + m.rowSpan; i++) assert.ok(!look.has(`${i},${m.c}`));
     assert.equal(look.size, t.rows.length * t.rows[0].length - t.merges!.reduce((n, m) => n + m.rowSpan * m.colSpan - 1, 0));
+    // a farmer list: DOC, Age and stock bags have no known direction and are not over time: nothing marked
+    assert.deepEqual(sh.extremes, [], "running stock: no highest / lowest marks (Age, DOC, bags)");
+}
+// Which numbers are performance metrics (never age, days, dates, years, house numbers, ids)
+for (const h of ["Age", "Age (days)", "Avg Age", "Days Empty", "Day", "Date", "Year", "House No.", "Shed", "Capacity", "SL", "SL No.", "ID", "Phone", "Mobile No", "বয়স", "তারিখ"]) assert.ok(isNotMetric(h), `${h}: not a metric`);
+for (const h of ["FCR", "DOC", "Visit Days", "Chicks In", "Main Stock (bags)", "Average", "Survival %", "Feed (Ton)", "Mortality", "Price"]) assert.ok(!isNotMetric(h), `${h}: a metric`);
+{
+    // annual performance (month rows): Age (days) never marked, Chicks In (over time) is
+    const t = tableOf(perf);
+    const age = t.rows[0].indexOf("Age (days)");
+    assert.ok(age > 0 && !tableShape(t).extremes.some((x) => x.c === age), "month-by-month: Age not marked");
+    // production record (farmer list): FCR / survival / EPI / weight marked, DOC and Age not
+    const p = tableOf(production);
+    const marked = new Set(tableShape(p).extremes.map((x) => p.rows[0][x.c]));
+    assert.deepEqual([...marked].sort(), ["Avg Wt (kg)", "EPI", "FCR", "Surv. %"]);
+    // a list by area with no direction (bags, tons): no marks; a series table over months: marked
+    assert.deepEqual(tableShape(tableOf(bangla)).extremes, []);
+    assert.ok(tableShape({ rows: [["", "Jan", "Feb", "Mar"], ["Bags", "10", "30", "20"]], headerRow: true }).extremes.length === 2, "unlinked series over months: marked");
+    assert.deepEqual(tableShape({ rows: [["", "Rahim", "Karim", "Sumi"], ["Bags", "10", "30", "20"]], headerRow: true }).extremes, [], "unlinked series over farmers, no direction: none");
+    assert.equal(tableShape({ rows: [["", "Rahim", "Karim", "Sumi"], ["FCR", "1.5", "1.6", "1.4"]], headerRow: true }).extremes.length, 2, "known direction: marked");
+    assert.deepEqual(tableShape({ rows: [["", "Jan", "Feb", "Mar"], ["Age", "10", "30", "20"]], headerRow: true }).extremes, [], "a series named Age: none");
 }
 // Additions: Total row (last) bold with a rule on top, tinted; merged month cells fine
 {
@@ -228,7 +249,7 @@ const kpiText = (s: Slide) => s.elements.filter((e) => e.slot === `${KPI_SLOT}:v
     assert.deepEqual(pickKpis(tableOf(running)), []);
     assert.deepEqual(pickKpis(tableOf(production)), []);
     // month-by-month records: the latest month, columns with a known meaning first
-    assert.deepEqual(pickKpis(tableOf(perf)).map((x) => [x.label, x.value]), [["Chicks Sold · May", "21700"], ["Bird Weight · May", "52000"], ["Survival % · May", "95.00"], ["EPI · May", "318"]]);
+    assert.deepEqual(pickKpis(tableOf(perf)).map((x) => [x.label, x.value]), [["Chicks Sold · May", "21,700"], ["Bird Weight · May", "52,000"], ["Survival % · May", "95.00"], ["EPI · May", "318"]]);
     const b = pickKpis(tableOf(bangla));
     assert.deepEqual(b.map((x) => [x.label, x.value]), [["বস্তা", "295"], ["টন", "14.75"]]);
     // serial number columns are skipped
@@ -237,8 +258,22 @@ const kpiText = (s: Slide) => s.elements.filter((e) => e.slot === `${KPI_SLOT}:v
         { farmerId: "2", name: "B", location: "Y", capacity: 2000, lastCycleEnd: "2026-05-10", feedLeftTons: 0.5, daysEmpty: 11 },
     ] })[0];
     assert.ok(pickKpis(tableOf(empty)).every((x) => !/^SL/.test(x.label)));
-    // every value is the exact text of the cell it came from
-    for (const s of [feed, fcr, doc, perf, running, production, bangla]) for (const x of pickKpis(tableOf(s))) assert.equal(x.value, tableOf(s).rows[x.r][x.c].trim());
+    // every value is the number of the cell it came from (thousands separators, same decimals), never recomputed
+    const bn = (t: string) => cellNumber(t.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))));
+    for (const s of [feed, fcr, doc, perf, running, production, bangla]) for (const x of pickKpis(tableOf(s))) {
+        const src = tableOf(s).rows[x.r][x.c].trim();
+        assert.equal(bn(x.value), bn(src), `${x.label}: ${x.value} is ${src}`);
+        assert.equal(x.value.replace(/,/g, ""), src.replace(/,/g, ""), `${x.label}: only separators added`);
+    }
+    // kpiNumber: separators in the whole part, decimals / units / Bangla digits kept, plain text untouched
+    for (const [src, out] of [["46300", "46,300"], ["37300", "37,300"], ["1.53", "1.53"], ["151.2", "151.2"], ["76.42", "76.42"], ["1240", "1,240"], ["1234567.5", "1,234,567.5"],
+        ["95.50%", "95.50%"], ["৳12500", "৳12,500"], ["১২৫০০", "১২,৫০০"], ["১৪.৭৫", "১৪.৭৫"], ["46,300", "46,300"], ["12/05/2026", "12/05/2026"], ["-15000", "-15,000"], ["162", "162"]] as const) {
+        assert.equal(kpiNumber(src), out, `kpiNumber(${src})`);
+        assert.equal(bn(kpiNumber(src)), bn(src));
+    }
+    assert.equal(kpiNumber("2026", true), "2026", "a year keeps its digits");
+    // a series named Year / an Age column never becomes a card
+    assert.ok(pickKpis({ rows: [["Month", "Age", "Chicks In"], ["Jan", "30", "2000"], ["Feb", "31", "2500"]], headerRow: true }).every((k) => !/^Age/.test(k.label)));
 }
 
 // ---------------------------------------------------------------- KPI strip: layout
@@ -259,9 +294,15 @@ function checkKpiSlide(src: Slide, out: Slide, label: string) {
     for (const c of cards) { assert.ok(c.y >= 124 + 4, `${label}: below the logo`); assert.ok(c.y >= titleOf(out)!.y + titleOf(out)!.h); }
     // the text inside each card stays inside it
     for (const t of out.elements.filter((e) => e.slot === `${KPI_SLOT}:value` || e.slot === `${KPI_SLOT}:label`)) assert.ok(cards.some((c) => t.x >= c.x && t.y >= c.y && t.x + t.w <= c.x + c.w && t.y + t.h <= c.y + c.h), `${label}: text in card`);
-    // numbers equal the source strings; table text unchanged
+    // numbers are the source numbers (kpiNumber); table text unchanged
     const kp = pickKpis(tableOf(src));
     assert.deepEqual(kpiText(out), kp.map((k) => k.value), `${label}: card numbers`);
+    for (const k of kp) assert.equal(cellNumber(k.value.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)))), cellNumber(tableOf(src).rows[k.r][k.c].replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)))));
+    // one label size and one number size across the strip, labels at least 12 pt
+    const sizes = (slot: string) => new Set(out.elements.filter((e) => e.slot === `${KPI_SLOT}:${slot}`).map((e) => e.style.fontSize));
+    assert.equal(sizes("label").size, 1, `${label}: one label size`);
+    assert.equal(sizes("value").size, 1, `${label}: one number size`);
+    assert.ok([...sizes("label")][0]! >= 12, `${label}: labels >= 12 pt`);
     assert.deepEqual(tableOf(out).rows, tableOf(src).rows, `${label}: table text unchanged`);
     assert.equal(tableOf(out).linkedChartId, tableOf(src).linkedChartId);
     assert.ok(cards.length >= 2 && cards.length <= 4);

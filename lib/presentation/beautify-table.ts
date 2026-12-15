@@ -1,18 +1,18 @@
 // Beautify of report tables (no AI): the "styled" table look (table-look.ts) and a strip of big-number KPI cards
-// above the chart / table, its numbers copied from the slide's own table (the cell's text as it is: never computed,
-// rounded or reformatted). Cell text never changes; linked tables keep their link (only their look changes).
+// above the chart / table, its numbers copied from the slide's own table (never computed or rounded: the cell's number
+// with thousands separators, as the chart shows it, kpiNumber). Cell text never changes; linked tables keep their link (only their look changes).
 // Pure functions: used by Beautify, the tests and the PowerPoint fixture.
 import { cellNumber } from "./chart-link";
 import { tiedNames } from "./chart-style";
 import { isFixed, isLogo } from "./beautify";
-import { fitFontSize, KPI_STRIP_SLOT, slotMap } from "./layout-variants";
+import { estimateTextHeight, fitFontSize, KPI_STRIP_SLOT, slotMap } from "./layout-variants";
 import { newId, SLIDE_H, SLIDE_W, type Rect, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement } from "./model";
 import { filledRows } from "./table-merge";
-import { contextSense, isIdHeader, tableShape, valueSense, type TableLike } from "./table-look";
+import { contextSense, isNotMetric, PERIOD, tableShape, valueSense, type TableLike } from "./table-look";
 import { themed, type Theme } from "./themes";
 
 const LEFT = 64, RIGHT = SLIDE_W - 64, TOP = 130, BOTTOM = SLIDE_H - 20;
-const CARD_H = 104, CARD_GAP = 24, STRIP_GAP = 20;
+const CARD_H = 112, CARD_GAP = 24, STRIP_GAP = 20;
 export const KPI_SLOT = KPI_STRIP_SLOT;
 const MAX_KPIS = 4;
 
@@ -45,9 +45,24 @@ export function styleTables(slide: Slide): Slide {
 
 // ---------------------------------------------------------------- KPI numbers
 
+// `value`: the number shown (kpiNumber of the cell), `r` / `c`: the cell it came from.
 export type Kpi = { value: string; label: string; r: number; c: number };
-// A row label that is a period: a month name, a date or a year.
-const TIME = /^((jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-',]?\s*\d{2,4})?|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}(-\d{2})?|(জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর).*)$/i;
+const TIME = PERIOD;
+
+const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
+// A KPI card's number: the cell's text with thousands separators in its whole part ("46300" -> "46,300", "১২৫০০" ->
+// "১২,৫০০"), its decimals, digits (Bangla stay Bangla), sign and unit as they are ("1.53", "95.50%"). Text that is
+// not one plain number (already grouped, a date, a range) is kept as it is; `plain` (a year, an id) keeps it too.
+export function kpiNumber(text: string, plain = false): string {
+    const s = text.trim();
+    const m = /^([^\d০-৯]*?)([\d০-৯]+)((?:\.[\d০-৯]+)?)([^\d০-৯,.]*)$/.exec(s);
+    if (plain || !m || m[2].length < 4) return s;
+    const [, pre, int, frac, post] = m;
+    const bangla = /[০-৯]/.test(int);
+    const ascii = bangla ? [...int].map((ch) => String(Math.max(0, BN_DIGITS.indexOf(ch)))).join("") : int;
+    const grouped = ascii.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return pre + (bangla ? grouped.replace(/\d/g, (d) => BN_DIGITS[Number(d)]) : grouped) + frac + post;
+}
 const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-']?\s*\d{2,4})?$/i;
 
 // The numbers a KPI strip shows, copied from the table (max 4, at least 2 or none):
@@ -55,7 +70,8 @@ const MONTH = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-
 //   months, its highest category), the target of that month, then the highest / lowest month;
 // - a record table: the Total row's numbers; else, when its rows are periods (months, dates), the latest one's (label:
 //   column header and row name); a list of farmers without a Total row has none. Columns with a known meaning (FCR,
-//   survival, EPI...) come first; serial number, id and phone columns are left out.
+//   survival, EPI...) come first; serial number, id, phone, age, days, date, year, house and capacity columns are left
+//   out (table-look.ts isNotMetric).
 export function pickKpis(t: TableLike): Kpi[] {
     if (!t.headerRow || t.rows.length < 2) return [];
     const shape = tableShape(t);
@@ -66,15 +82,17 @@ export function pickKpis(t: TableLike): Kpi[] {
     const num = (r: number, c: number) => cellNumber(raw[r]?.[c] ?? "");
     const cell = (r: number, c: number) => (raw[r]?.[c] ?? "").trim();
     const out: Kpi[] = [];
+    // a year / id column or row (never picked, but a series named "Year") keeps its digits as they are
+    const plain = (r: number, c: number) => isNotMetric(head[c]) || isNotMetric(rows[r]?.[0]);
     const push = (r: number, c: number, label: string) => {
         if (out.length >= MAX_KPIS || num(r, c) == null || out.some((k) => k.r === r && k.c === c)) return;
-        out.push({ value: cell(r, c), label: label.replace(/\s+/g, " ").trim(), r, c });
+        out.push({ value: kpiNumber(cell(r, c), plain(r, c)), label: label.replace(/\s+/g, " ").trim(), r, c });
     };
     const body = rows.map((_, i) => i).filter((r) => r > 0 && r !== shape.totalRow);
     if (shape.series) {
         const cats = Array.from({ length: nCols }, (_, c) => c).filter((c) => c > 0 && c !== shape.totalCol);
         const months = cats.length > 0 && cats.every((c) => !cell(0, c) || MONTH.test(cell(0, c)));
-        const named = body.filter((r) => cats.some((c) => num(r, c) != null));
+        const named = body.filter((r) => cats.some((c) => num(r, c) != null) && !isNotMetric(rows[r][0]));
         const primary = named.filter((r) => !/target/i.test(rows[r][0] ?? ""));
         const targets = named.filter((r) => /target/i.test(rows[r][0] ?? ""));
         const name = (r: number) => (rows[r][0] ?? "").trim() || "Value";
@@ -123,7 +141,7 @@ export function pickKpis(t: TableLike): Kpi[] {
         }
     } else {
         // columns whose meaning is known (FCR, survival, EPI...) first, then the others, in table order
-        const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => !(c === 0 && shape.labelCol) && !isIdHeader(head[c]) && (head[c] ?? "").trim() !== "")
+        const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => !(c === 0 && shape.labelCol) && !isNotMetric(head[c]) && (head[c] ?? "").trim() !== "")
             .sort((a, b) => Number(valueSense(head[a]) === "neutral") - Number(valueSense(head[b]) === "neutral") || a - b);
         if (shape.totalRow != null) {
             for (const c of cols) push(shape.totalRow, c, head[c]);
@@ -146,20 +164,45 @@ function sourceTable(slide: Slide): TableElement | undefined {
     return tables.find((t) => t.linkedChartId) ?? tables.find((t) => slots.get(t.id) === "table") ?? [...tables].sort((a, b) => b.w * b.h - a.w * a.h)[0];
 }
 
-function cardElements(k: Kpi, r: Rect, z: number, theme: Theme): SlideElement[] {
+const VALUE_Y = 6, VALUE_H = 52, LABEL_Y = 58;
+const LABEL_SIZE = 13, LABEL_MIN = 12;
+const textW = (cardW: number) => cardW - 48;
+// "Our Price · Dec (latest, highest)" -> "Our Price\nDec · latest, highest": the series name on its own line.
+const twoLines = (label: string) => {
+    const m = /^(.+?) · (.+?)(?: \((.+)\))?$/.exec(label);
+    return m ? `${m[1]}\n${m[2]}${m[3] ? ` · ${m[3]}` : ""}` : label;
+};
+// The strip's text: ONE label size and ONE number size for every card (the longest label / number decides), at least
+// 12 pt for the labels. When a label does not fit one line at that size, every label with a "·" puts its series name
+// on a line of its own (same layout across the strip).
+export function stripText(kpis: Kpi[], cardW: number): { labels: string[]; labelSize: number; valueSize: number } {
+    const w = textW(cardW), h = CARD_H - LABEL_Y - 4;
+    const fits = (t: string, size: number) => estimateTextHeight(t, w, size) <= h;
+    const oneLine = (t: string, size: number) => estimateTextHeight(t, w, size) <= estimateTextHeight("x", w, size);
+    let labels = kpis.map((k) => k.label);
+    if (!labels.every((t) => oneLine(t, LABEL_MIN))) labels = labels.map(twoLines);
+    let labelSize = LABEL_SIZE;
+    while (labelSize > LABEL_MIN && !labels.every((t) => fits(t, labelSize))) labelSize--;
+    // still too long at 12 pt (a very long series name): all labels smaller together, never below 10
+    while (labelSize > 10 && !labels.every((t) => fits(t, labelSize))) labelSize--;
+    const valueSize = Math.min(...kpis.map((k) => fitFontSize(k.value, w, VALUE_H, 28, 16)));
+    return { labels, labelSize, valueSize };
+}
+
+function cardElements(k: Kpi, label: string, labelSize: number, valueSize: number, r: Rect, z: number, theme: Theme): SlideElement[] {
     const id = () => newId();
     const card: ShapeElement = { id: id(), kind: "shape", shape: "roundRect", ...r, rotation: 0, z, slot: `${KPI_SLOT}:card`, style: { radius: 16, ...themed(theme, { fill: "cardFill", borderColor: "cardBorder" }) } };
     const bar: ShapeElement = { id: id(), kind: "shape", shape: "roundRect", x: r.x + 18, y: r.y + 22, w: 6, h: r.h - 44, rotation: 0, z: z + 1, slot: `${KPI_SLOT}:bar`, style: { radius: 3, ...themed(theme, { fill: "accent" }) } };
-    const tx = r.x + 34, tw = r.w - 48;
+    const tx = r.x + 34, tw = textW(r.w);
     const value: TextElement = {
-        id: id(), kind: "text", text: k.value, x: tx, y: r.y + 10, w: tw, h: 52, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:value`,
-        style: { fontSize: fitFontSize(k.value, tw, 52, 28, 16), bold: true, font: "title", ...themed(theme, { color: "titleColor" }) },
+        id: id(), kind: "text", text: k.value, x: tx, y: r.y + VALUE_Y, w: tw, h: VALUE_H, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:value`,
+        style: { fontSize: valueSize, bold: true, font: "title", ...themed(theme, { color: "titleColor" }) },
     };
-    const label: TextElement = {
-        id: id(), kind: "text", text: k.label, x: tx, y: r.y + 60, w: tw, h: r.h - 64, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:label`,
-        style: { fontSize: fitFontSize(k.label, tw, r.h - 64, 12, 9), ...themed(theme, { color: "mutedColor" }) },
+    const text: TextElement = {
+        id: id(), kind: "text", text: label, x: tx, y: r.y + LABEL_Y, w: tw, h: r.h - LABEL_Y - 4, rotation: 0, z: z + 2, slot: `${KPI_SLOT}:label`,
+        style: { fontSize: labelSize, ...themed(theme, { color: "mutedColor" }) },
     };
-    return [card, bar, value, label];
+    return [card, bar, value, text];
 }
 
 // Moves content down / shrinks it vertically: [from, to] maps onto [ny, ny + (to - from) * k]. Text sizes refit.
@@ -223,8 +266,9 @@ export function kpiStrip(slide: Slide, theme: Theme): Slide | null {
     const cw = (RIGHT - LEFT - (n - 1) * CARD_GAP) / n;
     let z = Math.max(0, ...slide.elements.map((e) => e.z)) + 1;
     const cards: SlideElement[] = [];
+    const text = stripText(kpis, Math.round(cw));
     kpis.forEach((k, i) => {
-        cards.push(...cardElements(k, { x: Math.round(LEFT + i * (cw + CARD_GAP)), y: stripTop, w: Math.round(cw), h: CARD_H }, z, theme));
+        cards.push(...cardElements(k, text.labels[i], text.labelSize, text.valueSize, { x: Math.round(LEFT + i * (cw + CARD_GAP)), y: stripTop, w: Math.round(cw), h: CARD_H }, z, theme));
         z += 3;
     });
     const strip: Rect = { x: LEFT, y: stripTop, w: RIGHT - LEFT, h: CARD_H };
@@ -239,9 +283,11 @@ export type TableBeautifyOption = { key: "styledTable" | "kpiCards"; name: strin
 
 // One line for the review: what the styled look marks on this table (best / worst only when a column's direction is known).
 function styledDetail(slide: Slide): string {
-    const kinds = new Set(tablesOf(slide).flatMap((t) => tableShape(t).extremes.map((x) => x.kind)));
-    const marks = kinds.has("best") || kinds.has("worst") ? "best / worst marked" : kinds.size ? "highest / lowest marked" : "totals in bold";
-    return `Table: coloured header, bands, ${marks}`;
+    const shapes = tablesOf(slide).map(tableShape);
+    const kinds = new Set(shapes.flatMap((t) => t.extremes.map((x) => x.kind)));
+    const totals = shapes.some((t) => t.totalRow != null || t.totalCol != null);
+    const marks = kinds.has("best") || kinds.has("worst") ? ", best / worst marked" : kinds.size ? ", highest / lowest marked" : totals ? ", totals in bold" : "";
+    return `Table: coloured header, ${marks ? "bands" : "banded rows"}${marks}`;
 }
 
 // The table designs Beautify can offer for a slide (each one visibly different from it), or [] when the slide has no

@@ -4,8 +4,8 @@
 // from theme roles (and two semantic pairs, good / bad, picked for light or dark slides). Pure functions.
 //
 // The look: header row in the accent colour (accent2 when the theme's text on accent would be hard to read), banded
-// body rows, horizontal rules only, a left-aligned label column, the highest and lowest value of each numeric column
-// (series tables of a chart: of each series row) highlighted, and a "Total" row / column in bold on a tint with a rule.
+// body rows, horizontal rules only, a left-aligned label column, the highest and lowest value of each performance
+// column (series tables of a chart: of each series row) highlighted (see tableShape: which ones), and a "Total" row / column in bold on a tint with a rule.
 // Header words decide what is good: FCR, mortality, death, loss, cost -> lower is better; survival, EPI, weight,
 // profit, sale, visits -> higher is better; anything else is just highest / lowest (neutral colours).
 import { cellNumber, TOTAL_HEADER } from "./chart-link";
@@ -28,6 +28,16 @@ const ID_COLUMN = /^(sl|sr|s\/?n|serial|no|#|id|mobile|phone|contact)(\.?\s*(no|
 const TOTAL_LABEL = /^\s*((grand\s+)?total|মোট|সর্বমোট)\b/i;
 export const isTotalLabel = (s: string | undefined) => TOTAL_LABEL.test(s ?? "") || /^\s*(মোট|সর্বমোট)/.test(s ?? "");
 export const isIdHeader = (h: string | undefined) => ID_COLUMN.test((h ?? "").trim());
+// Numbers that describe a row rather than measure a result: age, days, dates, years, house / shed numbers, capacity.
+// Never highlighted and never on a KPI card (nor are ids).
+const NOT_METRIC = /(^|[\s(/])(age|ages|date|dates|year|years|yr|house|shed|capacity|serial)([\s).:/]|$)|^days?\b|^(sl|sr)\b|বয়স|বয়স|তারিখ|^সাল$/i;
+export const isNotMetric = (h: string | undefined) => isIdHeader(h) || NOT_METRIC.test((h ?? "").trim());
+// A row / category label that is a period: a month name, a date or a year.
+export const PERIOD = /^((jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s*[-',]?\s*\d{2,4})?|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}(-\d{2})?|q[1-4]\b.*|(জানুয়ারি|জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর).*)$/i;
+const isPeriods = (labels: string[]) => {
+    const l = labels.map((x) => x.trim()).filter(Boolean);
+    return l.length > 0 && l.filter((x) => PERIOD.test(x)).length / l.length >= 0.6;
+};
 
 // Which way is good for a header / series name: "lower" (FCR, mortality, deaths, loss, cost), "higher" (survival, EPI,
 // weight, profit, sale / sold, visits) or "neutral" (price, chicks in, ton...: only highest / lowest, never best / worst).
@@ -92,17 +102,26 @@ export function tableShape(t: TableLike): TableShape {
         const kindLo: Extreme = sense === "higher" ? "worst" : sense === "lower" ? "best" : "low";
         for (const x of vals) if (x.v === hi) extremes.push({ r: x.r, c: x.c, kind: kindHi }); else if (x.v === lo) extremes.push({ r: x.r, c: x.c, kind: kindLo });
     };
+    // Highest / lowest only mean something for a performance number: a column / series whose direction is known
+    // (FCR, survival...), or any value compared over time (a chart's series across months, a month-by-month record).
+    // A list of farmers with no known direction (DOC, age, stock bags) gets no marks; age, days, dates, years, house
+    // numbers and ids never do.
     if (series) {
+        const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => c > 0 && c !== totalCol);
+        const overTime = !!t.linkedChartId || isPeriods(cols.map((c) => header[c] ?? ""));
         for (const r of body) {
             const name = rows[r]?.[0] ?? "";
-            if (/target/i.test(name)) continue;          // targets are not results
-            const cols = Array.from({ length: nCols }, (_, c) => c).filter((c) => c > 0 && c !== totalCol);
+            if (/target/i.test(name) || isNotMetric(name)) continue;          // targets are not results
+            const sense = valueSense(name) === "neutral" && t.better ? t.better : valueSense(name);
+            if (sense === "neutral" && !overTime) continue;
             mark(cols.map((c) => [r, c]), name, t.better);
         }
     } else {
+        const overTime = labelCol && isPeriods(body.map((r) => rows[r]?.[0] ?? ""));
         for (let c = labelCol ? 1 : 0; c < nCols; c++) {
             const h = header[c] ?? "";
-            if (c === totalCol || isIdHeader(h) || numericShare(c) < 0.6) continue;
+            if (c === totalCol || isNotMetric(h) || numericShare(c) < 0.6) continue;
+            if (valueSense(h) === "neutral" && !overTime) continue;
             mark(body.map((r) => [r, c]), h);
         }
     }

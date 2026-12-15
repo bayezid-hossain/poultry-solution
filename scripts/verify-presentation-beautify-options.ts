@@ -92,6 +92,8 @@ assert.deepEqual(labels(opts("FCR")), ["Styled table + best month", "KPI cards +
 assert.deepEqual(labels(opts("DOC placement")), ["Styled table + highest month", "KPI cards + styled table + highest month", "Values + target"]);
 assert.deepEqual(labels(opts("yearly price")), ["Styled table + highest month", "KPI cards + styled table + highest month", "Clean values"]);
 assert.deepEqual(labels(opts("running stock")), ["Styled table"], "a farmer list: no KPI cards (no total, no periods)");
+assert.deepEqual(tableShape(tableOf(opts("running stock")[0].slide)).extremes, [], "a farmer list: Age / DOC / bags never marked highest / lowest");
+assert.equal(opts("running stock")[0].detail, "Table: coloured header, banded rows");
 assert.deepEqual(labels(opts("paragraph")), ["Key point", "Two columns", "Highlight card"]);
 assert.deepEqual(labels(opts("slide 36")), ["Icon grid", "Icon cards", "Numbered list"]);
 for (const [name] of samples) {
@@ -200,6 +202,17 @@ console.log(`price cards: ${pk.join(" | ")}`);
 // ties: 162 is the latest (Dec) and the highest (Sep-Dec): one card, not "162 Sep (highest)" next to "162 Dec (latest)"
 assert.deepEqual(pk, ["Our Price · Dec (latest, highest)", "Avg Price · Nov (latest)", "Our Price · Jan–Apr (lowest)", "Avg Price · Sep (highest)"]);
 assert.ok(!pk.some((l) => /\((best|worst)\)$/.test(l)), `price cards: ${pk.join(" | ")}`);
+// KPI numbers as the chart shows them (separators, same decimals); one label size / one number size per strip
+const kpiTexts = (s: Slide, slot: string) => s.elements.filter((e) => e.slot === `${KPI_SLOT}:${slot}`).map((e) => (e.kind === "text" ? e : null)!);
+assert.deepEqual(kpiTexts(opts("DOC placement")[1].slide, "value").map((e) => e.text).slice(0, 2), ["46,300", "45,000"]);
+assert.deepEqual(kpiTexts(opts("yearly price")[1].slide, "value").map((e) => e.text), ["162", "144.7", "151", "151.2"]);
+for (const name of ["feed sale", "FCR", "DOC placement", "yearly price"]) {
+    const s = opts(name)[1].slide;
+    for (const slot of ["label", "value"]) assert.equal(new Set(kpiTexts(s, slot).map((e) => e.style.fontSize)).size, 1, `${name}: one ${slot} size`);
+    assert.ok(kpiTexts(s, "label")[0].style.fontSize! >= 12, `${name}: labels >= 12 pt`);
+}
+// the long price label gets the series name on its own line (all labels alike), not a smaller font
+assert.deepEqual(kpiTexts(opts("yearly price")[1].slide, "label").map((e) => e.text), ["Our Price\nDec · latest, highest", "Avg Price\nNov · latest", "Our Price\nJan–Apr · lowest", "Avg Price\nSep · highest"]);
 const nonMonth = pickKpis({ rows: [["", "Rahim", "Karim", "Sumi"], ["FCR", "1.49", "1.63", "1.45"]], headerRow: true, linkedChartId: "c" }).map((k) => k.label);
 assert.equal(nonMonth[0], "FCR · Sumi (best)", "not months, lower is better: the lowest is the best");
 const nonMonthPrice = pickKpis({ rows: [["", "A", "B", "C"], ["Price", "150", "162", "158"]], headerRow: true, linkedChartId: "c" }).map((k) => k.label);
