@@ -1,27 +1,18 @@
 # Presentation work queue (resume here)
 
-Updated 2026-12-09. Never merge, deploy, release or touch the production DB without asking the user.
+Updated 2026-12-15. Never merge, deploy, release or touch the production DB without asking the user.
 
 ## Done
-- 2026-12-14: RELEASED app v1.0.66 (GitHub release, app-release.apk). Backend #128–#132 merged and live on production (prod DB backed up, ai_usage + ai_global_usage created). Presentations (all phases so far), AI (insights/drafts/rewrites/images/beautify/infographics/voice/photo-to-table/convert), import, merged cells, auto-fill extras, target carry-forward.
-- AI sub-project 1 (text + images): app PR #17 (stacked on #16), backend PR new-hope#129 (+ #128). Deployed to the DEMO project only from branch demo/presentation-ai (= #129 + #128). Tested on the Pixel 2026-12-09.
+- 2026-12-15: RELEASED app v1.0.67 (tag v1.0.67, release.yml builds app-release.apk). Backend new-hope #133 merged to main (Beautify redesign + key sentence; no DB change). App PR #23: officers' feedback on v1.0.66, Beautify redesigns (list / paragraph / table + KPI / chart), easier colouring, sync this month or whole year, import sync off by default, imported charts linked to tables (drawn charts replaced when they agree with the table), new decks follow the standard deck (Nafi-Ul-Habib_Nov_2026.pptx), values inside bars on bar + target charts.
+- 2026-12-14: RELEASED app v1.0.66. Backend #128–#132 live on production (prod DB backed up, ai_usage + ai_global_usage created).
 
-## Next, in order
-- **After phase 2 (app, same branch chain):** voice-to-slide + infographics app side (backend in progress), and "Convert to table" on picture elements (AI menu → reuse ai.presentation.tableFromPhoto with the local image → review → replace the picture with a table at the same rect, continuation slides, one undo; import review notes slides with pictures).
-3. **Before releasing AI to production (ask first):** backup prod DB, create `ai_usage` table (`scripts/ddl-ai-usage.js`), add GROQ/CLOUDFLARE env vars to the production Vercel project (other account), merge #128/#129.
-4. **Import PowerPoint:** spec `docs/superpowers/specs/2026-12-09-presentation-pptx-import-design.md` → write plan → implement (needs expo-document-picker + new dev build).
-5. **AI infographics** (sub-project 2): brainstorm → spec → plan → build.
-6. **Voice to slide** (Whisper, sub-project 3).
-7. **Photo to table** (Gemini Flash, sub-project 4; needs a Gemini key from the user).
-8. **Phase 2:** animations, transitions, themes + theme picker, layout variants (spec `2026-12-08-presentation-builder-design.md`).
-9. **Phase 3:** polish (deeper undo, more layouts, chart editing).
-10. Follow-ups: per-organization logo; iOS landscape (`app.json` portrait-only).
-
-## Open PRs
-- poultry-solution #16 `feat/presentation-builder` (presentation feature, needs native build)
-- new-hope #128 `fix/groq-models` (AI models fix)
-- new-hope #129 `feat/presentation-ai` (AI router; prod needs `ai_usage` table)
+## Next
+- Check v1.0.67 on the Pixel with real decks (sync sheets, Beautify option chips, import notes for drawn charts) — none of the new sheets has been seen on a device yet.
+- Small leftovers vs the standard deck: slide 8 table numbers without separators, slide 6 axis without separators, problems title year format ("JAN To DEC-26").
+- Phase 3 polish (deeper undo, more layouts, chart editing).
+- Per-organization logo; iOS landscape (app.json portrait-only).
 
 ## Environment notes
-- Backend `.env` now uses the DEV database (prod line commented, 2026-12-09).
-- Pixel over hotspot: `adb connect 10.121.48.182:5555` (after USB `adb tcpip 5555`); Metro: `EXPO_PUBLIC_API_MODE=preview npx expo start --dev-client`.
+- Production backend: feed-newhope.vercel.app (other Vercel account; redeploys from new-hope main). Demo: bayezids-projects-3c192d74/new-hope, deployed by pushing to demo/presentation-ai and `vercel promote`.
+- Backend `.env` uses the DEV database.
+- Pixel: adb at %LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe (not on PATH); dev app launch: `adb reverse tcp:8081 tcp:8081`, then `am start -a android.intent.action.VIEW -d "poultrysolution://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081" com.poultrysolution`. Metro: `EXPO_PUBLIC_API_MODE=preview npx expo start --dev-client --port 8081`.
