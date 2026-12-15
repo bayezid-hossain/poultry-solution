@@ -2,6 +2,8 @@
 // Only titles, numbers and slide text are sent; phone-number columns are removed here (privacy), and every
 // string and array is capped to the backend's zod limits so a request is never rejected for its size.
 import type { ChartElement, Deck, Slide, SlideElement, TableElement, TextElement } from "./model";
+import { statRows } from "./generators";
+import { listItems } from "./layouts";
 import { filledRows } from "./table-merge";
 
 export type InsightSlide = {
@@ -104,7 +106,9 @@ export function insightSlides(deck: Deck): InsightSlide[] {
         }
         const table = tableOf(s);
         // merged cells repeat their text on every row they cover (a farmer's name on each cycle row)
-        const rows = table ? filledRows(table.rows, table.merges) : textRows(bodyTextOf(s)?.text ?? "");
+        // card slides (Area Wise Volume): label / value of each card
+        const stats = table ? [] : statRows(s);
+        const rows = table ? filledRows(table.rows, table.merges) : stats.length ? stats : textRows(bodyTextOf(s)?.text ?? "");
         if (!rows.length) continue;
         const prev = s.source ? merged.get(s.source) : undefined;
         if (prev) {
@@ -124,7 +128,7 @@ export function insightSlides(deck: Deck): InsightSlide[] {
 
 const DRAFT_MATCH: [DraftKind, (s: Slide) => boolean][] = [
     ["targets", (s) => cleanTitle(s).startsWith("Targets")],
-    ["workPlan", (s) => cleanTitle(s) === "Work Plan"],
+    ["workPlan", (s) => cleanTitle(s) === "Work Plan" || /^continue/i.test(cleanTitle(s))],
     ["problemsByMonth", (s) => cleanTitle(s).startsWith("Faced with problems")],
     ["problemsSolution", (s) => cleanTitle(s).startsWith("Problems & Solution")],
 ];
@@ -138,6 +142,8 @@ export function draftSlide(s: Slide): DraftSlide | undefined {
     if (!kind) return undefined;
     const table = tableOf(s);
     if (table) return { slideId: s.id, kind, rows: capRows(stripPhoneColumns(table.rows), CAP.draftRows, CAP.draftCols, CAP.draftCell) };
+    const items = listItems(s);
+    if (items.length) return { slideId: s.id, kind, text: items.map((e) => e.text).join("\n").slice(0, CAP.draftText) };
     const body = bodyTextOf(s);
     return { slideId: s.id, kind, text: (body?.text ?? "").slice(0, CAP.draftText) };
 }

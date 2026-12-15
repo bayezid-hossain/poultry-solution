@@ -1,8 +1,10 @@
 import type { MonthFarmers, PresentationExtras } from "./extras";
-import { chartTableSlide, contentsSlide, tableSlides, textSlide } from "./layouts";
+import { cardShape, chartTableSlide, contentsSlide, header, stdPicture, tableSlides, textSlide } from "./layouts";
 import { fitFontSize } from "./layout-variants";
-import { newId, type Slide, type TableMerge, type TextElement } from "./model";
-import { themed, type Theme } from "./themes";
+import { monthLabel, newId, type ChartElement, type Slide, type SlideElement, type TableElement, type TableMerge, type TextElement } from "./model";
+import type { AreaDoc } from "./month-figures";
+import { STD_ASSETS } from "./std-assets";
+import { themed, type ColorRole, type Theme } from "./themes";
 
 export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const KG_PER_BAG = 50;
@@ -17,6 +19,7 @@ const byMonth = (a: Annual, pick: (r: MonthRow) => number | null) =>
         const v = r ? pick(r) : null;
         return v == null || !Number.isFinite(v) || v === 0 ? null : v;
     });
+const blankRows = (head: string[], n: number) => Array.from({ length: n }, () => head.map(() => ""));
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 // Table cell for a number: blank instead of "NaN"/"Infinity" when the value is missing or broken.
 const fmt = (n: number | null | undefined, digits?: number) => (n == null || !Number.isFinite(n) ? "" : digits == null ? String(n) : round(n, digits).toFixed(digits));
@@ -42,16 +45,34 @@ export function contents(items: string[], theme: Theme): Slide {
     return contentsSlide({ items }, theme);
 }
 
-export function docPlacementByMonth(a: Annual, targets: Record<string, number>, theme: Theme, year?: number): Slide {
+// `docIn`: the deck month's DOC IN (month-figures.ts), so this chart shows the same number as the target slides.
+// Targets after the deck month are left out (as in the standard deck: no target drawn for months still to come).
+export function docPlacementByMonth(a: Annual, targets: Record<string, number>, theme: Theme, year?: number, docIn?: { month: string; value: number }): Slide {
     const y = year ?? new Date().getFullYear();
-    const target = MONTHS_SHORT.map((_, i) => targets[`${y}-${String(i + 1).padStart(2, "0")}`] ?? null);
-    return chartTableSlide({ title: "This Year Month Wise Doc Placement", chartType: "barTarget", categories: MONTHS_SHORT, series: [{ name: "Actual", values: byMonth(a, (r) => r.chicksIn) }, { name: "Target", values: target }], source: "docByMonth" }, theme);
+    const last = docIn && Number(docIn.month.slice(0, 4)) === y ? Number(docIn.month.slice(5, 7)) : 12;
+    const target = MONTHS_SHORT.map((_, i) => (i < last ? targets[`${y}-${String(i + 1).padStart(2, "0")}`] ?? null : null));
+    const actual = byMonth(a, (r) => r.chicksIn);
+    if (docIn && docIn.value > 0 && last <= 12 && Number(docIn.month.slice(0, 4)) === y) actual[last - 1] = docIn.value;
+    return chartTableSlide({ title: "This Year Month Wise Doc Placement", chartType: "barTarget", categories: MONTHS_SHORT, series: [{ name: "Actual", values: actual }, { name: "Target", values: target }], source: "docByMonth" }, theme);
 }
 
+// Monthly Target and Achievement, as the standard deck: the DOC Target / DOC IN bars on the left with their table
+// under them, the achievement in a circle beside the chart, the achievement picture on the right. `placed` and
+// `target` come from month-figures.ts (the same numbers as Area Wise Volume). No target: the bar and the % stay empty.
+export const TARGET_LAYOUT = "targetAchievement";
+export const KPI_LABEL = "Target Achieved";
 export function targetVsAchievement(p: { placed: number; target: number }, theme: Theme): Slide {
-    const s = chartTableSlide({ title: "Monthly Target and Achievement", chartType: "bar", categories: ["DOC Target", "DOC IN"], series: [{ name: "DOC", values: [p.target || null, p.placed] }], source: "targetVsAchievement" }, theme);
-    s.elements.push({ id: newId(), kind: "text", text: `Target Achieved: ${pct(p.placed, p.target)}`, x: 880, y: 140, w: 336, h: 60, rotation: 0, z: 3, style: { fontSize: 20, bold: true, align: "right", ...themed(theme, { color: "titleColor" }) }, slot: "kpi" });
-    return s;
+    const s = chartTableSlide({ title: "Monthly Target and Achievement", chartType: "bar", categories: ["DOC Target", "DOC IN"], series: [{ name: "DOC", values: [p.target || null, p.placed || null] }], source: "targetVsAchievement" }, theme);
+    const els = s.elements.map((e): SlideElement => (e.slot === "chart" ? { ...e, x: 64, y: 124, w: 430, h: 456, style: { ...e.style, fontSize: 12 } } as ChartElement
+        : e.slot === "table" ? { ...e, x: 54, y: 602, w: 630, h: 82, style: { ...e.style, fontSize: 14 } } as TableElement : e));
+    els.push(
+        { id: newId(), kind: "shape", shape: "ellipse", x: 492, y: 352, w: 186, h: 186, rotation: 0, z: 2, style: themed(theme, { fill: "chart3@40" }), slot: "deco:ring" },
+        // the % in the circle (blank without a target), its label under it
+        { id: newId(), kind: "text", text: p.target > 0 ? pct(p.placed, p.target) : "", x: 501, y: 361, w: 168, h: 168, rotation: 0, z: 3, style: { fontSize: 32, bold: true, align: "center", radius: 84, ...themed(theme, { color: "onAccent", fill: "chart3" }) }, slot: "kpi" },
+        { id: newId(), kind: "text", text: KPI_LABEL, x: 496, y: 550, w: 180, h: 32, rotation: 0, z: 3, style: { fontSize: 13, bold: true, align: "center", ...themed(theme, { color: "bodyColor" }) }, slot: "kpiLabel" },
+        { ...stdPicture(STD_ASSETS.achievement, { x: 735, y: 146, w: 492, h: 491 }, "picture", 2) },
+    );
+    return { ...s, layoutId: TARGET_LAYOUT, elements: els };
 }
 
 // Feed sold = feed delivered to the officer's farmers (stock RESTOCK logs) when the server sends it; older servers:
@@ -59,7 +80,7 @@ export function targetVsAchievement(p: { placed: number; target: number }, theme
 // Tons = bags x 50 kg / 1000, kept to 2 decimals (one bag is 0.05 ton, so nothing is lost). The linked table has a
 // Total column (the year's tons).
 export const bagsToTons = (bags: number) => round((bags * KG_PER_BAG) / 1000, 2);
-export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationExtras, "feedSalesByMonth">): Slide {
+export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationExtras, "feedSalesByMonth">, year?: number): Slide {
     const tons = extras
         ? MONTHS_SHORT.map((_, i) => {
             // from the bags when the server sends them (the server's tons are the same number, rounded)
@@ -67,11 +88,21 @@ export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationE
             return t > 0 ? round(t, 2) : null;
         })
         : byMonth(a, (r) => bagsToTons(r.feedConsumption));
-    return chartTableSlide({ title: "Monthly Feed Sale (Ton)", chartType: "bar", categories: MONTHS_SHORT, series: [{ name: "Ton", values: tons }], source: "feedByMonth", tableTotal: true }, theme);
+    const s = chartTableSlide({ title: "Monthly Feed Sale/Ton", chartType: "bar", categories: MONTH_NAMES_FULL, series: [{ name: "Ton", values: tons }], source: "feedByMonth", tableTotal: true }, theme);
+    return withYearSubtitle(s, year, theme);
+}
+
+const MONTH_NAMES_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// "January To December-2026" centred over the chart, as on the standard deck's feed and visit slides (the chart moves
+// down under it). Year unknown: the subtitle is left out.
+function withYearSubtitle(s: Slide, year: number | undefined, theme: Theme): Slide {
+    if (!year) return s;
+    const sub: TextElement = { id: newId(), kind: "text", text: `January To December-${year}`, x: 64, y: 128, w: 1152, h: 34, rotation: 0, z: 3, style: { fontSize: 15, bold: true, align: "center", ...themed(theme, { color: "titleColor" }) }, slot: "subtitle" };
+    return { ...s, elements: [...s.elements.map((e) => (e.slot === "chart" ? { ...e, y: 166, h: e.h - 36 } : e)), sub] };
 }
 
 export function fcrByMonth(a: Annual, theme: Theme): Slide {
-    return chartTableSlide({ title: "Yearly FCR record", chartType: "line", categories: MONTHS_SHORT, series: [{ name: "FCR", values: byMonth(a, (r) => round(r.fcr)) }], source: "fcrByMonth" }, theme);
+    return chartTableSlide({ title: "Yearly FCR record", chartType: "bar", categories: MONTHS_SHORT, series: [{ name: "FCR", values: byMonth(a, (r) => round(r.fcr)) }], source: "fcrByMonth" }, theme);
 }
 
 export function priceSummary(a: Annual, policies: { effectiveFrom: string | Date; baseSellPrice: string }[], year: number, theme: Theme): Slide {
@@ -90,11 +121,15 @@ export function annualPerformance(a: Annual, theme: Theme): Slide[] {
         if (!r.chicksIn && !r.chicksSold) continue;
         rows.push([names[r.monthNumber] ?? "", fmt(r.chicksIn), fmt(r.chicksSold), fmt(r.averageAge, 2), fmt(r.totalBirdWeight, 0), fmt(bagsToTons(r.feedConsumption), 2), fmt(r.survivalRate, 2), fmt(r.epi, 0), fmt(r.fcr, 2), fmt(r.averagePrice, 2)]);
     }
+    // no data yet: the months with empty cells to type into (the standard deck's table)
+    if (rows.length === 1) for (const n of names) rows.push([n, ...rows[0].slice(1).map(() => "")]);
     return tableSlides({ title: "Jan To Dec Broiler Performance", rows, headerRow: true, rowsPerSlide: 13, source: "annualPerformance" }, theme);
 }
 
 export function productionRecord(rows: { farmerName: string; doc: number; survivalRate: number; averageWeight: number; fcr: number; epi: number; age: number }[], theme: Theme): Slide[] {
-    const t = [["Farmer", "DOC", "Surv. %", "Avg Wt (kg)", "FCR", "EPI", "Age"], ...rows.map((r) => [r.farmerName, fmt(r.doc), Number.isFinite(r.survivalRate) ? `${fmt(r.survivalRate, 2)}%` : "", fmt(r.averageWeight, 2), fmt(r.fcr, 2), fmt(r.epi, 2), fmt(r.age, 2)])];
+    const head = ["Farmer", "DOC", "Surv. %", "Avg Wt (kg)", "FCR", "EPI", "Age"];
+    if (!rows.length) return tableSlides({ title: "This Month Production Record", rows: [head, ...blankRows(head, 3)], headerRow: true, rowsPerSlide: 13, source: "productionRecord" }, theme);
+    const t = [head, ...rows.map((r) => [r.farmerName, fmt(r.doc), Number.isFinite(r.survivalRate) ? `${fmt(r.survivalRate, 2)}%` : "", fmt(r.averageWeight, 2), fmt(r.fcr, 2), fmt(r.epi, 2), fmt(r.age, 2)])];
     return tableSlides({ title: "This Month Production Record", rows: t, headerRow: true, rowsPerSlide: 13, source: "productionRecord" }, theme);
 }
 
@@ -115,12 +150,14 @@ export function runningStock(active: Active, theme: Theme): Slide[] {
         const span = rows.length - start;
         if (last && span > 1) for (const col of [0, 3]) merges.push({ r: start, c: col, rowSpan: span, colSpan: 1 });
     });
+    if (rows.length === 1) rows.push(...blankRows(rows[0], 3));
     return tableSlides({ title: "Doc and Feed Stock and Running Doc Input In This Month", rows, headerRow: true, rowsPerSlide: 14, source: "runningStock", merges }, theme);
 }
 
 export type FarmerRow = { id: string; name: string; location?: string | null; activeCyclesCount: number; mainStock?: number | string | null; createdAt?: string | Date | null };
 type Farmers = { items: FarmerRow[] };
 const EMPTY_HEAD = ["SL", "Farm Name", "Capacity", "Location", "Last Cycle Ended", "Feed Left (Ton)", "Days Empty"];
+const cellNum = (v: string | undefined) => { const n = Number((v ?? "").replace(/,/g, "")); return v && Number.isFinite(n) ? n : null; };
 const tonsOfBags = (bags: unknown) => {
     const n = Number(bags);
     return bags == null || bags === "" || !Number.isFinite(n) ? null : (n * KG_PER_BAG) / 1000;
@@ -141,7 +178,10 @@ export function emptyFarmers(f: Farmers, theme: Theme, extras?: Pick<Presentatio
         const empty = f.items.filter((x) => x.activeCyclesCount === 0).sort((a, b) => a.name.localeCompare(b.name));
         body = empty.map((x, i) => [String(i + 1), x.name, "", realLocation(x.location) || "-", "", fmt(tonsOfBags(x.mainStock), 2), ""]);
     }
-    return tableSlides({ title: "Empty Farmer List", rows: [EMPTY_HEAD, ...body], headerRow: true, rowsPerSlide: 14, source: "emptyFarmers" }, theme);
+    // a Total row under the farms (capacity summed), as the standard deck; no farms: empty rows to type into
+    const cap = body.reduce((n, r) => n + (cellNum(r[2]) ?? 0), 0);
+    const rows = body.length ? [...body, ["", "Total:", cap ? String(cap) : "", "", "", "", ""]] : [...Array.from({ length: 3 }, () => EMPTY_HEAD.map(() => "")), ["", "Total:", "", "", "", "", ""]];
+    return tableSlides({ title: "Empty Farmer List", rows: [EMPTY_HEAD, ...rows], headerRow: true, rowsPerSlide: 14, source: "emptyFarmers" }, theme);
 }
 
 // Distinct locations grouped ignoring case/extra spaces; most farmers first (ties: first seen). The label is the
@@ -185,7 +225,7 @@ export const EQUIPMENT_HEAD = ["Farm Name", "Quantity", "Location", "Fan", "Spri
 export function farmList(f: Farmers, theme: Theme, extras?: Pick<PresentationExtras, "farmCapacity">): Slide[] {
     const cap = capacityMap(extras);
     const farms = f.items.filter((x) => x.activeCyclesCount > 0).sort((a, b) => a.name.localeCompare(b.name));
-    const rows = farms.length ? farms.map((x) => [x.name, fmt(cap.get(x.id) || null), (x.location ?? "").trim().replace(/\s+/g, " "), "", "", ""]) : [EQUIPMENT_HEAD.map(() => "")];
+    const rows = farms.length ? farms.map((x) => [x.name, fmt(cap.get(x.id) || null), (x.location ?? "").trim().replace(/\s+/g, " "), "", "", ""]) : blankRows(EQUIPMENT_HEAD, 3);
     return tableSlides({ title: "Total Farm List and Equipment", rows: [EQUIPMENT_HEAD, ...rows], headerRow: true, source: "farmList" }, theme);
 }
 
@@ -195,9 +235,10 @@ export function farmVisit(month: string, theme: Theme, extras?: Pick<Presentatio
         const r = extras?.visitsByMonth.find((x) => x.month === i + 1);
         return r && r.avgPerDay > 0 ? round(r.avgPerDay, 1) : null;
     });
-    const s = chartTableSlide({ title: "Month Wise Daily Avg. Farm Visit", chartType: "bar", categories: [...MONTHS_SHORT], series: [{ name: "Visits", values }], source: "farmVisit" }, theme);
-    s.elements.push({ id: newId(), kind: "text", text: `January To December - ${month.slice(0, 4)}`, x: 64, y: 98, w: 700, h: 30, rotation: 0, z: 3, style: { fontSize: 14, italic: true, color: theme.bodyColor, roles: { color: "bodyColor" } } });
-    return s;
+    // chart only, under the year line, as the standard deck (no table)
+    const s = chartTableSlide({ title: "Month Wise Daily Avg. Farm Visit", chartType: "bar", categories: [...MONTH_NAMES_FULL], series: [{ name: "Visits", values }], source: "farmVisit" }, theme);
+    const chartOnly = { ...s, elements: s.elements.filter((e) => e.slot !== "table").map((e) => (e.slot === "chart" ? { ...e, h: 560 } : e)) };
+    return withYearSubtitle(chartOnly, Number(month.slice(0, 4)), theme);
 }
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -281,26 +322,69 @@ export function regularCustomers(theme: Theme, extras?: Pick<PresentationExtras,
     return tableSlides({ title: "Regular Customers", rows: [REGULAR_CUSTOMER_HEAD, ...rows], headerRow: true, source: "regularCustomers" }, theme);
 }
 
-export function areaVolume(placements: { farmers: { farmerId: string; totalDoc: number }[] }, f: Farmers, p: { placed: number; target: number }, theme: Theme): Slide {
-    // Group "Bhaluka", " bhaluka ", "BHALUKA" together; show the spelling used most (ties: first seen).
-    const keyOf = (l: string) => l.trim().replace(/\s+/g, " ").toLowerCase();
-    const loc = new Map(f.items.map((x) => [x.id, realLocation(x.location)]));
-    const groups = new Map<string, { total: number; spellings: Map<string, number> }>();
-    for (const x of placements.farmers) {
-        const spelling = loc.get(x.farmerId) || "Unknown area";
-        const key = keyOf(spelling);
-        const g = groups.get(key) ?? { total: 0, spellings: new Map<string, number>() };
-        g.total += x.totalDoc;
-        g.spellings.set(spelling, (g.spellings.get(spelling) ?? 0) + 1);
-        groups.set(key, g);
+// Area Wise Volume This Month, as the standard deck: three cards (the month's target, DOC input, and the achievement
+// on a dark card), then one card per area with a coloured dot, the area and its DOC. Up to 5 areas in one row of tall
+// cards, up to 10 in two rows of shorter ones; more: the 9 largest and "Others" with the rest. No placements: five
+// empty area cards to type into. Numbers from month-figures.ts (the same as Monthly Target and Achievement).
+export const AREA_CARD_COLORS: ColorRole[] = ["chart2", "chart1", "chart4", "chart3", "mutedColor"];
+export const STAT_SLOT = "stat";
+export function areaVolume(placements: { farmers: { farmerId: string; totalDoc: number }[] }, f: Farmers, p: { placed: number; target: number; month?: string; areas?: AreaDoc[] }, theme: Theme): Slide {
+    const title = "Area Wise Volume This Month";
+    const monthName = p.month ? monthLabel(p.month).split(/[\s-]/)[0] : "";
+    const els: SlideElement[] = [...header(title, theme)];
+    const t = (s: string, r: { x: number; y: number; w: number; h: number }, style: TextElement["style"], slot: string): TextElement =>
+        ({ id: newId(), kind: "text", text: s, ...r, rotation: 0, z: 3, style, slot });
+    const kpis: [string, string, boolean][] = [
+        [`${monthName ? `${monthName} ` : ""}Actual Target:`, `${p.target ? `${p.target} ` : ""}Pcs`, false],
+        ["Doc Input :", `${p.placed ? `${p.placed} ` : ""}Pcs`, false],
+        ["Targets Achievement :", pct(p.placed, p.target) === "-" ? "" : pct(p.placed, p.target), true],
+    ];
+    kpis.forEach(([label, value, dark], i) => {
+        const x = 54 + i * 401, slot = `${STAT_SLOT}${i}`;
+        els.push(cardShape({ x, y: 144, w: 372, h: 186 }, theme, `${slot}:card`, dark ? "accent2" : "cardFill", 20));
+        els.push(t(label, { x: x + 34, y: 186, w: 320, h: 34 }, { fontSize: 14, bold: true, ...themed(theme, { color: dark ? "onAccent" : "mutedColor" }) }, `${slot}:label`));
+        els.push(t(value, { x: x + 34, y: 222, w: 320, h: 66 }, { fontSize: 36, bold: true, ...themed(theme, { color: dark ? "onAccent" : "titleColor" }) }, `${slot}:value`));
+    });
+    let areas: AreaDoc[] = p.areas ?? [];
+    if (!p.areas) {
+        const loc = new Map(f.items.map((x) => [x.id, realLocation(x.location)]));
+        const m = new Map<string, AreaDoc>();
+        for (const x of placements.farmers) {
+            const name = loc.get(x.farmerId) || "Unknown area";
+            const g = m.get(name.toLowerCase()) ?? { name, doc: 0 };
+            g.doc += x.totalDoc;
+            m.set(name.toLowerCase(), g);
+        }
+        areas = [...m.values()].sort((a, b) => b.doc - a.doc);
     }
-    const totals = new Map<string, number>();
-    for (const g of groups.values()) {
-        let best = "", n = 0;
-        for (const [sp, c] of g.spellings) if (c > n) { best = sp; n = c; }
-        totals.set(best, g.total);
+    if (areas.length > 10) areas = [...areas.slice(0, 9), { name: "Others", doc: areas.slice(9).reduce((n, a) => n + a.doc, 0) }];
+    const cards: { name: string; value: string }[] = areas.length ? areas.map((a) => ({ name: `${a.name}:`, value: `${a.doc} Pcs` })) : Array.from({ length: 5 }, () => ({ name: "Area:", value: "Pcs" }));
+    const twoRows = cards.length > 5;
+    const perRow = twoRows ? Math.ceil(cards.length / 2) : cards.length;
+    const gap = 24, w = (1173 - gap * (perRow - 1)) / perRow, h = twoRows ? 140 : 226;
+    cards.forEach((c, i) => {
+        const row = Math.floor(i / perRow), col = i % perRow;
+        const x = Math.round(54 + col * (w + gap)), y = 362 + row * (h + 18), slot = `${STAT_SLOT}${i + 3}`;
+        const color = AREA_CARD_COLORS[i % AREA_CARD_COLORS.length];
+        const d = twoRows ? 26 : 38;
+        els.push(cardShape({ x, y, w: Math.round(w), h }, theme, `${slot}:card`, "cardFill", 20));
+        els.push({ id: newId(), kind: "shape", shape: "ellipse", x: Math.round(x + w / 2 - d / 2), y: y + (twoRows ? 14 : 28), w: d, h: d, rotation: 0, z: 2, style: themed(theme, { fill: color }), slot: `${slot}:dot` });
+        els.push(t(c.name, { x: x + 8, y: y + (twoRows ? 46 : 100), w: Math.round(w) - 16, h: 32 }, { fontSize: twoRows ? 15 : 17, bold: true, align: "center", ...themed(theme, { color: "bodyColor" }) }, `${slot}:label`));
+        els.push(t(c.value, { x: x + 8, y: y + (twoRows ? 80 : 140), w: Math.round(w) - 16, h: twoRows ? 44 : 52 }, { fontSize: twoRows ? 22 : 26, bold: true, align: "center", ...themed(theme, { color }) }, `${slot}:value`));
+    });
+    return { id: newId(), type: "custom", layoutId: "areaVolume", title, source: "areaVolume", transition: "fade", elements: els };
+}
+
+// "Label" / "value" pairs of a card slide (Area Wise Volume): [label without its colon, value], in card order.
+export function statRows(s: Slide): string[][] {
+    const by = new Map<number, { label?: string; value?: string }>();
+    for (const e of s.elements) {
+        const m = e.kind === "text" ? new RegExp(`^${STAT_SLOT}(\\d+):(label|value)$`).exec(e.slot ?? "") : null;
+        if (!m || e.kind !== "text") continue;
+        const k = Number(m[1]);
+        const r = by.get(k) ?? {};
+        r[m[2] as "label" | "value"] = e.text.trim();
+        by.set(k, r);
     }
-    const lines = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([a, v]) => `${a}: ${v} Pcs`);
-    const body = [`Actual Target: ${p.target || "-"} Pcs`, `Doc Input : ${p.placed} Pcs`, `Targets Achievement : ${pct(p.placed, p.target)}`, "", ...lines].join("\n");
-    return textSlide({ title: "Area Wise Volume This Month", body, source: "areaVolume" }, theme);
+    return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => [(r.label ?? "").replace(/\s*:\s*$/, "").trim(), r.value ?? ""]).filter((r) => r[0] || r[1]);
 }

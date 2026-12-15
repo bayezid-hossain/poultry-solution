@@ -13,7 +13,7 @@ const theme = getTheme("newhope");
 const tableOf = (s: Slide) => s.elements.find((e): e is TableElement => e.kind === "table")!;
 const chartOf = (s: Slide) => s.elements.find((e): e is ChartElement => e.kind === "chart")!;
 const textsOf = (s: Slide) => s.elements.filter((e): e is TextElement => e.kind === "text").map((e) => e.text);
-const inside = (s: Slide) => s.elements.every((e) => e.x >= 0 && e.y >= 0 && e.x + e.w <= SLIDE_W + 0.5 && e.y + e.h <= SLIDE_H + 0.5);
+const inside = (s: Slide) => s.elements.every((e) => e.slot === "ring" || e.x >= 0 && e.y >= 0 && e.x + e.w <= SLIDE_W + 0.5 && e.y + e.h <= SLIDE_H + 0.5);
 const months12 = <T>(f: (m: number) => T) => Array.from({ length: 12 }, (_, i) => f(i + 1));
 
 // ---------------------------------------------------------------- extras normalising
@@ -92,7 +92,7 @@ const extras: PresentationExtras = {
     assert.equal(fv.source, "farmVisit");
     assert.equal(chartOf(fv).series[0].values[0], 2.7);
     assert.equal(chartOf(fv).series[0].values[11], null);
-    assert.ok(textsOf(fv).includes("January To December - 2026"));
+    assert.ok(textsOf(fv).includes("January To December-2026"));
 
     // problems by month
     const pb = G.problemsByMonth("2026-11", theme, extras);
@@ -324,13 +324,13 @@ const overlap = (a: SlideElement, b: SlideElement) => a.x < b.x + b.w - 0.5 && b
     assert.deepEqual(chartOf(tva).series[0].values, [40000, 30000], "carried target");
     assert.ok(textsOf(tva).some((t) => t.includes("75%")));
     const doc = chartOf(d.slides.find((s) => s.source === "docByMonth")!);
-    assert.deepEqual(doc.series[1].values, [null, null, 40000, 40000, 40000, 40000, 40000, 40000, 40000, 40000, 40000, 40000]);
+    assert.deepEqual(doc.series[1].values, [null, null, 40000, 40000, 40000, 40000, 40000, 40000, 40000, 40000, 40000, null], "no target after the deck month");
     const docTable = tableOf(d.slides.find((s) => s.source === "docByMonth")!);
     assert.ok(docTable.rows.some((r) => r[0] === "Target" && r[11] === "40000"), "linked table row follows");
-    assert.ok(textsOf(d.slides.find((s) => s.source === "areaVolume")!).some((t) => t.includes("Actual Target: 40000 Pcs")));
+    assert.ok(textsOf(d.slides.find((s) => s.source === "areaVolume")!).some((t) => /^40,?000 Pcs$/.test(t)), "area volume: target card");
     // a target typed for a month overrides from then on, also on carry over and refresh
     const typed = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: auto0, targets: { "2026-10": 35000 } });
-    assert.deepEqual(chartOf(typed.slides.find((s) => s.source === "docByMonth")!).series[1].values.slice(8), [40000, 35000, 35000, 35000]);
+    assert.deepEqual(chartOf(typed.slides.find((s) => s.source === "docByMonth")!).series[1].values.slice(8), [40000, 35000, 35000, null]);
     const dec = carryOver(typed, { month: "2026-12", auto: { ...auto0, targetHistory: undefined }, targets: {} });
     assert.deepEqual(chartOf(dec.slides.find((s) => s.source === "targetVsAchievement")!).series[0].values[0], 35000, "carried into the next month");
     const jan = carryOver(dec, { month: "2027-01", auto: auto0, targets: {} });

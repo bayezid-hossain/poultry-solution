@@ -230,7 +230,7 @@ export function kpiStrip(slide: Slide, theme: Theme): Slide | null {
     if (!kpis.length) return null;
 
     // header band: title, logo, a subtitle line just under the title
-    const inHeader = (e: SlideElement) => e.y < 120 && bottom(e) <= 140;
+    const inHeader = (e: SlideElement) => (e.y < 120 && bottom(e) <= 140) || (e.slot === "subtitle" && e.y < 150);
     const header = slide.elements.filter((e) => isLogo(e) || inHeader(e));
     const content = slide.elements.filter((e) => !header.includes(e));
     if (!content.length || content.some((e) => isFixed(e) || e.rotation)) return null;

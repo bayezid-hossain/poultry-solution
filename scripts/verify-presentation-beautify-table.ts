@@ -322,13 +322,17 @@ for (const [s, l] of [[feed, "feed"], [fcr, "fcr"], [doc, "doc"], [perf, "perf"]
     assert.deepEqual([b.x, b.y, b.w, b.h], [a.x, a.y, a.w, a.h]);
     assert.ok(chartOf(out)!.y > chartOf(feed)!.y && chartOf(out)!.h < chartOf(feed)!.h);
 }
-// a subtitle under the title (farm visit) pushes the strip below it
+// a subtitle under the title (feed sale with its year line) pushes the strip below it
 {
-    const fv = G.farmVisit("2026-05", theme, { visitsByMonth: [1, 2, 3, 4, 5].map((m) => ({ month: m, visits: 40 + m, visitDays: 20, avgPerDay: 2 + m / 10 })) });
-    const out = kpiStrip(fv, theme)!;
-    const sub = fv.elements.find((e) => e.kind === "text" && e.text.startsWith("January To"))!;
+    const fy = G.feedByMonth(annual, theme, feedExtras, 2026);
+    const out = kpiStrip(fy, theme)!;
+    const sub = fy.elements.find((e) => e.kind === "text" && e.text.startsWith("January To"))!;
+    assert.ok(sub, "year subtitle");
     for (const c of out.elements.filter((e) => e.slot === `${KPI_SLOT}:card`)) assert.ok(c.y >= sub.y + sub.h);
-    checkKpiSlide(fv, out, "farmVisit");
+    checkKpiSlide(fy, out, "feed with subtitle");
+    // farm visit is chart only (standard deck): no table to read cards from
+    const fv = G.farmVisit("2026-05", theme, { visitsByMonth: [1, 2, 3, 4, 5].map((m) => ({ month: m, visits: 40 + m, visitDays: 20, avgPerDay: 2 + m / 10 })) });
+    assert.equal(kpiStrip(fv, theme), null, "farm visit: no strip");
 }
 // not duplicated: the target slide's KPI, and a slide that already has the cards
 assert.equal(kpiStrip(target, theme), null, "Target Achieved KPI: no strip");

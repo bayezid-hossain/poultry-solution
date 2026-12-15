@@ -34,7 +34,7 @@ const feedSlide = G.feedByMonth({ monthlyData: annual.monthlyData.map((r, m) => 
 // a dense chart: 24 fortnights of mortality, labels must thin out
 const dense = chartTableSlide({ title: "Fortnightly Mortality (%)", chartType: "bar", categories: Array.from({ length: 24 }, (_, i) => `W${i * 2 + 1}`), series: [{ name: "Mortality %", values: Array.from({ length: 24 }, (_, i) => Math.round((3.2 + Math.sin(i / 2) * 1.4 + (i === 17 ? -1.6 : 0)) * 100) / 100) }] }, theme);
 
-assert.equal(chartOf(fcrSlide).chartType, "line");
+assert.equal(chartOf(fcrSlide).chartType, "bar", "FCR is a bar chart, as in the standard deck");
 assert.equal(chartOf(docSlide).chartType, "barTarget");
 assert.equal(chartOf(priceSlide).series.length, 2);
 

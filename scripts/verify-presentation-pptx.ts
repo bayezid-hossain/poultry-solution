@@ -6,7 +6,7 @@ import type { PresentationExtras } from "../lib/presentation/extras";
 import { infographicSlide } from "../lib/presentation/infographic-layouts";
 import { tableSlides, textSlide } from "../lib/presentation/layouts";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
-import { buildDeck } from "../lib/presentation/templates";
+import { buildDeck, WORK_PLAN_TITLE } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
 import { SAMPLE_INFOGRAPHICS } from "./infographic-samples";
 
@@ -54,7 +54,7 @@ const deck = buildDeck({
     mv.elements.push({ id: "c-nocat", kind: "chart", chartType: "line", categories: [], series: [{ name: "X", values: [] }], showValues: false, x: 700, y: 470, w: 400, h: 200, rotation: 0, z: 5, style: {} });
 
     // per-word formatting: one bold word and one red underlined word in the work plan
-    const wp = deck.slides.find((s) => s.title === "Work Plan")!;
+    const wp = deck.slides.find((s) => s.title === WORK_PLAN_TITLE)!;
     const body = wp.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Search"))!;
     assert.ok(body.kind === "text");
     if (body.kind === "text") {

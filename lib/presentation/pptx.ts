@@ -82,7 +82,7 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: SlideElement, t
             slide.addShape(type, {
                 ...box, rotate, objectName,
                 fill: fillOf(el.style.fill) ?? { color: "FFFFFF", transparency: 100 },
-                line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1 } : { type: "none" },
+                line: el.style.borderColor ? { color: hex(el.style.borderColor)!, width: 1, transparency: fillOf(el.style.borderColor)?.transparency } : { type: "none" },
                 rectRadius: el.shape === "roundRect" && el.style.radius ? inch(el.style.radius) : undefined,
             });
             return;
@@ -220,15 +220,18 @@ function addSlide(pptx: PptxGenJS, s: Slide, theme: Theme, images: Record<string
 
 /**
  * Deck -> .pptx as base64. `images` maps image element ids to data URLs with crop and flip already applied.
- * The logo (LOGO_URI) comes from `opts.logoDataUrl`.
+ * The logo (LOGO_URI) comes from `opts.logoDataUrl`, the standard deck's pictures (std-assets.ts "asset:" uris) from
+ * `opts.assets` (uri -> data URL).
  */
-export async function buildPptxBase64(deck: Deck, images: Record<string, string>, opts: { logoDataUrl?: string } = {}): Promise<string> {
+export async function buildPptxBase64(deck: Deck, photos: Record<string, string>, opts: { logoDataUrl?: string; assets?: Record<string, string> } = {}): Promise<string> {
     const pptx = new PptxGenJS();
     pptx.layout = "LAYOUT_WIDE"; // 13.333 x 7.5 in
     pptx.title = deck.title;
     pptx.author = deck.officerName;
     const theme = getTheme(deck.themeId);
     const slides = deck.slides.filter((s) => !s.hidden);
+    const images = { ...photos };
+    for (const s of slides) for (const el of s.elements) if (el.kind === "image" && opts.assets?.[el.uri] && !images[el.id]) images[el.id] = opts.assets[el.uri];
     for (const s of slides) addSlide(pptx, s, theme, images, opts.logoDataUrl);
     const b64 = (await pptx.write({ outputType: "base64", compression: true })) as string;
     return injectAnimations(await injectChartStyles(b64, slides, theme), slides);

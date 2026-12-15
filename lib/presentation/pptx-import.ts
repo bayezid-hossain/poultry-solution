@@ -841,18 +841,23 @@ class Converter {
 }
 const MIN_LINE = 4;
 
-// Title of an imported slide: the title placeholder's text, else the biggest text in the top half (topmost on ties).
+// Title of an imported slide: the title placeholder's text, else the biggest heading-size text in the header band
+// (a big number on a card lower down is not the title), else the biggest text in the top half (topmost on ties).
 function slideTitle(els: SlideElement[], titleTexts: string[]): string {
     const clean = (t: string) => t.replace(/\s+/g, " ").trim();
     const ph = titleTexts.map(clean).filter(Boolean).join(" ");
     if (ph) return ph;
+    return biggestText(els, (e) => e.y < 100 && (e.style.fontSize ?? 18) >= 20) ?? biggestText(els, (e) => e.y <= SLIDE_H / 2) ?? "";
+}
+function biggestText(els: SlideElement[], where: (e: TextElement) => boolean): string | undefined {
+    const clean = (t: string) => t.replace(/\s+/g, " ").trim();
     let best: TextElement | undefined;
     for (const e of els) {
-        if (e.kind !== "text" || !e.text.trim() || e.locked || e.y > SLIDE_H / 2) continue;
+        if (e.kind !== "text" || !e.text.trim() || e.locked || !where(e)) continue;
         const sz = e.style.fontSize ?? 18;
         if (!best || sz > (best.style.fontSize ?? 18) + 0.5 || (Math.abs(sz - (best.style.fontSize ?? 18)) <= 0.5 && e.y < best.y)) best = e;
     }
-    return best ? clean(best.text) : "";
+    return best ? clean(best.text) : undefined;
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));

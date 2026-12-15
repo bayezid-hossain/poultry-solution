@@ -2,7 +2,9 @@ import { AnimatedReveal, type RevealState } from "@/components/presentation/Anim
 import { ChartView } from "@/components/presentation/ChartView";
 import { ICON_PATHS } from "@/lib/presentation/infographic-icons";
 import { isIconName } from "@/lib/presentation/infographic-layouts";
+import { STD_ASSET_MODULES } from "@/lib/presentation/asset-modules";
 import { LOGO_URI } from "@/lib/presentation/layouts";
+import type { StdAsset } from "@/lib/presentation/std-assets";
 import { SLIDE_H, SLIDE_W, slideBackground, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "@/lib/presentation/model";
 import { mergesOf, visibleCells } from "@/lib/presentation/table-merge";
 import { tableLook } from "@/lib/presentation/table-look";
@@ -151,7 +153,7 @@ const ElementBody = memo(function ElementBody({ el, theme, scale, thumbnail }: {
             const sameRatio = el.naturalW > 0 && el.naturalH > 0 && Math.abs((fullW / fullH) / (el.naturalW / el.naturalH) - 1) < 0.02;
             return (
                 <View style={{ flex: 1, overflow: "hidden", transform: [{ scaleX: el.flipH ? -1 : 1 }, { scaleY: el.flipV ? -1 : 1 }] }}>
-                    <Image source={el.uri === LOGO_URI ? LOGO : { uri: el.uri }} contentFit={thumbnail && sameRatio ? "cover" : "fill"}
+                    <Image source={el.uri === LOGO_URI ? LOGO : STD_ASSET_MODULES[el.uri as StdAsset] ?? { uri: el.uri }} contentFit={thumbnail && sameRatio ? "cover" : "fill"}
                         recyclingKey={el.id} cachePolicy={thumbnail ? "memory-disk" : undefined}
                         style={{ position: "absolute", width: fullW, height: fullH, left: -el.crop.l * fullW, top: -el.crop.t * fullH }} />
                 </View>

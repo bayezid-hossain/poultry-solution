@@ -7,11 +7,11 @@ import type { PresentationExtras } from "../lib/presentation/extras";
 import * as G from "../lib/presentation/generators";
 import { applyImportChoices } from "../lib/presentation/import-apply";
 import { infographicSlide } from "../lib/presentation/infographic-layouts";
-import { sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
+import { listItems, sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
 import { isTextLike, layoutVariants } from "../lib/presentation/layout-variants";
 import { indexAfterDelete, newDeck, removeSlide, type ChartElement, type Deck, type ShapeElement, type Slide, type TableElement, type TextElement } from "../lib/presentation/model";
 import { guessMonthWithoutYear, monthOfWord, relabelMonth } from "../lib/presentation/month-label";
-import { buildDeck, carryOver, EMPTY_AUTO, keepTypedCells, type AutoData } from "../lib/presentation/templates";
+import { buildDeck, carryOver, EMPTY_AUTO, keepTypedCells, WORK_PLAN_TITLE, type AutoData } from "../lib/presentation/templates";
 import { blend, contrastRatio, dominantColor, EDITOR_DARK, editorBackground, getTheme } from "../lib/presentation/themes";
 import { SAMPLE_INFOGRAPHICS } from "./infographic-samples";
 
@@ -35,10 +35,11 @@ const farmers = { items: [
     const ef = (name: string, daysEmpty: number | null, lastCycleEnd: string | null) => ({ farmerId: name, name, location: "Bhaluka", capacity: 1000, lastCycleEnd, feedLeftTons: 0.5, daysEmpty });
     const ex = extras({ emptyFarmers: [ef("TEN", 10, "2026-12-04"), ef("SIXTY", 60, "2026-10-15"), ef("SIXTY-ONE", 61, "2026-10-14"), ef("OLD", 200, "2026-05-28"), ef("NEW NEVER RAN", 5, null), ef("OLD NEVER RAN", 400, null), ef("UNKNOWN", null, null)] });
     const t = tableOf(G.emptyFarmers(farmers, theme, ex)[0]);
-    assert.deepEqual(t.rows.slice(1).map((r) => r[1]), ["SIXTY", "TEN", "NEW NEVER RAN"], "only farms empty <= 60 days (a farm that never ran: registered <= 60 days ago), longest first");
-    assert.deepEqual(t.rows.slice(1).map((r) => r[0]), ["1", "2", "3"], "numbered after the cut");
+    assert.deepEqual(t.rows.slice(1, -1).map((r) => r[1]), ["SIXTY", "TEN", "NEW NEVER RAN"], "only farms empty <= 60 days (a farm that never ran: registered <= 60 days ago), longest first");
+    assert.deepEqual(t.rows.slice(1, -1).map((r) => r[0]), ["1", "2", "3"], "numbered after the cut");
+    assert.deepEqual(t.rows[t.rows.length - 1].slice(0, 3), ["", "Total:", "3000"], "Total row, as on the standard slide");
     // older servers (no extras): every farm without a running cycle, as before
-    assert.deepEqual(tableOf(G.emptyFarmers(farmers, theme)[0]).rows.slice(1).map((r) => r[1]), ["ARIFUR RAHMAN", "BABUL"]);
+    assert.deepEqual(tableOf(G.emptyFarmers(farmers, theme)[0]).rows.slice(1, -1).map((r) => r[1]), ["ARIFUR RAHMAN", "BABUL"]);
 }
 
 // ---------------------------------------------------------------- 2. total farm list: active cycles only
@@ -108,7 +109,7 @@ const farmers = { items: [
     assert.deepEqual(chartTableRows({ categories: ["A"], series: [{ name: "S", values: [1] }] }), [["", "A"], ["S", "1"]], "other charts: no total");
     // AI facts: months only
     const deck = buildDeck({ month: "2026-11", officerName: "T", department: "D", themeId: "newhope", targets: {}, auto: { ...EMPTY_AUTO, extras: ex } as AutoData });
-    assert.deepEqual(draftFacts(deck).feedTonByMonth, { Jan: 100, Feb: 69.7, Mar: 0.15 });
+    assert.deepEqual(draftFacts(deck).feedTonByMonth, { January: 100, February: 69.7, March: 0.15 });
 }
 
 // ---------------------------------------------------------------- 5. addition farm list: by registration date
@@ -229,10 +230,10 @@ const farmers = { items: [
     const d = buildDeck({ month: "2026-11", officerName: "T", department: "D", themeId: "newhope", targets: {}, auto: EMPTY_AUTO });
     const setTitle = (s: Slide, t: string): Slide => ({ ...s, title: t, elements: s.elements.map((e) => (e.kind === "text" && e.slot === "title" ? { ...e, text: t } : e)) });
     const edited: Deck = { ...d, slides: d.slides.map((s) => {
-        if (s.title === "Doc Placement November - 2026") return setTitle(s, "Doc Placement November");
-        if (s.title === "Targets November - 2026") return setTitle(s, "Targets November, 2026");
+        if ((s.title ?? "").startsWith("Doc Placement")) return setTitle(s, "Doc Placement November");
+        if ((s.title ?? "").startsWith("Targets")) return setTitle(s, "Targets November, 2026");
         if (s.type === "title") return { ...s, elements: s.elements.map((e) => (e.kind === "text" && e.slot === "subtitle" ? { ...e, text: "Nov, 2026" } : e)) };
-        if (s.title === "Work Plan") return { ...s, elements: s.elements.map((e) => (e.kind === "text" && e.slot === "body" ? { ...e, text: `${e.text}\n8. Finish November work before 30 November.` } : e)) };
+        if (s.title === WORK_PLAN_TITLE) { const last = listItems(s).at(-1)!; return { ...s, elements: s.elements.map((e) => (e.id === last.id && e.kind === "text" ? { ...e, text: `${e.text} Finish November work before 30 November.`, runs: undefined } : e)) }; }
         return s;
     }) };
     const tbl = tableSlides({ title: "My notes", rows: [["Month", "Note"], ["November", "keep"]], headerRow: true }, theme)[0];
@@ -244,8 +245,8 @@ const farmers = { items: [
     const sub = next.slides[0].elements.find((e): e is TextElement => e.kind === "text" && e.slot === "subtitle")!;
     assert.equal(sub.text, "Dec, 2026", "title slide month line");
     assert.equal(next.slides[0].elements.find((e): e is TextElement => e.kind === "text" && e.slot === "presenter")!.text, "T");
-    const wp = next.slides.find((s) => s.title === "Work Plan")!.elements.find((e): e is TextElement => e.kind === "text" && e.slot === "body")!;
-    assert.ok(wp.text.endsWith("8. Finish December work before 30 December."), "month words inside text boxes");
+    const wp = listItems(next.slides.find((s) => s.title === WORK_PLAN_TITLE)!).at(-1)!;
+    assert.ok(wp.text.endsWith("Finish December work before 30 December."), "month words inside text boxes");
     assert.deepEqual(tableOf(next.slides.find((s) => s.title === "My notes")!).rows[1], ["November", "keep"], "table cells never change");
     assert.ok(next.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2026"));
     // December -> January: the year moves everywhere

@@ -2,7 +2,8 @@ import { Asset } from "expo-asset";
 import * as FileSystem from "expo-file-system/legacy";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Sharing from "expo-sharing";
-import { LOGO_URI } from "./layouts";
+import { STD_ASSET_MODULES } from "./asset-modules";
+import { isBundledImage, STD_ASSET_FILE, type StdAsset } from "./std-assets";
 import type { Deck, ImageElement } from "./model";
 import { buildPptxBase64 } from "./pptx";
 
@@ -51,16 +52,28 @@ async function bakeImage(el: ImageElement): Promise<string> {
     }
 }
 
-async function logoDataUrl(): Promise<string | undefined> {
+async function moduleDataUrl(mod: number, mime: string): Promise<string | undefined> {
     try {
-        const logo = Asset.fromModule(require("@/assets/presentation/new-hope-logo.png"));
-        await logo.downloadAsync();
-        const uri = logo.localUri ?? logo.uri;
-        return `data:image/png;base64,${await readBase64(uri)}`;
+        const a = Asset.fromModule(mod);
+        await a.downloadAsync();
+        return `data:${mime};base64,${await readBase64(a.localUri ?? a.uri)}`;
     } catch (e) {
-        console.warn("Could not load the logo for export", e);
+        console.warn("Could not load a bundled picture for export", e);
         return undefined;
     }
+}
+const logoDataUrl = () => moduleDataUrl(require("@/assets/presentation/new-hope-logo.png"), "image/png");
+
+// The standard deck's pictures the deck uses (std-assets.ts), as data URLs by uri.
+async function stdAssetDataUrls(deck: Deck): Promise<Record<string, string>> {
+    const used = new Set<string>();
+    for (const s of deck.slides) if (!s.hidden) for (const el of s.elements) if (el.kind === "image" && el.uri in STD_ASSET_MODULES) used.add(el.uri);
+    const out: Record<string, string> = {};
+    for (const uri of used) {
+        const data = await moduleDataUrl(STD_ASSET_MODULES[uri as StdAsset], STD_ASSET_FILE[uri as StdAsset].endsWith(".png") ? "image/png" : "image/jpeg");
+        if (data) out[uri] = data;
+    }
+    return out;
 }
 
 // Keeps letters of any script (Bangla titles stay readable); drops only characters file systems reject.
@@ -92,7 +105,7 @@ export async function exportDeck(deck: Deck, onProgress?: (msg: string) => void)
     const photos: ImageElement[] = [];
     for (const s of deck.slides) {
         if (s.hidden) continue;
-        for (const el of s.elements) if (el.kind === "image" && el.uri !== LOGO_URI) photos.push(el);
+        for (const el of s.elements) if (el.kind === "image" && !isBundledImage(el.uri)) photos.push(el);
     }
 
     const images: Record<string, string> = {};
@@ -112,7 +125,7 @@ export async function exportDeck(deck: Deck, onProgress?: (msg: string) => void)
     if (skipped) onProgress?.(`${skipped} photo${skipped === 1 ? "" : "s"} could not be added and will be left out`);
 
     onProgress?.("Building PowerPoint file");
-    let b64: string | null = await buildPptxBase64(deck, images, { logoDataUrl: await logoDataUrl() });
+    let b64: string | null = await buildPptxBase64(deck, images, { logoDataUrl: await logoDataUrl(), assets: await stdAssetDataUrls(deck) });
     for (const k of Object.keys(images)) delete images[k];
 
     const uri = `${FileSystem.cacheDirectory}${safeFileName(deck.title)}.pptx`;

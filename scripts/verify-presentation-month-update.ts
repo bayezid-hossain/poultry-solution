@@ -35,7 +35,7 @@ function data(upTo: number, k: number, extra: { production?: number } = {}): Aut
         active: { items: [{ farmerId: "a", farmerName: `RUN${k}`, doc: 1000 * k, age: 10, farmerMainStock: 5 }] },
         farmers: { items: [] },
         policies: [{ effectiveFrom: "2026-01-01", baseSellPrice: String(140 + k) }],
-        placedThisMonth: 1000 * k,
+        placedThisMonth: 1000 * upTo * k,   // the deck month's DOC in, as in the annual report
         extras,
         ...(extra.production ? { production: Array.from({ length: extra.production }, (_, i) => ({ farmerName: `X${i}`, doc: 1, survivalRate: 95, averageWeight: 2, fcr: 1.5, epi: 300, age: 30 })) } : {}),
     };
@@ -96,7 +96,7 @@ const deck = deckFor("2026-10", A, targets);
     // snapshot slides: replaced whole
     assert.equal(tableOf(one(m, "runningStock")).rows[1][0], "RUN2");
     assert.equal(tableOf(one(m, "productionRecord")).rows.length, 7);
-    assert.ok(one(m, "targetVsAchievement").elements.some((e) => e.kind === "text" && e.text === "Target Achieved: 22%"));
+    assert.ok(one(m, "targetVsAchievement").elements.some((e) => e.kind === "text" && e.slot === "kpi" && e.text === "222%"));
     // differences: Jan..Sep (Oct is the deck month; our price for Nov/Dec too)
     assert.deepEqual(plan.differs.map((d) => d.month), [...m12((i) => `2026-${String(i).padStart(2, "0")}`)].filter((x) => x !== "2026-10"));
     // Jan: feed, doc actual, fcr, our price, avg price, visits, 8 annual-performance cells (survival % is the same), problems
@@ -108,7 +108,7 @@ const deck = deckFor("2026-10", A, targets);
     const fresh = deckFor("2026-10", B, targets);
     for (const src of ["feedByMonth", "docByMonth", "fcrByMonth", "priceSummary", "farmVisit"]) {
         assert.deepEqual(chartOf(one(plan.all, src)).series, chartOf(one(fresh, src)).series, src);
-        assert.deepEqual(tableOf(one(plan.all, src)).rows, tableOf(one(fresh, src)).rows, src);
+        if (src !== "farmVisit") assert.deepEqual(tableOf(one(plan.all, src)).rows, tableOf(one(fresh, src)).rows, src);   // farm visit: chart only
     }
     assert.deepEqual(tableOf(one(plan.all, "annualPerformance")).rows, tableOf(one(fresh, "annualPerformance")).rows);
     assert.equal(bodyOf(one(plan.all, "problemsByMonth")).text, bodyOf(one(fresh, "problemsByMonth")).text);
@@ -151,11 +151,11 @@ const deck = deckFor("2026-10", A, targets);
 {
     const changed = { ...deck, slides: deck.slides.map((s) => (s.source === "feedByMonth" ? { ...s, elements: s.elements.filter((e) => e.kind !== "chart").map((e) => (e.kind === "table" ? { ...e, linkedChartId: undefined, rows: [["", "Q1", "Q2"], ["Ton", "1", "2"]] } : e)) } : s)) };
     const p = refreshPlan(changed, "feedByMonth", B)!;
-    assert.deepEqual(p.restructured, ["Monthly Feed Sale (Ton)"]);
+    assert.deepEqual(p.restructured, ["Monthly Feed Sale/Ton"]);
     assert.ok(planChanged(p));
     assert.deepEqual(series(p.month, "feedByMonth"), series(p.all, "feedByMonth"), "fallback: full replace");
     const plan = carryOverPlan(changed, { month: "2026-10", auto: B, targets: {} });
-    assert.deepEqual(plan.restructured, ["Monthly Feed Sale (Ton)"]);
+    assert.deepEqual(plan.restructured, ["Monthly Feed Sale/Ton"]);
     // a renamed series is a change too
     const renamed = { ...deck, slides: deck.slides.map((s) => (s.source === "priceSummary" ? { ...s, elements: s.elements.map((e) => (e.kind === "chart" ? { ...e, series: e.series.map((x, i) => ({ ...x, name: i ? "Market" : x.name })) } : e)) } : s)) };
     assert.equal(refreshPlan(renamed, "priceSummary", B)!.restructured.length, 1);
@@ -192,9 +192,9 @@ const deck = deckFor("2026-10", A, targets);
     assert.equal(ap[11][1], "33000");
     assert.equal(ap[10][1], "10000");
     assert.equal(tableOf(one(nov, "runningStock")).rows[1][0], "RUN3", "snapshot replaced");
-    // a target typed for November fills it and the months after (targets carry forward)
+    // a target typed for November fills it; months after the deck month stay blank (as on the standard chart)
     const novT = carryOver(deck, { month: "2026-11", auto: C, targets: { "2026-11": 7000 } });
-    assert.deepEqual(series(novT, "docByMonth", 1).slice(9), [9000, 7000, 7000]);
+    assert.deepEqual(series(novT, "docByMonth", 1).slice(9), [9000, 7000, null]);
     // a new year starts from the data
     const dec = deckFor("2026-12", data(12, 1));
     const jan = carryOver(dec, { month: "2027-01", auto: data(0, 2), targets: {} });

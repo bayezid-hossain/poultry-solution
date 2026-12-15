@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
-import { buildDeck, carryOver, departmentLine, farmerAreas, type AutoData } from "../lib/presentation/templates";
-import { photosSlide, sectionSlide } from "../lib/presentation/layouts";
+import { buildDeck, carryOver, departmentLine, farmerAreas, WORK_PLAN_TITLE, type AutoData } from "../lib/presentation/templates";
+import { listItems, photosSlide, sectionSlide } from "../lib/presentation/layouts";
 import { seasonContent } from "../lib/presentation/season-content";
 import { getTheme } from "../lib/presentation/themes";
 
@@ -31,7 +31,7 @@ assert.equal(fullPerf.kind === "table" && fullPerf.rows[12][0], "December");
 
 const tva = G.targetVsAchievement({ placed: 49540, target: 40000 }, theme);
 assert.ok(tva.elements.some((e) => e.kind === "text" && e.text.includes("124%")));
-assert.ok(G.targetVsAchievement({ placed: 100, target: 0 }, theme).elements.some((e) => e.kind === "text" && e.text.includes("-")), "no target shows a dash, not Infinity");
+{ const nt = G.targetVsAchievement({ placed: 100, target: 0 }, theme); assert.ok(nt.elements.every((e) => e.kind !== "text" || !/Infinity|NaN/.test(e.text)), "no target: no Infinity"); assert.equal(nt.elements.find((e) => e.kind === "text" && e.slot === "kpi")?.kind === "text" && (nt.elements.find((e) => e.slot === "kpi") as { text: string }).text, "", "no target: the circle is blank"); }
 
 const feed = G.feedByMonth(annual, theme);
 const feedChart = feed.elements.find((e) => e.kind === "chart")!;
@@ -43,7 +43,7 @@ assert.equal(perfTable.kind === "table" && perfTable.rows[1][0], "January");
 assert.equal(perfTable.kind === "table" && perfTable.rows[1][5], "100.00", "feed tons with two decimals (bags x 50 / 1000)");
 
 const fcr = G.fcrByMonth(annual, theme);
-assert.ok(fcr.elements.some((e) => e.kind === "chart" && e.chartType === "line"));
+assert.ok(fcr.elements.some((e) => e.kind === "chart" && e.chartType === "bar"));
 
 const price = G.priceSummary(annual, [{ effectiveFrom: "2026-01-01T00:00:00Z", baseSellPrice: "151" }], 2026, theme);
 const priceChart = price.elements.find((e) => e.kind === "chart")!;
@@ -80,17 +80,17 @@ const farmers = { items: [
 ] };
 const empty = G.emptyFarmers(farmers, theme);
 const emptyTable = empty[0].elements.find((e) => e.kind === "table")!;
-assert.equal(emptyTable.kind === "table" && emptyTable.rows.length, 3, "header + 2 empty farmers");
+assert.equal(emptyTable.kind === "table" && emptyTable.rows.length, 4, "header + 2 empty farmers + Total");
 // no extra report data (older server): the new columns, feed left from main stock (3 bags = 0.15 t)
 assert.deepEqual(emptyTable.kind === "table" && emptyTable.rows[0], ["SL", "Farm Name", "Capacity", "Location", "Last Cycle Ended", "Feed Left (Ton)", "Days Empty"]);
 assert.deepEqual(emptyTable.kind === "table" && emptyTable.rows[2], ["2", "ROFYQUL", "", "-", "", "0.15", ""]);
 
 const placements = { summary: { totalDoc: 3500 }, farmers: [{ farmerId: "a", farmerName: "MAIMUNA POULTRY", totalDoc: 2000 }, { farmerId: "b", farmerName: "ARIFUR RAHMAN", totalDoc: 1000 }, { farmerId: "c", farmerName: "ROFYQUL", totalDoc: 500 }] };
 const area = G.areaVolume(placements, farmers, { placed: 3500, target: 4000 }, theme);
-const areaText = area.elements.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.text : "")).join("\n");
+const areaText = G.statRows(area).map(([l, v]) => `${l}: ${v}`).join("\n");
 assert.match(areaText, /Bhaluka: 3000 Pcs/);
 assert.match(areaText, /Unknown area: 500 Pcs/);
-assert.match(areaText, /Targets Achievement : 88%/);
+assert.match(areaText, /Targets Achievement: 88%/);
 
 // locations are grouped ignoring case and extra whitespace
 const spelled = { items: [
@@ -99,19 +99,19 @@ const spelled = { items: [
     { id: "r", name: "R", location: "BHALUKA", activeCyclesCount: 1 },
     { id: "s", name: "S", location: "Bhaluka", activeCyclesCount: 1 },
 ] };
-const areaText2 = G.areaVolume({ farmers: [{ farmerId: "p", totalDoc: 100 }, { farmerId: "q", totalDoc: 200 }, { farmerId: "r", totalDoc: 300 }, { farmerId: "s", totalDoc: 400 }] }, spelled, { placed: 1000, target: 0 }, theme)
-    .elements.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.text : "")).join("\n");
+const areaText2 = G.statRows(G.areaVolume({ farmers: [{ farmerId: "p", totalDoc: 100 }, { farmerId: "q", totalDoc: 200 }, { farmerId: "r", totalDoc: 300 }, { farmerId: "s", totalDoc: 400 }] }, spelled, { placed: 1000, target: 0 }, theme))
+    .slice(3).map(([l, v]) => `${l}: ${v}`).join("\n");
 assert.match(areaText2, /Bhaluka: 1000 Pcs/);
 assert.equal((areaText2.match(/bhaluka/gi) ?? []).length, 1, "one line per area: " + areaText2);
 
 const contents = G.contents(["DOC Placements & Overview", "Feed Stock"], theme);
 assert.ok(contents.elements.some((e) => e.kind === "text" && e.text === "1. DOC Placements & Overview"));
 
-// section title box is wide enough for "Doc Placement November - 2026" and clears the right panel
+// section title box is wide enough for "Doc Placement November - 2026" (two lines at most) and clears the right panel
 const sec = sectionSlide({ title: "Doc Placement November - 2026" }, theme);
-const secTitle = sec.elements.find((e) => e.kind === "text")!;
-const secPanel = sec.elements.find((e) => e.kind === "shape" && e.shape === "roundRect")!;
-assert.ok(secTitle.w >= 700, "section title box w >= 700");
+const secTitle = sec.elements.find((e) => e.kind === "text" && e.slot === "title")!;
+const secPanel = sec.elements.find((e) => e.slot === "panel")!;
+assert.ok(secTitle.w >= 600 && secTitle.h >= 2 * 44 * 1.3, "section title box fits two lines");
 assert.ok(secTitle.x + secTitle.w <= secPanel.x, "title box does not overlap the panel");
 assert.ok(secPanel.x + secPanel.w <= 1280, "panel stays on the slide");
 
@@ -153,9 +153,9 @@ assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "T
 assert.ok(next.slides[0].elements.some((e) => e.kind === "text" && e.text === "CBF Department"), "department kept");
 
 // month labels on copied manual slides move to the new month
-assert.ok(next.slides.some((s) => s.type === "section" && s.title === "Doc Placement December - 2026" && s.elements.some((e) => e.kind === "text" && e.text === "Doc Placement December - 2026")), "section slide label updated");
-assert.ok(next.slides.some((s) => s.title === "Targets December - 2026" && s.elements.some((e) => e.kind === "text" && e.text === "Targets December - 2026")), "targets slide label updated");
-assert.ok(!next.slides.some((s) => (s.title ?? "").includes("November - 2026") || s.elements.some((e) => e.kind === "text" && e.text.includes("November - 2026"))), "no stale month label left");
+assert.ok(next.slides.some((s) => s.type === "section" && s.title === "Doc Placement December" && s.elements.some((e) => e.kind === "text" && e.text === "Doc Placement December")), "section slide label updated");
+assert.ok(next.slides.some((s) => s.title === "Targets January, 2027" && s.elements.some((e) => e.kind === "text" && e.text === "Targets January, 2027")), "targets slide label updated (next month's targets)");
+assert.ok(!next.slides.some((s) => /November - 2026|Doc Placement November|December, 2026/.test(s.title ?? "") || s.elements.some((e) => e.kind === "text" && /November - 2026|Doc Placement November|December, 2026/.test(e.text))), "no stale month label left");
 
 // hidden auto slides stay hidden after regeneration (all slides of that source)
 const hid = { ...built, slides: built.slides.map((s) => (s.source === "docByMonth" || s.source === "runningStock" ? { ...s, hidden: true } : s)) };
@@ -182,14 +182,14 @@ const tx = (s: { elements: { kind: string }[] }) => s.elements.filter((e): e is 
 const tableOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "table") as { kind: "table"; rows: string[][] } | undefined;
 const chartOf = (s: { elements: { kind: string }[] }) => s.elements.find((e) => e.kind === "chart") as { kind: "chart"; categories: string[]; series: { name: string; values: (number | null)[] }[] } | undefined;
 assert.deepEqual(built.slides.map((s) => s.title), [
-    "Monthly Presentation", "Contents", "Doc Placement November - 2026", "Working Area", "Area Wise Other Company Capacity",
+    "Monthly Presentation", "Contents", "Doc Placement November", "Working Area", "Area Wise Other Company Capacity",
     "Monthly Target and Achievement", "Area Wise Volume This Month", "My Area-Based Farmer No & Capacity", "This Year Month Wise Doc Placement",
     "Doc and Feed Stock and Running Doc Input In This Month", "Empty Farmer List", "Total Farm List and Equipment", "Own Farms Equipment",
     "Broiler Customer List", "Regular Customers", "Broiler Contract Farming Other Companies Policy", "Month Wise Daily Avg. Farm Visit",
     "Analysis of Production Record", "This Month Production Record", "Jan To Dec Broiler Performance", "Other Company Production Record In This Month",
-    "Monthly Feed Sale (Ton)", "Faced with problems from Jan To Dec - 2026", "Jan – Dec Addition Farm List", "Jan – Dec Cancelation Farm List",
+    "Monthly Feed Sale/Ton", "Faced with problems from Jan To Dec - 2026", "Jan – Dec Addition Farm List", "Jan – Dec Cancelation Farm List",
     "Yearly FCR record", "My Area Yearly Price Summary", "Problems and Winter Management", "Winter Management: Key to Success for Local Broiler Farms", "Brooding Management Is Everything in Winter", "Problems & Solution",
-    "Target and Work Plan", "Targets November - 2026", "Work Plan", "Market Visit", "Thank You All",
+    "Target and Work Plan", "Targets December, 2026", "Continue……", "Market Visit", "Thank You All",
 ]);
 const byTitle = (d: typeof built, t: string) => d.slides.find((s) => s.title === t)!;
 assert.ok(tx(built.slides[0]).includes("Presented by:") && tx(built.slides[0]).includes("November - 2026"));
@@ -221,10 +221,10 @@ const policyFixture = [
 const rich = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: locFarmers, policies: policyFixture, orgName: "New Hope Farms BD Ltd" }, targets: {} });
 const wa = byTitle(rich, "Working Area");
 assert.equal(wa.source, undefined, "working area is manual");
-assert.ok(tx(wa).includes("This year my working area was:\n1. Bhaluka\n2. Trishal"), "working area: " + JSON.stringify(tx(wa)));
-assert.ok(tx(byTitle(built, "Working Area")).includes("This year my working area was:\n1. Bhaluka"));
+assert.deepEqual(tx(wa).slice(1), ["This year My working area was :", "1.Bhaluka", "2.Trishal"], "working area: " + JSON.stringify(tx(wa)));
+assert.ok(tx(byTitle(built, "Working Area")).includes("1.Bhaluka"));
 const noLoc = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: { items: [] } }, targets: {} });
-assert.ok(tx(byTitle(noLoc, "Working Area")).includes("This year my working area was:\n1. \n2. \n3. "));
+assert.deepEqual(tx(byTitle(noLoc, "Working Area")).slice(2), ["1.", "2.", "3."], "no locations: three blank area cards");
 
 // other company capacity: manual chart + linked table with the company list
 const cap = byTitle(rich, "Area Wise Other Company Capacity");
@@ -271,7 +271,7 @@ assert.equal(departmentLine("  Acme Feeds ", ""), "CBF Department, Acme Feeds");
 const visit = byTitle(rich, "Month Wise Daily Avg. Farm Visit");
 assert.equal(chartOf(visit)!.categories.length, 12);
 assert.deepEqual(chartOf(visit)!.series.map((s) => s.name), ["Visits"]);
-assert.ok(tx(visit).includes("January To December - 2026"));
+assert.ok(tx(visit).includes("January To December-2026"));
 
 // problems per month: all 12 months
 const prob = tx(byTitle(rich, "Faced with problems from Jan To Dec - 2026")).find((t) => t.startsWith("January:"))!;
@@ -291,17 +291,22 @@ assert.deepEqual(cancel.rows[0], ["Month", "Name", "Capacity"]);
 assert.equal(cancel.rows.length, 14);
 
 // standard text
-assert.ok(tx(byTitle(rich, "Targets November - 2026")).some((t) => t.startsWith("1. Keep mortality under 5%\n") && t.endsWith("7. Maintain target DOC, feed and sale properly.")));
-assert.ok(tx(byTitle(rich, "Work Plan")).some((t) => t.startsWith("1. Search and develop new farmers to expand the business.\n") && t.endsWith("7. Fulfil my target every month.")));
+{
+    const items = (t: string) => listItems(byTitle(rich, t)).map((e) => e.text);
+    assert.equal(items("Targets December, 2026")[0], "1. Keep mortality under 5%");
+    assert.equal(items("Targets December, 2026").at(-1), "7. Maintain target DOC, feed and sale properly.");
+    assert.equal(items(WORK_PLAN_TITLE)[0], "1. Search and develop new farmers to expand the business.");
+    assert.equal(items(WORK_PLAN_TITLE).at(-1), "7. Fulfil my target every month.");
+}
 
 // market visit: subtitle + 4 cards, each with a caption; everything on the slide
 const mv = byTitle(rich, "Market Visit");
-assert.ok(tx(mv).includes("New farm & old farm visit pictures"));
-assert.equal(mv.elements.filter((e) => e.kind === "shape").length, 4);
+assert.ok(tx(mv).includes("New farm & Old Farm visit pictures"));
+assert.equal(mv.elements.filter((e) => e.kind === "shape" && e.slot === "photo").length, 4);
 assert.equal(tx(mv).filter((t) => t === "Name:\nCapacity:  Pcs\nLocation:").length, 4);
 assert.ok(mv.elements.every((e) => e.x >= 0 && e.y >= 0 && e.x + e.w <= 1280 && e.y + e.h <= 720), "market visit fits");
 // every element of every slide stays on the slide
-for (const s of rich.slides) assert.ok(s.elements.every((e) => e.x + e.w <= 1280 && e.y + e.h <= 720), "fits: " + s.title);
+for (const s of rich.slides) assert.ok(s.elements.every((e) => e.slot === "ring" || e.x + e.w <= 1280 && e.y + e.h <= 720), "fits: " + s.title);
 
 // carry over: season words follow the month
 const seasonTitles = (d: typeof built) => [d.slides.find((s) => s.type === "section" && /Management$/.test(s.title ?? ""))!.title, ...d.slides.filter((s) => s.source === "seasonManagement").map((s) => s.title), contentsItems(d)[3]];
@@ -326,8 +331,8 @@ assert.ok(!mar.slides.some((s) => /Winter/.test(s.title ?? "") || tx(s).some((t)
 // new year: year-wide titles move to the new year without breaking the month label
 const jan = carryOver(dec, { month: "2027-01", auto, targets: {} });
 assert.ok(jan.slides.some((s) => s.title === "Faced with problems from Jan To Dec - 2027"));
-assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December - 2027"));
-assert.ok(jan.slides.some((s) => s.title === "Doc Placement January - 2027"));
+assert.ok(tx(jan.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!).includes("January To December-2027"));
+assert.ok(jan.slides.some((s) => s.title === "Doc Placement January"));
 
 // ---- seasonal management slides
 const seasonPair = (d: typeof built) => d.slides.filter((s) => s.source === "seasonManagement");
@@ -400,29 +405,29 @@ const junkFarmers = { items: [
 ] };
 assert.deepEqual(farmerAreas(junkFarmers), [{ name: "Trishal", count: 1 }], "only real places are areas");
 const junkDeck = buildDeck({ month: "2026-11", officerName: "X", department: "D", themeId: "newhope", auto: { ...auto, farmers: junkFarmers }, targets: {} });
-assert.ok(tx(byTitle(junkDeck, "Working Area")).includes("This year my working area was:\n1. Trishal"), "working area: " + JSON.stringify(tx(byTitle(junkDeck, "Working Area"))));
+assert.ok(tx(byTitle(junkDeck, "Working Area")).includes("1.Trishal"), "working area: " + JSON.stringify(tx(byTitle(junkDeck, "Working Area"))));
 assert.ok(!tx(byTitle(junkDeck, "Working Area")).some((t) => /Nothing|none|N\/A/i.test(t)));
 assert.deepEqual(chartOf(byTitle(junkDeck, "My Area-Based Farmer No & Capacity"))!.categories, ["Trishal", "Total"]);
-const junkArea = G.areaVolume({ farmers: junkFarmers.items.map((f, i) => ({ farmerId: f.id, totalDoc: 100 * (i + 1) })) }, junkFarmers, { placed: 1500, target: 0 }, theme)
-    .elements.filter((e) => e.kind === "text").map((e) => (e.kind === "text" ? e.text : "")).join("\n");
+const junkArea = G.statRows(G.areaVolume({ farmers: junkFarmers.items.map((f, i) => ({ farmerId: f.id, totalDoc: 100 * (i + 1) })) }, junkFarmers, { placed: 1500, target: 0 }, theme))
+    .map(([l, v]) => `${l}: ${v}`).join("\n");
 assert.match(junkArea, /Unknown area: 1100 Pcs/, "placeholders count as unknown area: " + junkArea);
 assert.match(junkArea, /Trishal: 400 Pcs/);
 assert.ok(!/Nothing|none|N\/A|^-:/im.test(junkArea), junkArea);
 
 // carry over keeps per-word formatting while relabelling the month
 const styled = structuredClone(rich);
-const tgtSl = styled.slides.find((s) => s.title === "Targets November - 2026")!;
-const tgtTitle = tgtSl.elements.find((e) => e.kind === "text" && e.text === "Targets November - 2026")!;
-if (tgtTitle.kind === "text") tgtTitle.runs = [{ t: "Targets " }, { t: "November - 2026", c: "#FF0000" }];
+const tgtSl = styled.slides.find((s) => s.title === "Targets December, 2026")!;
+const tgtTitle = tgtSl.elements.find((e) => e.kind === "text" && e.text === "Targets December, 2026")!;
+if (tgtTitle.kind === "text") tgtTitle.runs = [{ t: "Targets " }, { t: "December, 2026", c: "#FF0000" }];
 const tgtBody = tgtSl.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Keep mortality"))!;
 if (tgtBody.kind === "text") tgtBody.runs = [{ t: "1. Keep " }, { t: "mortality", b: true }, { t: tgtBody.text.slice("1. Keep mortality".length) }];
 const titleSl = styled.slides[0];
 const monthLine = titleSl.elements.find((e) => e.kind === "text" && e.text === "November - 2026")!;
 if (monthLine.kind === "text") monthLine.runs = [{ t: "November", u: true }, { t: " - 2026" }];
 const carried = carryOver(styled, { month: "2026-12", auto, targets: {} });
-const cT = carried.slides.find((s) => s.title === "Targets December - 2026")!;
-const cTitle = cT.elements.find((e) => e.kind === "text" && e.text === "Targets December - 2026")!;
-assert.deepEqual(cTitle.kind === "text" && cTitle.runs, [{ t: "Targets " }, { t: "December - 2026", c: "#FF0000" }], "relabelled month keeps its colour");
+const cT = carried.slides.find((s) => s.title === "Targets January, 2027")!;
+const cTitle = cT.elements.find((e) => e.kind === "text" && e.text === "Targets January, 2027")!;
+assert.deepEqual(cTitle.kind === "text" && cTitle.runs, [{ t: "Targets " }, { t: "January, 2027", c: "#FF0000" }], "relabelled month keeps its colour");
 const cBody = cT.elements.find((e) => e.kind === "text" && e.text.startsWith("1. Keep mortality"))!;
 assert.deepEqual(cBody.kind === "text" && cBody.runs?.[1], { t: "mortality", b: true }, "untouched formatting survives");
 const cMonth = carried.slides[0].elements.find((e) => e.kind === "text" && e.text === "December - 2026")!;

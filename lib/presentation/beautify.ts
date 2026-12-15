@@ -9,6 +9,7 @@ import { HEADER_TITLE, LOGO_URI } from "./layouts";
 import { applyLayout, currentLayout, fitFontSize, isTextLike, layoutVariants } from "./layout-variants";
 import { newId, SLIDE_H, SLIDE_W, slideBackground, type ChartElement, type ChartType, type ImageElement, type Rect, type ShapeElement, type Slide, type SlideElement, type SlideType, type TextElement } from "./model";
 import { runsOf, setPlainText, styleRange } from "./rich-text";
+import { STD_ASSETS } from "./std-assets";
 import { contrastRatio, roleColor, themed, washAlpha, type ColorRole, type Theme } from "./themes";
 
 export const GRID = 16;
@@ -32,7 +33,7 @@ export type BeautifyElement = {
 export type BeautifyInput = { type: SlideType; layout?: string; variants: string[]; width: number; height: number; elements: BeautifyElement[]; list?: string[]; sentences?: string[] };
 export const MAX_SENTENCES = 12, SENTENCE_CHARS = 240;
 
-export const isLogo = (e: SlideElement) => e.kind === "image" && e.uri === LOGO_URI;
+export const isLogo = (e: SlideElement) => e.kind === "image" && (e.uri === LOGO_URI || e.uri === STD_ASSETS.groupLogo);
 const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:") || e.slot === "background" || e.slot === "wash";
 // Never moved, resized or restyled.
 export const isFixed = (e: SlideElement) => !!e.locked || isLogo(e);

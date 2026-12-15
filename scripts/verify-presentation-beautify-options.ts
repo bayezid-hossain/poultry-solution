@@ -126,7 +126,7 @@ for (const name of ["feed sale", "FCR", "DOC placement", "yearly price"]) {
 // details say what changes, with the real callout
 assert.match(opts("yearly price")[0].detail, /"Highest: Sep–Dec" marked/);
 assert.match(opts("FCR")[0].detail, /"Best: Nov" marked/);
-assert.match(opts("feed sale")[0].detail, /"Best: Oct" marked/);
+assert.match(opts("feed sale")[0].detail, /"Best: October" marked/);
 
 // ---------------------------------------------------------------- the AI: one more option, duplicates dropped, failures fine
 // the AI's small actions on the paragraph slide (a layout and an emphasis): offered after the local designs

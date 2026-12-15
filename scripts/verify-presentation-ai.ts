@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { draftPayload, insightSlides, rewriteInput, stripPhoneColumns } from "../lib/presentation/ai-facts";
 import { textHeight, applyDraft, applyImageToCard, applyInsights, applyPhotoRows, applyRewriteRows, insertSlidesAfter, INSIGHTS_HEADING, normalizePhotoRows, photoRowsForTable, photoTableSlides } from "../lib/presentation/ai-apply";
 import { coverCrop } from "../lib/presentation/images";
-import { tableSlides } from "../lib/presentation/layouts";
+import { listItems, tableSlides, textSlide } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type ChartElement, type Deck, type ImageElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
-import { buildDeck } from "../lib/presentation/templates";
+import { buildDeck, WORK_PLAN_TITLE } from "../lib/presentation/templates";
 import { getTheme } from "../lib/presentation/themes";
 
 const theme = getTheme("newhope");
@@ -41,7 +41,7 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
     const farmVisit = deck.slides.find((s) => s.title === "Month Wise Daily Avg. Farm Visit")!;
     assert.ok(ids.has(farmVisit.id), "manual chart slide included");
     // narrative and photo slides are not
-    for (const t of ["Work Plan", "Market Visit", "Problems & Solution"]) assert.ok(!ids.has(deck.slides.find((s) => s.title === t)!.id), `${t} not a data slide`);
+    for (const t of [WORK_PLAN_TITLE, "Market Visit", "Problems & Solution"]) assert.ok(!ids.has(deck.slides.find((s) => s.title === t)!.id), `${t} not a data slide`);
     assert.ok(payload.length <= 20, "at most 20 slides");
 
     const doc = payload.find((p) => p.slideId === bySource(deck, "docByMonth")[0].id)!;
@@ -107,7 +107,7 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
     const find = (t: (s: Slide) => boolean) => deck.slides.find(t)!.id;
     const kinds = Object.fromEntries(slides.map((s) => [s.kind, s]));
     assert.equal(kinds.targets?.slideId, find((s) => (s.title ?? "").startsWith("Targets")));
-    assert.equal(kinds.workPlan?.slideId, find((s) => s.title === "Work Plan"));
+    assert.equal(kinds.workPlan?.slideId, find((s) => s.title === WORK_PLAN_TITLE));
     assert.equal(kinds.problemsByMonth?.slideId, find((s) => (s.title ?? "").startsWith("Faced with problems")));
     assert.equal(kinds.problemsSolution?.slideId, find((s) => s.title === "Problems & Solution"));
     assert.ok(kinds.targets.text?.startsWith("1. Keep mortality under 5%"), "targets body text, not the title");
@@ -141,7 +141,7 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
         const merged = applyRewriteRows(table, input.cols, [["Farmer Name", "Quantity"], ["Rahim", "200"]]);
         assert.deepEqual(merged, [["Farmer Name", "Quantity", "Mobile"], ["Rahim", "200", "01711111111"]], "phone column comes back untouched");
     }
-    const txt = deck.slides.find((s) => s.title === "Work Plan")!.elements.find((e): e is TextElement => e.kind === "text" && e.text.startsWith("1."))!;
+    const txt = deck.slides.find((s) => s.title === WORK_PLAN_TITLE)!.elements.find((e): e is TextElement => e.kind === "text" && e.text.startsWith("1."))!;
     assert.deepEqual(rewriteInput(txt), { text: txt.text });
 }
 
@@ -216,7 +216,14 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
 
 // ---- applyDraft
 {
-    const targets = deck.slides.find((s) => (s.title ?? "").startsWith("Targets"))!;
+    // the standard Targets slide is a card list: one card per line
+    const cards = deck.slides.find((s) => (s.title ?? "").startsWith("Targets"))!;
+    const co = applyDraft(cards, { text: "1. Achieve FCR under 1.55\n2. Keep mortality under 4%" });
+    assert.deepEqual(listItems(co).map((e) => e.text), ["1. Achieve FCR under 1.55", "2. Keep mortality under 4%"]);
+    assert.equal(co.elements.filter((e) => e.slot === "item:card").length, 2);
+    assert.ok(co.elements.some((e) => e.kind === "text" && e.text === cards.title), "card list title kept");
+    // a plain text slide: one body text
+    const targets = textSlide({ title: "Targets", body: "1. Keep mortality under 5%" }, theme);
     const title = targets.elements.find((e): e is TextElement => e.kind === "text" && e.text === targets.title)!;
     const out = applyDraft(targets, { text: "1. Achieve FCR under 1.55\n2. Keep mortality under 4%" });
     assert.ok(out.elements.some((e) => e.id === title.id && e.kind === "text" && e.text === targets.title), "title kept");
@@ -265,15 +272,14 @@ const insightsEls = (s: Slide) => s.elements.filter((e): e is TextElement => e.k
 
 // ---- review fixes
 {
-    // text-only area volume: body shrinks to its text, strip under it, no overlap, inside the slide
+    // area volume (standard cards): the insights strip goes under the cards, inside the slide, over no card
     const av = bySource(deck, "areaVolume")[0];
     const ao = applyInsights(av, ["Bhaluka leads with the most DOC", "Other areas are small"], theme);
     const ap = insightsEls(ao)[0];
-    const abody = ao.elements.find((e): e is TextElement => e.kind === "text" && !e.aiRole && e.text !== av.title)!;
-    assert.ok(abody.h < 540 && abody.h >= 120, `body shrunk (h=${abody.h})`);
-    assert.ok(ap.y >= abody.y + abody.h, `strip under the body (${ap.y} vs ${abody.y + abody.h})`);
-    assert.ok(insideSlide(ap) && insideSlide(abody));
-    assert.ok(textHeight(abody.text.split("\n"), abody.w, abody.style.fontSize ?? 18) <= abody.h, "body text still fits");
+    assert.ok(ap && insideSlide(ap), "strip inside the slide");
+    const overlaps = (a: SlideElement, b: SlideElement) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const c of ao.elements.filter((e) => e.slot?.endsWith(":card"))) assert.ok(!overlaps(ap, c), `strip over no card (${c.slot})`);
+    assert.ok(textHeight(ap.text.split("\n"), ap.w, ap.style.fontSize ?? 12) <= ap.h, "strip text fits");
 
     // long bullets: cut at 160, box inside the slide and tall enough for the text (panel and strip)
     const long = ["a".repeat(300), "b".repeat(300), "c".repeat(300)];

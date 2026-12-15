@@ -35,7 +35,9 @@ export const COLOR_TOKENS = [
     "tableHeaderFill", "tableHeaderColor", "tableStripe", "tableRow", "tableBorder", "gridColor", "cardFill", "cardBorder",
 ] as const;
 export type ColorToken = (typeof COLOR_TOKENS)[number];
-export type ColorRole = ColorToken | `${ColorToken}@${string}`;
+// The theme's chart colours as roles: "chart1" is chartColors[0] (wrapping round), e.g. the area cards' colours.
+export type ChartToken = "chart1" | "chart2" | "chart3" | "chart4";
+export type ColorRole = ColorToken | ChartToken | `${ColorToken | ChartToken}@${string}`;
 
 // Matches the reference monthly deck (New Hope green).
 export const NEW_HOPE_GREEN: Theme = {
@@ -161,8 +163,10 @@ const isToken = (k: string): k is ColorToken => (COLOR_TOKENS as readonly string
 // "accent@40" -> theme.accent + "40". Unknown token -> undefined.
 export function roleColor(theme: Theme, role: string): string | undefined {
     const [token, alpha] = role.split("@");
-    if (!isToken(token)) return undefined;
-    return alpha ? `${theme[token]}${alpha}` : theme[token];
+    const chart = /^chart([1-9])$/.exec(token);
+    const base = chart ? theme.chartColors[(Number(chart[1]) - 1) % theme.chartColors.length] : isToken(token) ? theme[token] : undefined;
+    if (!base) return undefined;
+    return alpha ? `${base}${alpha}` : base;
 }
 
 type ColorProp = "color" | "fill" | "borderColor";
