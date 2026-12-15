@@ -1,7 +1,8 @@
 // Applying AI results to slides. Pure functions; the caller commits the result as one undo step.
 import { bodyTextOf, draftColumns } from "./ai-facts";
+import { applyLayout, currentLayout } from "./layout-variants";
 import { coverCrop, newImageElement } from "./images";
-import { tableSlides } from "./layouts";
+import { listItems, monthCardParts, monthCards, setListItems, tableSlides, withMonthCardValue } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import { setPlainText } from "./rich-text";
 import { cleanMerges, concatTables, mergesOf, mergesOrUndefined, normalizeTable, sliceTable, tablePage, type MergedTable, type Merge } from "./table-merge";
@@ -75,6 +76,16 @@ export function applyInsights(slide: Slide, input: Bullet[], theme: Theme): Slid
         style: { fontSize: f.fontSize, radius: 16, ...themed(theme, { color: "bodyColor", fill: "tableStripe", borderColor: "cardBorder" }) }, slot: "insights",
     });
 
+    // The standard target slide (chart, KPI circle, picture): the panel takes the top of the picture's column and the
+    // slide's own layout places everything (layout-variants.ts targetAchievement).
+    if (rest.some((e) => e.slot === "picture") && rest.some((e) => e.slot === "kpi")) {
+        const layout = currentLayout({ ...slide, elements: rest });
+        if (layout?.id.startsWith("target")) {
+            const fit = fitPanel(bullets, 492, 300, theme, [13, 12, 11, 10]);
+            return applyLayout({ ...slide, elements: [...rest, make({ x: 735, y: 146, w: 492, h: fit.h }, fit)] }, layout.id, theme);
+        }
+    }
+
     const chart = largest(rest.filter((e): e is ChartElement => e.kind === "chart"));
     if (chart) {
         const w = Math.min(chart.w, RIGHT - PANEL_W - GAP - chart.x);
@@ -143,6 +154,19 @@ export function applyDraft(slide: Slide, result: { text?: string; rows?: string[
         return { ...slide, elements: slide.elements.map((e) => (e.id === table.id ? { ...table, rows, h, merges } : e)) };
     }
     if (result.text != null && result.text.trim()) {
+        // a card list (Targets, Continue……): one card per line
+        // month cards (problems by month): "January: ..." lines fill the matching cards
+        const cards = monthCards(slide);
+        if (cards.length) {
+            const byLabel = new Map<string, string>();
+            for (const line of result.text.split("\n")) {
+                const i = line.indexOf(":");
+                if (i > 0) byLabel.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+            }
+            const next = new Map(cards.map((c) => [c.id, byLabel.has(monthCardParts(c).label.toLowerCase()) ? withMonthCardValue(c, byLabel.get(monthCardParts(c).label.toLowerCase())!) : c]));
+            return { ...slide, elements: slide.elements.map((e) => next.get(e.id) ?? e) };
+        }
+        if (listItems(slide).length) return setListItems(slide, result.text.split("\n").map((l) => l.trim()).filter(Boolean));
         const body = bodyTextOf(slide);
         if (!body) return slide;
         return { ...slide, elements: slide.elements.map((e) => (e.id === body.id ? { ...body, ...setPlainText(body, result.text!) } : e)) };

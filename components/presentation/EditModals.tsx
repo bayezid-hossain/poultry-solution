@@ -1,14 +1,18 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
+import { ColourSwatches } from "@/components/presentation/ColourSwatches";
 import { selectionJob } from "@/components/presentation/ai-jobs";
 import { ORIENTATIONS, Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
 import type { ChartSeries, TextRun } from "@/lib/presentation/model";
+import { differsText, shortMonth, type MonthDiff } from "@/lib/presentation/month-merge";
 import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, Trash2, Underline, Ungroup } from "lucide-react-native";
+import { dominantColor, editorBackground } from "@/lib/presentation/themes";
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightToLine, ArrowUp, Bold, Italic, KeyboardOff, Plus, RemoveFormatting, Sparkles, TextSelect, Trash2, Underline, Ungroup } from "lucide-react-native";
 import { deleteColT, deleteRowT, insertColT, insertRowT, mergeAt, mergeCells, moveColT, moveRowT, normalizeTable, unmergeCell, visibleCells, type Merge, type MergedTable } from "@/lib/presentation/table-merge";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text as RNText, ScrollView, TextInput, View } from "react-native";
@@ -36,6 +40,46 @@ export const ConfirmSheet = memo(function ConfirmSheet({ open, title, descriptio
                 <SheetButtons onCancel={onCancel} onConfirm={onConfirm} confirmLabel={confirmLabel} destructive={destructive} />
             </View>
         </BottomSheetModal>
+    );
+}, skipWhileClosed);
+
+// ---------- "Update from my data" when earlier months differ ----------
+
+// Month-by-month report slides take only the deck's month from the data unless the officer chooses all months
+// (month-merge.ts). Shown when the slides and the data disagree on other months, or when a report table the officer
+// restructured can only be replaced whole. `scope`: one slide or the whole deck (one sheet for every slide).
+export const MonthUpdateSheet = memo(function MonthUpdateSheet({ open, scope, month, differs, restructured, onMonth, onAll, onCancel }: {
+    open: boolean; scope: "slide" | "deck"; month: string; differs: MonthDiff[]; restructured: string[];
+    onMonth: () => void; onAll: () => void; onCancel: () => void;
+}) {
+    const choice = differs.length > 0;
+    const replaced = restructured.length === 0 ? ""
+        : scope === "slide" ? "This slide's table was changed by you; replace it with fresh data?"
+            : restructured.length === 1 ? `The table on "${restructured[0]}" was changed by you and will be replaced with fresh data.`
+                : `Tables you changed on ${restructured.length} slides (${restructured.join(", ")}) will be replaced with fresh data.`;
+    const description = [choice ? `Your data now differs for ${differsText(differs)}. Keep what the slides show?` : "", replaced].filter(Boolean).join(" ");
+    const title = choice ? "Earlier months differ" : scope === "slide" ? "Replace this table?" : "Replace changed tables?";
+    return (
+        <Sheet open={open} onClose={onCancel} title={title}>
+            <ScrollView style={{ maxHeight: 140 }} contentContainerClassName="px-6">
+                <Text className="text-sm text-muted-foreground leading-5">{description}</Text>
+            </ScrollView>
+            <View className="px-6 pt-4 pb-8 gap-3">
+                <Button onPress={onMonth} className="h-12 rounded-2xl" accessibilityHint={choice ? "Earlier months keep what the slides show" : undefined}>
+                    <Text className="font-bold uppercase tracking-wider text-xs">{choice ? `Update ${shortMonth(month)} only` : "Replace with fresh data"}</Text>
+                </Button>
+                <View className="flex-row gap-3">
+                    <Pressable accessibilityRole="button" onPress={onCancel} className="flex-1 h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
+                        <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">Cancel</Text>
+                    </Pressable>
+                    {choice && (
+                        <Button variant="outline" onPress={onAll} className="flex-1 h-12 rounded-2xl">
+                            <Text className="font-bold uppercase tracking-wider text-xs" numberOfLines={1}>Update all months</Text>
+                        </Button>
+                    )}
+                </View>
+            </View>
+        </Sheet>
     );
 }, skipWhileClosed);
 
@@ -128,9 +172,10 @@ export type TextBase = { bold: boolean; italic: boolean; color: string };
 // applyTextEdit so the formatting follows the text. B / I / U / colour / Clear act on the selection; with no
 // selection, on the word around the caret, or (caret between words) on what is typed next.
 // `base`: the element's own bold / italic / colour, shown where a run has no override. `background`: the slide
-// behind the box, so white or light text stays readable.
-export const TextEditModal = memo(function TextEditModal({ open, text: initialText, runs: initialRuns, base, background, swatches, onCancel, onSave }: {
-    open: boolean; text: string; runs?: TextRun[]; base: TextBase; background: string; swatches: string[];
+// behind the box. The typing box uses it when the text reads on it; otherwise it turns dark for light text
+// (`darkBackground`, the theme's title background) or white for dark text, following colour changes as they happen.
+export const TextEditModal = memo(function TextEditModal({ open, text: initialText, runs: initialRuns, base, background, darkBackground, swatches, onCancel, onSave }: {
+    open: boolean; text: string; runs?: TextRun[]; base: TextBase; background: string; darkBackground?: string; swatches: string[];
     onCancel: () => void; onSave: (v: { text: string; runs: TextRun[] | undefined }) => void;
 }) {
     const [runs, setRuns] = useState<TextRun[]>(() => runsOf({ text: initialText, runs: initialRuns }));
@@ -165,6 +210,11 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
     const colour = target ? rangeColor(runs, target[0], target[1], base.color)
         : ((pending && "c" in pending.patch ? pending.patch.c : undefined) ?? caretStyle.c ?? base.color).toUpperCase();
 
+    const inputRef = useRef<TextInput>(null);
+    const keepSelection = (a: number, b: number) => {
+        setSel({ start: a, end: b });
+        requestAnimationFrame(() => requestAnimationFrame(() => inputRef.current?.setSelection(a, b)));
+    };
     const onChangeText = (next: string) => {
         const cur = runsRef.current;
         const d = diffText(cur.map((r) => r.t).join(""), next);
@@ -186,6 +236,9 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
     const apply = (patch: RunPatch) => {
         if (target) {
             updateRuns(styleRange(runsRef.current, target[0], target[1], patch));
+            // Restyled text makes Android drop the selection: put it back so several colours / B / I / U can be
+            // tried on the same words without selecting them again.
+            if (e > s) keepSelection(s, e);
             return;
         }
         const p = pendingRef.current;
@@ -197,6 +250,14 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
         apply({ [k]: v === baseOf[k] ? null : v });
     };
     const setColour = (c: string) => apply({ c: c.toUpperCase() === base.color.toUpperCase() ? null : c });
+    // One tap to select everything, so a colour (or B / I / U) can go on all the text at once.
+    const selectAll = () => {
+        const n = runsRef.current.map((r) => r.t).join("").length;
+        setSel({ start: 0, end: n });
+        updatePending(null);
+        inputRef.current?.focus();
+        keepSelection(0, n);
+    };
 
     // AI rewrites the selected words, or all the text. The answer goes in through applyTextEdit, so the
     // formatting of the words around it (and of words AI kept) survives; Save then commits as usual.
@@ -210,6 +271,8 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
         }));
     };
 
+    // what is typed next counts too (a colour picked with the caret in empty space)
+    const inputBg = editorBackground(dominantColor(pending?.patch.c ? [...runs, { t: "x", c: pending.patch.c }] : runs, base.color), background, darkBackground);
     const runFull = (r: TextRun) => ({
         fontWeight: (r.b ?? base.bold) ? ("700" as const) : ("400" as const),
         fontStyle: (r.i ?? base.italic) ? ("italic" as const) : ("normal" as const),
@@ -219,39 +282,40 @@ export const TextEditModal = memo(function TextEditModal({ open, text: initialTe
 
     return (
         <Sheet open={open} onClose={onCancel} title="Edit text" full compact={keyboard}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" className="grow-0"
-                contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 6, gap: 6, alignItems: "center" }}>
-                <FormatButton label="Bold" icon={Bold} active={isOn("b")} onPress={() => toggle("b")} />
-                <FormatButton label="Italic" icon={Italic} active={isOn("i")} onPress={() => toggle("i")} />
-                <FormatButton label="Underline" icon={Underline} active={isOn("u")} onPress={() => toggle("u")} />
-                <View className="w-px h-7 bg-border mx-1" />
-                {swatches.map((c) => {
-                    const current = colour === c.toUpperCase();
-                    return (
-                        <Pressable key={c} accessibilityLabel={`Colour ${c}`} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => setColour(c)}
-                            style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: current ? 3 : 1, borderColor: current ? "#3B82F6" : "#9CA3AF" }} />
-                    );
-                })}
-                <View className="w-px h-7 bg-border mx-1" />
-                <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
-                <View className="w-px h-7 bg-border mx-1" />
-                <FormatButton label={e > s ? "AI for the selected words" : "AI for all the text"} icon={Sparkles} onPress={() => { if (text.trim()) askAi(); }} />
-                {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
-            </ScrollView>
-            <View className="flex-1 px-5 pb-2">
+            {/* Text box first, the format row under it (above the keyboard): Android's Cut / Copy / Share bar
+                opens next to the selected words and used to cover the colours when they sat on top. */}
+            <View className="flex-1 px-5 pt-1">
                 <TextInput
+                    ref={inputRef}
                     onChangeText={onChangeText}
                     onSelectionChange={onSelectionChange}
                     multiline
                     autoFocus
                     disableFullscreenUI
                     textAlignVertical="top"
-                    style={{ backgroundColor: background, color: base.color, fontWeight: base.bold ? "700" : "400", fontStyle: base.italic ? "italic" : "normal" }}
+                    style={{ backgroundColor: inputBg, color: base.color, fontWeight: base.bold ? "700" : "400", fontStyle: base.italic ? "italic" : "normal" }}
                     className="flex-1 rounded-xl border border-border p-3 text-base"
                 >
                     {runs.map((r, k) => <RNText key={k} style={runFull(r)}>{r.t}</RNText>)}
                 </TextInput>
             </View>
+            <Text className="px-5 pt-1 text-[11px] text-muted-foreground">
+                {e > s ? "Colour and B / I / U change the selected words." : target ? "Changes the word at the cursor. Select words, or tap All, to change more." : "Changes what you type next. Tap All to change all the text."}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" className="grow-0"
+                contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 6, alignItems: "center" }}>
+                <FormatButton label="Select all the text" icon={TextSelect} active={text.length > 0 && s === 0 && e === text.length} onPress={selectAll} />
+                <FormatButton label="Bold" icon={Bold} active={isOn("b")} onPress={() => toggle("b")} />
+                <FormatButton label="Italic" icon={Italic} active={isOn("i")} onPress={() => toggle("i")} />
+                <FormatButton label="Underline" icon={Underline} active={isOn("u")} onPress={() => toggle("u")} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <ColourSwatches theme={swatches} current={colour} onPick={setColour} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label="Clear formatting" icon={RemoveFormatting} onPress={() => apply({ b: null, i: null, u: null, c: null })} />
+                <View className="w-px h-7 bg-border mx-1" />
+                <FormatButton label={e > s ? "AI for the selected words" : "AI for all the text"} icon={Sparkles} onPress={() => { if (text.trim()) askAi(); }} />
+                {keyboard && <FormatButton label="Hide keyboard" icon={KeyboardOff} onPress={() => Keyboard.dismiss()} />}
+            </ScrollView>
             {!keyboard && <Footer onCancel={onCancel} onSave={() => onSave({ text, runs: compactRuns(runs) })} />}
             {ai.sheets}
         </Sheet>

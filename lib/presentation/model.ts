@@ -46,11 +46,35 @@ export type ImageElement = Base & { kind: "image"; uri: string; naturalW: number
 // merges: merged cells (table-merge.ts): 0-based rectangles into `rows`, the text in the top-left cell, covered
 // cells "". Missing on older decks and on tables without merged cells; readers clean them (mergesOf).
 export type TableMerge = { r: number; c: number; rowSpan: number; colSpan: number };
-export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; merges?: TableMerge[] };
+// look "styled": Beautify's table styling (table-look.ts: accent header, bands, highlighted highest / lowest values, a
+// bold total row), worked out from the cells when drawn, so edits and theme switches keep it right. Missing = plain.
+// better: set with the styled look when the table's one series row has a name with no direction ("Ton") but the slide
+// title gives one ("Monthly Feed Sale"): the same direction the chart highlight uses (table-look.ts contextSense).
+// chartMap: a NON-destructive link (import-link.ts), set when an imported table already holds the chart's numbers in
+// its own layout (transposed, extra Total / % columns, units, blank future months): only the mapped cells follow the
+// chart and the chart follows them; every other cell stays as typed. Missing = the table is rewritten from the chart.
+export type TableCell = [number, number];
+// A cell that was a formula of mapped cells when linked (the numbers held within rounding), recomputed when they change.
+// sample: its text then (format: decimals, %, thousands separators, units).
+export type ChartFormula = { cell: TableCell; op: "sum" | "pct"; refs: TableCell[]; sample: string };
+// categories[i] / series[j]: the label cell of the chart's category i / series j (null: not in the table);
+// values[j][i]: the cell of series j's value for category i (null: not in the table).
+export type ChartMap = { orientation: "rows" | "cols"; categories: (TableCell | null)[]; series: (TableCell | null)[]; values: (TableCell | null)[][]; formulas?: ChartFormula[] };
+export type TableElement = Base & { kind: "table"; rows: string[][]; headerRow: boolean; linkedChartId?: string; chartMap?: ChartMap; merges?: TableMerge[]; look?: "styled"; better?: "higher" | "lower" };
 export type ChartType = "bar" | "barTarget" | "line";
 export type ChartSeries = { name: string; values: (number | null)[] };
 // seriesColors[i]: colour of series i ("#RRGGBB"); null or missing = the theme's chart colour.
-export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[] };
+// tableTotal: a table linked to the chart gets a "Total" column (each series' sum); the chart itself has no total.
+// Chart beautify (beautify-chart.ts, drawn by chart-style.ts), all optional (older charts look as before):
+// clean: lighter grid, muted value axis, consistent number format, value labels thinned so none overlap, a legend
+// only with several series. highlightBest: the best point of the first series (computed from the data on every
+// draw, so it follows data edits; every tied point) in the theme's highlight colour with a "Best: <category>" callout;
+// `better` says which way is best ("neutral": no known direction, the highest is marked and called "Highest"). targetLine: the target series of a barTarget chart as one thick dashed line labelled "Target".
+export type ChartHighlight = { better: "higher" | "lower" | "neutral" };
+export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[]; tableTotal?: boolean; clean?: boolean; highlightBest?: ChartHighlight; targetLine?: boolean;
+    // one-series bar chart: a colour per bar (theme roles such as "chart2"), and value labels' weight / size (pt)
+    pointColors?: string[]; valueLabels?: { bold?: boolean; size?: number; thousands?: boolean };
+    secondAxis?: boolean };   // bar chart: the last series on a second value axis (right), as on the standard deck's slide 8
 // shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
 export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;
@@ -112,6 +136,10 @@ export function addSlide(deck: Deck, slide: Slide, index = deck.slides.length): 
 export function removeSlide(deck: Deck, slideId: string): Deck {
     return touch({ ...deck, slides: deck.slides.filter((s) => s.id !== slideId) });
 }
+
+// The slide the editor shows after deleting slide `index` of `count`: the one that took its place (the next slide),
+// or the new last slide when the last one was deleted.
+export const indexAfterDelete = (index: number, count: number) => Math.max(0, Math.min(index, count - 2));
 
 export function moveSlide(deck: Deck, from: number, to: number): Deck {
     const slides = [...deck.slides];

@@ -1,9 +1,13 @@
 import type { PresentationExtras } from "./extras";
 import * as G from "./generators";
-import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
+import { broodingSlide, cardListSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, marketVisitSlide, sectionSlide, tableSlides, thankYouSlide, titleSlide, workingAreaSlide } from "./layouts";
 import { monthLabel, newDeck, newId, withNewIds, type Deck, type Slide, type TableElement, type TextElement } from "./model";
-import { compactRuns, replaceInRuns, runsOf, setPlainText } from "./rich-text";
+import { annualWithDocIn, monthFigures } from "./month-figures";
+import { monthMerge, sumDiffers, type MonthDiff } from "./month-merge";
+import { monthEdits } from "./month-label";
+import { applyTextEdit, compactRuns, replaceInRuns, runsOf } from "./rich-text";
 import { seasonContent } from "./season-content";
+import { STD_ASSETS } from "./std-assets";
 import { effectiveTargets } from "./targets";
 import { getTheme, type Theme } from "./themes";
 
@@ -51,6 +55,14 @@ const EQUIPMENT_HEAD = G.EQUIPMENT_HEAD;
 const TARGETS_TEXT = "1. Keep mortality under 5%\n2. Achieve FCR under 1.55\n3. Ensure 100% farmer brooding training.\n4. Improve documentation & farm management.\n5. Clear feed stock batch wise.\n6. Select good farmers and avoid bad farmers.\n7. Maintain target DOC, feed and sale properly.";
 const WORK_PLAN_TEXT = "1. Search and develop new farmers to expand the business.\n2. Motivate farmers to do business with us.\n3. Ensure maximum supervision for every farm.\n4. Keep farm mortality as low as possible.\n5. Develop regular parties/traders who take our ready broiler continuously.\n6. Increase supervision so that illegal loss of chickens does not occur at farmer level.\n7. Fulfil my target every month.";
 const CAPTION = "Name:\nCapacity:  Pcs\nLocation:";
+// The work plan continues the targets, titled as in the standard deck.
+export const WORK_PLAN_TITLE = "Continue……";
+// "December, 2026" for the November deck: the month the targets are for.
+export function targetsMonthLabel(month: string): string {
+    const [y, m] = month.split("-").map(Number);
+    const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+    return monthLabel(next).replace(" - ", ", ");
+}
 
 // Long titles get a smaller header font so they stay on one line above the content.
 function fitTitles(slides: Slide[]): Slide[] {
@@ -93,26 +105,37 @@ export const PROBLEMS_ROWS: string[][] = [
     ["", ""],
 ];
 
-function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme): Record<string, Slide[]> {
+// The officer's branch from the title slide's department line ("CBF Department, <org>, <branch> Branch", made by
+// departmentLine from the account), for the feed sale title. Unknown: undefined (the title goes without it).
+export function branchOf(department: string | undefined): string | undefined {
+    const m = /,\s*([^,]+?)\s+Branch\s*$/i.exec(department ?? "");
+    return m?.[1].trim() || undefined;
+}
+const deckBranch = (d: Deck) => branchOf(d.slides.find((s) => s.type === "title")?.elements.find((e): e is TextElement => e.kind === "text" && e.slot === "department")?.text);
+
+function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme, branch?: string): Record<string, Slide[]> {
     const year = Number(month.slice(0, 4));
     // Typed targets carry forward: a month without one shows the latest earlier target (targets.ts).
     const eff = effectiveTargets([auto.targetHistory, targets], year);
-    const target = eff[month] ?? 0;
+    // target, DOC IN and achievement of the deck month: one computation for every slide that shows them
+    const fig = monthFigures(month, auto, targets);
+    const annual = annualWithDocIn(auto.annual, fig);
     const all: Record<string, Slide[]> = {
-        targetVsAchievement: [G.targetVsAchievement({ placed: auto.placedThisMonth, target }, theme)],
-        areaVolume: [G.areaVolume(auto.placements, auto.farmers, { placed: auto.placedThisMonth, target }, theme)],
-        docByMonth: [G.docPlacementByMonth(auto.annual, eff, theme, year)],
+        targetVsAchievement: [G.targetVsAchievement({ placed: fig.docIn, target: fig.target }, theme)],
+        areaVolume: [G.areaVolume(auto.placements, auto.farmers, { placed: fig.docIn, target: fig.target, month, areas: fig.areas }, theme)],
+        docByMonth: [G.docPlacementByMonth(annual, eff, theme, year, { month, value: fig.docIn })],
         runningStock: G.runningStock(auto.active, theme),
         emptyFarmers: G.emptyFarmers(auto.farmers, theme, auto.extras),
         productionRecord: G.productionRecord(auto.production, theme),
-        annualPerformance: G.annualPerformance(auto.annual, theme),
-        feedByMonth: [G.feedByMonth(auto.annual, theme, auto.extras)],
+        annualPerformance: G.annualPerformance(annual, theme),
+        feedByMonth: [G.feedByMonth(auto.annual, theme, auto.extras, year, branch)],
         fcrByMonth: [G.fcrByMonth(auto.annual, theme)],
         priceSummary: [G.priceSummary(auto.annual, auto.policies, year, theme)],
         seasonManagement: seasonSlides(month, theme),
         farmerCapacity: [G.farmerCapacity(auto.farmers, theme, auto.extras)],
         farmList: G.farmList(auto.farmers, theme, auto.extras),
         customers: G.customers(theme, auto.extras),
+        regularCustomers: G.regularCustomers(theme, auto.extras),
         farmVisit: [G.farmVisit(month, theme, auto.extras)],
         problemsByMonth: [G.problemsByMonth(month, theme, auto.extras)],
         additions: G.additions(auto.farmers, month, theme, auto.extras),
@@ -147,11 +170,7 @@ const rowsOf = (head: string[], n: number) => [head, ...Array.from({ length: n }
 // Manual slides: no `source`, so carryOver copies them (with the officer's edits) instead of regenerating.
 // Some are prefilled from the officer's data when the deck is first built.
 const manual = {
-    workingArea: (t: Theme, auto: AutoData) => {
-        const areas = farmerAreas(auto.farmers).slice(0, 8);
-        const list = areas.length ? areas.map((a, i) => `${i + 1}. ${a.name}`).join("\n") : "1. \n2. \n3. ";
-        return textSlide({ title: "Working Area", body: `This year my working area was:\n${list}` }, t);
-    },
+    workingArea: (t: Theme, auto: AutoData) => workingAreaSlide({ areas: farmerAreas(auto.farmers).map((a) => a.name) }, t),
     competitorCapacity: (t: Theme) => chartTableSlide({ title: "Area Wise Other Company Capacity", chartType: "bar", categories: [...COMPETITORS], series: [{ name: "Volume", values: COMPETITORS.map(() => null) }] }, t),
     ownEquipment: (t: Theme) => tableSlides({ title: "Own Farms Equipment", rows: rowsOf(EQUIPMENT_HEAD, 1), headerRow: true }, t),
     companyPolicy: (t: Theme, auto: AutoData, month: string) => {
@@ -166,34 +185,36 @@ const manual = {
     },
     otherProduction: (t: Theme) => tableSlides({ title: "Other Company Production Record In This Month", rows: rowsOf(["Name", "Company", "Doc", "Age", "A wt", "Fcr", "Profit"], 3), headerRow: true }, t),
     // Long sentences: smaller text and taller rows so each answer fits in two lines (the app shows two lines per cell).
+    // Long sentences: taller rows and 13 pt, as the standard deck
     problemsSolution: (t: Theme) => tableSlides({ title: "Problems & Solution", rows: PROBLEMS_ROWS.map((r) => [...r]), headerRow: true }, t)
-        .map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, h: 60 * e.rows.length, style: { ...e.style, fontSize: 10 } } : e)) })),
-    targets: (t: Theme, month: string) => textSlide({ title: `Targets ${monthLabel(month)}`, body: TARGETS_TEXT }, t),
-    workPlan: (t: Theme) => textSlide({ title: "Work Plan", body: WORK_PLAN_TEXT }, t),
-    marketVisit: (t: Theme) => captionedPhotosSlide({ title: "Market Visit", subtitle: "New farm & old farm visit pictures", caption: CAPTION }, t),
-    thankYou: (t: Theme) => ({ ...sectionSlide({ title: "Thank You All" }, t), type: "section" as const }),
+        .map((s) => ({ ...s, elements: s.elements.map((e) => (e.kind === "table" ? { ...e, h: 105 * e.rows.length, style: { ...e.style, fontSize: 13 } } : e)) })),
+    // the targets set for the coming month ("Targets December, 2026" in the November deck), as the standard deck
+    targets: (t: Theme, month: string) => cardListSlide({ title: `Targets ${targetsMonthLabel(month)}`, lines: TARGETS_TEXT.split("\n"), dot: "chart3" }, t),
+    workPlan: (t: Theme) => cardListSlide({ title: WORK_PLAN_TITLE, lines: WORK_PLAN_TEXT.split("\n"), dot: "accent" }, t),
+    marketVisit: (t: Theme) => marketVisitSlide({ title: "Market Visit", subtitle: "New farm & Old Farm visit pictures", caption: CAPTION }, t),
+    thankYou: (t: Theme) => thankYouSlide({ title: "Thank You All" }, t),
 };
 
 function assemble(month: string, officerName: string, department: string, theme: Theme, a: Record<string, Slide[]>, auto: AutoData): Slide[] {
     const body: Slide[] = [
-        sectionSlide({ title: `Doc Placement ${monthLabel(month)}` }, theme),
+        sectionSlide({ title: `Doc Placement ${monthLabel(month).split(" - ")[0]}`, picture: STD_ASSETS.sectionDoc }, theme),
         manual.workingArea(theme, auto),
         manual.competitorCapacity(theme),
         ...a.targetVsAchievement, ...a.areaVolume,
         ...a.farmerCapacity,
         ...a.docByMonth, ...a.runningStock, ...a.emptyFarmers,
         ...a.farmList, ...manual.ownEquipment(theme),
-        ...a.customers, ...manual.companyPolicy(theme, auto, month),
+        ...a.customers, ...a.regularCustomers, ...manual.companyPolicy(theme, auto, month),
         ...a.farmVisit,
-        sectionSlide({ title: "Analysis of Production Record" }, theme),
+        sectionSlide({ title: "Analysis of Production Record", picture: STD_ASSETS.sectionChicken }, theme),
         ...a.productionRecord, ...a.annualPerformance, ...manual.otherProduction(theme),
         ...a.feedByMonth, ...a.problemsByMonth,
         ...a.additions, ...a.cancellations,
         ...a.fcrByMonth, ...a.priceSummary,
-        sectionSlide({ title: `Problems and ${seasonOf(month)} Management` }, theme),
+        sectionSlide({ title: `Problems and ${seasonOf(month)} Management`, picture: STD_ASSETS.sectionProblems }, theme),
         ...a.seasonManagement,
         ...manual.problemsSolution(theme),
-        sectionSlide({ title: "Target and Work Plan" }, theme),
+        sectionSlide({ title: "Target and Work Plan", picture: STD_ASSETS.sectionChicken }, theme),
         manual.targets(theme, month), manual.workPlan(theme),
         manual.marketVisit(theme),
         manual.thankYou(theme),
@@ -205,7 +226,7 @@ function assemble(month: string, officerName: string, department: string, theme:
 export function buildDeck(p: { month: string; officerName: string; department: string; themeId: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(p.themeId);
     const d = newDeck({ month: p.month, officerName: p.officerName, themeId: p.themeId });
-    return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme), p.auto) };
+    return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme, branchOf(p.department)), p.auto) };
 }
 
 // Columns of a regenerated report the data cannot fill, typed by the officer: kept from the slides being replaced,
@@ -213,6 +234,7 @@ export function buildDeck(p: { month: string; officerName: string; department: s
 const TYPED_COLUMNS: Record<string, string[]> = {
     farmList: ["Quantity", "Fan", "Sprinkler/Shower", "Generator"],
     customers: ["Quantity/Pcs/Day", "Location", "Mobile", "Remark"],
+    regularCustomers: ["Location", "Mobile"],
 };
 const keyOfName = (v: string | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 export function keepTypedCells(source: string, old: Slide[], fresh: Slide[]): Slide[] {
@@ -247,73 +269,123 @@ export function keepTypedCells(source: string, old: Slide[], fresh: Slide[]): Sl
 // The report a slide shows: its generator, or the report an imported slide was recognised as.
 export const reportSourceOf = (s: Slide): string | undefined => s.source ?? s.reportSource;
 
+// What an update from the officer's data would make of a deck: `month` takes fresh values only for the deck's month
+// on month-by-month report slides (other months as the slides show them; month-merge.ts), `all` rebuilds every month
+// (the old behaviour). `differs`: earlier months where the slides and the data disagree; `restructured`: titles of
+// report slides whose table the officer changed so much it could not be matched (both decks rebuild those whole).
+// Snapshot reports (farmer lists of the month) are rebuilt whole in both.
+export type UpdatePlan = { month: Deck; all: Deck; differs: MonthDiff[]; restructured: string[] };
+export const planChanged = (p: UpdatePlan) => p.differs.length > 0 || p.restructured.length > 0;
+
 // "Update from my data" on one slide: every slide of that report (e.g. a table and its "(continued)" slides,
 // or a copy the officer made) is replaced by ONE fresh set built from `auto` for the deck's own month and DOC
 // targets, placed where the first of them was. Same rule as carryOver: the first one's `hidden` flag applies
 // to the whole set. Fresh slides use the deck's current theme. Other slides are untouched.
-// Returns the deck unchanged when the source is not a report.
-export function refreshSource(deck: Deck, source: string, auto: AutoData): Deck {
-    const built = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId))[source];
-    if (!built || !deck.slides.some((s) => reportSourceOf(s) === source)) return deck;
-    const fresh = keepTypedCells(source, deck.slides.filter((s) => reportSourceOf(s) === source), built);
-    const slides: Slide[] = [];
-    let placed = false;
-    for (const s of deck.slides) {
-        if (reportSourceOf(s) !== source) { slides.push(s); continue; }
-        if (placed) continue;
-        slides.push(...fresh.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
-        placed = true;
-    }
-    return { ...deck, slides, updatedAt: new Date().toISOString() };
+// Null when the source is not a report of this deck.
+// Reports showing the same numbers (month-figures.ts: the month's target, DOC IN, achievement): updating one updates
+// the others too, so they never disagree.
+export const LINKED_REPORTS: string[][] = [["targetVsAchievement", "areaVolume", "docByMonth"]];
+const linkedTo = (source: string) => LINKED_REPORTS.find((g) => g.includes(source)) ?? [source];
+
+export function refreshPlan(deck: Deck, source: string, auto: AutoData): UpdatePlan | null {
+    const fresh = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId), deckBranch(deck));
+    if (!fresh[source] || !deck.slides.some((s) => reportSourceOf(s) === source)) return null;
+    const group = linkedTo(source).filter((src) => fresh[src] && deck.slides.some((s) => reportSourceOf(s) === src));
+    const mms = new Map(group.map((src) => {
+        const old = deck.slides.filter((s) => reportSourceOf(s) === src);
+        return [src, { old, mm: monthMerge(src, old, keepTypedCells(src, old, fresh[src]), deck.month) }] as const;
+    }));
+    const place = (pick: "merged" | "all"): Deck => {
+        const slides: Slide[] = [];
+        const placed = new Set<string>();
+        for (const s of deck.slides) {
+            const src = reportSourceOf(s);
+            const m = src ? mms.get(src) : undefined;
+            if (!src || !m) { slides.push(s); continue; }
+            if (placed.has(src)) continue;
+            slides.push(...m.mm[pick].map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+            placed.add(src);
+        }
+        return { ...deck, slides, updatedAt: new Date().toISOString() };
+    };
+    const all = [...mms.values()];
+    return { month: place("merged"), all: place("all"), differs: sumDiffers(all.map((m) => m.mm.differs)), restructured: all.filter((m) => m.mm.restructured).map((m) => m.old[0].title ?? source) };
 }
 
-// New month from an existing deck: automatic slides are regenerated in place (same order),
-// manual slides (no `source`) are copied with new ids and last month's label ("November - 2026")
-// replaced by the new one; the title slide is copied the same way so the officer's edits survive.
-// `p.targets` holds only what was typed now; it is merged over prev.targets.
+// The deck with that report updated; `mode` "month" (default): month-by-month slides take only the deck's month.
+// Returns the deck unchanged when the source is not a report.
+export function refreshSource(deck: Deck, source: string, auto: AutoData, mode: "month" | "all" = "month"): Deck {
+    const plan = refreshPlan(deck, source, auto);
+    return plan ? plan[mode] : deck;
+}
+
+// Automatic slides added to the template later: a deck made before one of them gets it right after the slides of
+// the source it follows (once), so "From last month" and imports pick it up.
+const ADDED_AFTER: Record<string, string> = { regularCustomers: "customers" };
+
+// New month from an existing deck: automatic slides are regenerated in place (same order), manual slides (no
+// `source`) are copied with new ids and their month words moved to the new month (month-label.ts: "Targets November
+// - 2026", "Doc Placement October", "Targets December, 2026", "Jan To Dec - 2026" ...; titles and text boxes only,
+// never table cells); the title slide is copied the same way (its presenter and department lines untouched) so the
+// officer's edits survive. `p.targets` holds only what was typed now; it is merged over prev.targets.
+// Month-by-month report slides take fresh values only for the new month; earlier months of the same year keep what
+// the previous deck's slides show (month-merge.ts). Refresh (same month) uses carryOverPlan to offer "all months".
 export function carryOver(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): Deck {
+    return carryOverPlan(prev, p).month;
+}
+
+export function carryOverPlan(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): UpdatePlan {
     const theme = getTheme(prev.themeId);
     // Earlier months' targets come from the previous deck; a target typed now wins.
     const targets = { ...(prev.targets ?? {}), ...p.targets };
-    const fresh = autoSlides(p.month, p.auto, targets, theme);
-    const oldLabel = monthLabel(prev.month), newLabel = monthLabel(p.month);
-    // Replacements in order. Year-wide labels ("Jan To Dec - 2026", "January To December - 2026") move to the new
-    // year first, so the month relabel cannot turn "December - 2026" inside them into the new month. Then last
-    // month's label, then "<Season> Management" (section, contents item, photos slide) follows the new season.
-    const oldYear = prev.month.slice(0, 4), newYear = p.month.slice(0, 4);
+    const fresh = autoSlides(p.month, p.auto, targets, theme, deckBranch(prev));
+    // "<Season> Management" (section, contents item, photos slide) follows the new season.
     const oldSeason = seasonOf(prev.month), newSeason = seasonOf(p.month);
-    const pairs: [string, string][] = [
-        ...(oldYear !== newYear ? [[`To Dec - ${oldYear}`, `To Dec - ${newYear}`], [`To December - ${oldYear}`, `To December - ${newYear}`]] as [string, string][] : []),
-        ...(oldLabel && oldLabel !== newLabel ? [[oldLabel, newLabel]] as [string, string][] : []),
-        ...(oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] as [string, string][] : []),
-    ];
-    const relabel = (t: string) => pairs.reduce((acc, [a, b]) => acc.split(a).join(b), t);
+    const pairs: [string, string][] = oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] : [];
+    // "Targets December, 2026" names the month after the deck's (targetsMonthLabel): it moves with that month
+    const after = (m: string) => { const [y, n] = m.split("-").map(Number); return n === 12 ? `${y + 1}-01` : `${y}-${String(n + 1).padStart(2, "0")}`; };
+    const editsOf = (t: string) => {
+        const next = /^\s*Targets\b/.test(t) ? monthEdits(t, after(prev.month), after(p.month)) : [];
+        return next.length ? next : monthEdits(t, prev.month, p.month);
+    };
+    const relabel = (t: string) => {
+        const edits = editsOf(t);
+        const moved = [...edits].reverse().reduce((acc, e) => acc.slice(0, e.start) + e.text + acc.slice(e.end), t);
+        return pairs.reduce((acc, [a, b]) => acc.split(a).join(b), moved);
+    };
     // Formatted text keeps its formatting: each replacement takes the style of the first character it replaces.
-    const relabelText = (e: TextElement, onlyExact: boolean): TextElement => {
-        if (onlyExact) return e.text === oldLabel ? { ...e, ...setPlainText(e, newLabel) } : e;
+    const relabelText = (e: TextElement): TextElement => {
         const text = relabel(e.text);
         if (text === e.text) return e;
         if (!e.runs) return { ...e, text };
-        const runs = pairs.reduce((acc, [a, b]) => replaceInRuns(acc, a, b), runsOf(e));
+        let runs = runsOf(e), cur = e.text;
+        for (const ed of [...editsOf(e.text)].reverse()) {
+            cur = cur.slice(0, ed.start) + ed.text + cur.slice(ed.end);
+            runs = applyTextEdit(runs, cur);
+        }
+        runs = pairs.reduce((acc, [a, b]) => replaceInRuns(acc, a, b), runs);
         return { ...e, text, runs: compactRuns(runs) };
     };
-    const copy = (s: Slide, onlyExact: boolean): Slide => ({
+    const KEEP_ON_TITLE = new Set(["presenter", "presenterLabel", "department"]);
+    const copy = (s: Slide): Slide => ({
         ...s,
         id: newId(),
-        title: onlyExact || s.title == null ? s.title : relabel(s.title),
-        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" ? e : relabelText(e, onlyExact)))),
+        title: s.title == null ? s.title : relabel(s.title),
+        elements: withNewIds(s.elements.map((e) => (e.kind !== "text" || (s.type === "title" && e.slot && KEEP_ON_TITLE.has(e.slot)) ? e : relabelText(e)))),
     });
     const used = new Set<string>();
-    const slides: Slide[] = [];
+    const has = new Set(prev.slides.map((s) => s.source).filter(Boolean));
+    const slides: Slide[] = [];   // month-merged
+    const allSlides: Slide[] = [];   // every month fresh
+    const differs: MonthDiff[][] = [];
+    const restructured: string[] = [];
+    const push = (merged: Slide[], all = merged) => { slides.push(...merged); allSlides.push(...all); };
     for (const s of prev.slides) {
-        if (s.type === "title") {
-            // Only the month line changes; presenter, department and any styling edits stay.
-            slides.push(copy(s, true));
-        } else if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
+        if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
             // Decks built before the seasonal slides had two empty photo cards here (no photo added, only the logo):
             // the season pair takes its place.
             if (!used.has("seasonManagement")) {
-                slides.push(...fresh.seasonManagement);
+                push(fresh.seasonManagement);
                 used.add("seasonManagement");
             }
         } else if (s.source && fresh[s.source]) {
@@ -322,14 +394,30 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
             // first of them was. The first one's `hidden` flag applies to the whole fresh set.
             if (!used.has(s.source)) {
                 const src = s.source;
-                const set = keepTypedCells(src, prev.slides.filter((x) => x.source === src), fresh[src]);
-                slides.push(...set.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+                const old = prev.slides.filter((x) => x.source === src);
+                const mm = monthMerge(src, old, keepTypedCells(src, old, fresh[src]), p.month, prev.month);
+                const hide = (list: Slide[]) => list.map((f) => (s.hidden ? { ...f, hidden: true } : f));
+                push(hide(mm.merged), hide(mm.all));
+                differs.push(mm.differs);
+                if (mm.restructured) restructured.push(s.title ?? src);
                 used.add(s.source);
+                // a newer automatic slide that belongs after this one, missing from the old deck
+                for (const [added, after] of Object.entries(ADDED_AFTER)) {
+                    if (after === src && !has.has(added) && !used.has(added) && fresh[added]) {
+                        push(fresh[added]);
+                        used.add(added);
+                    }
+                }
             }
         } else {
-            slides.push(copy(s, false));
+            push([copy(s)]);
         }
     }
     const d = newDeck({ month: p.month, officerName: prev.officerName, themeId: prev.themeId });
-    return { ...d, slides, targets, carriedFromDeckId: prev.id };
+    return {
+        month: { ...d, slides, targets, carriedFromDeckId: prev.id },
+        all: { ...d, slides: allSlides, targets, carriedFromDeckId: prev.id },
+        differs: sumDiffers(differs),
+        restructured,
+    };
 }

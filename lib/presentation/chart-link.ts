@@ -1,13 +1,28 @@
 // Charts and the tables that mirror their data. A table with `linkedChartId` is rewritten from that
-// chart every time the chart's data is saved, so the two never disagree. Pure functions on a slide.
-import { newId, SLIDE_H, SLIDE_W, type ChartElement, type ChartSeries, type Slide, type SlideElement, type TableElement } from "./model";
+// chart every time the chart's data is saved, so the two never disagree. A table that also has a `chartMap`
+// (import-link.ts: an imported table in its own layout) is never rewritten: only its mapped cells follow the chart,
+// and editing those cells updates the chart (applyTableEdit). Pure functions on a slide.
+import { chartDataToTable, keepColours, matchChartTable, tableEditToChart } from "./import-link";
+import { newId, SLIDE_H, SLIDE_W, type ChartElement, type ChartMap, type ChartSeries, type Slide, type SlideElement, type TableElement, type TableMerge } from "./model";
 import { themed, type Theme } from "./themes";
 
 const ROW_H = 38;
 const GAP = 20;
 
-export function chartTableRows(chart: Pick<ChartElement, "categories" | "series">): string[][] {
-    return [["", ...chart.categories], ...chart.series.map((s) => [s.name, ...chart.categories.map((_, i) => (s.values[i] == null ? "" : String(s.values[i])))])];
+export const TOTAL_HEADER = "Total";
+// A series' total for the table: the sum of its values, to 2 decimals; "" when it has none.
+const seriesTotal = (values: (number | null)[], n: number) => {
+    const v = values.slice(0, n).filter((x): x is number => x != null && Number.isFinite(x));
+    return v.length ? String(Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100) : "";
+};
+
+// The table rows of a chart; with `tableTotal`, a last "Total" column.
+export function chartTableRows(chart: Pick<ChartElement, "categories" | "series" | "tableTotal">): string[][] {
+    const total = !!chart.tableTotal;
+    return [
+        ["", ...chart.categories, ...(total ? [TOTAL_HEADER] : [])],
+        ...chart.series.map((s) => [s.name, ...chart.categories.map((_, i) => (s.values[i] == null ? "" : String(s.values[i]))), ...(total ? [seriesTotal(s.values, chart.categories.length)] : [])]),
+    ];
 }
 
 export function linkedTable(slide: Slide, chartId: string): TableElement | undefined {
@@ -16,13 +31,18 @@ export function linkedTable(slide: Slide, chartId: string): TableElement | undef
 
 const fitHeight = (t: TableElement, rows: number) => Math.max(t.h, Math.min(SLIDE_H - t.y - 10, ROW_H * rows));
 
-// Saves new chart data and rewrites every table linked to that chart.
+// Saves new chart data and rewrites every table linked to that chart (a cell-mapped table: only its mapped cells).
 export function applyChartData(slide: Slide, chartId: string, data: { categories: string[]; series: ChartSeries[] }): Slide {
-    const rows = chartTableRows(data);
+    const chart = slide.elements.find((e): e is ChartElement => e.id === chartId && e.kind === "chart");
+    const rows = chartTableRows({ ...data, tableTotal: chart?.tableTotal });
     return {
         ...slide,
         elements: slide.elements.map((e) => {
             if (e.id === chartId && e.kind === "chart") return { ...e, categories: data.categories, series: data.series };
+            if (e.kind === "table" && e.linkedChartId === chartId && e.chartMap && chart) {
+                const t = chartDataToTable(e.rows, e.chartMap, chart, data);
+                return { ...e, rows: t.rows, chartMap: t.map };
+            }
             if (e.kind === "table" && e.linkedChartId === chartId) return { ...e, rows, headerRow: true, merges: undefined, h: fitHeight(e, rows.length) };
             return e;
         }),
@@ -37,7 +57,7 @@ export function toggleTableLink(slide: Slide, chartId: string, theme: Theme): Sl
     const rows = chartTableRows(chart);
     const linked = linkedTable(slide, chartId);
     if (linked) {
-        return { ...slide, elements: slide.elements.map((e) => (e.id === linked.id ? { ...e, linkedChartId: undefined } : e)) };
+        return { ...slide, elements: slide.elements.map((e) => (e.id === linked.id ? unlinkTable(linked) : e)) };
     }
     const free = slide.elements.find((e): e is TableElement => e.kind === "table" && !e.linkedChartId);
     if (free) {
@@ -50,6 +70,9 @@ export function toggleTableLink(slide: Slide, chartId: string, theme: Theme): Sl
                 elements: slide.elements.map((e) => (e.id === chart.id ? { ...chart, ...fromTable } : e.id === free.id ? { ...free, linkedChartId: chartId } : e)),
             };
         }
+        // A table that already shows the chart's numbers in its own layout is linked cell by cell, not rewritten.
+        const map = nonDestructiveMap(chart, free);
+        if (map) return { ...slide, elements: slide.elements.map((e) => (e.id === free.id ? { ...free, linkedChartId: chartId, chartMap: map } : e)) };
         return { ...slide, elements: slide.elements.map((e) => (e.id === free.id ? { ...free, linkedChartId: chartId, rows, headerRow: true, merges: undefined, h: fitHeight(free, rows.length) } : e)) };
     }
     const y = Math.min(chart.y + chart.h + GAP, SLIDE_H - ROW_H * 2 - 10);
@@ -59,6 +82,43 @@ export function toggleTableLink(slide: Slide, chartId: string, theme: Theme): Sl
         rotation: 0, z: Math.max(0, ...slide.elements.map((e) => e.z)) + 1, style: { fontSize: 10, ...themed(theme, { color: "bodyColor" }) }, slot: "table",
     };
     return { ...slide, elements: [...slide.elements, table] };
+}
+
+// The cell map for linking `table` to `chart` without rewriting it, when rewriting it (the classic link) would lose
+// something: merged cells, or cells the chart does not hold (a Total column, a % achieved, a note row).
+function nonDestructiveMap(chart: Pick<ChartElement, "categories" | "series">, table: TableElement): ChartMap | null {
+    const map = matchChartTable(chart, table)?.map;
+    if (!map) return null;
+    const held = new Set([...map.categories, ...map.series, ...map.values.flat()].filter((c) => !!c).map((c) => `${c![0]},${c![1]}`));
+    const extra = table.rows.some((r, i) => r.some((cell, j) => cell.trim() !== "" && !held.has(`${i},${j}`)));
+    return extra || !!table.merges?.length ? map : null;
+}
+
+// A table no longer linked to its chart (keeps its cells).
+export function unlinkTable(t: TableElement): TableElement {
+    const { linkedChartId: _l, chartMap: _m, ...rest } = t;
+    return rest;
+}
+
+/**
+ * The officer saved a table (the table editor). A table linked cell by cell (chartMap) updates its chart from the
+ * mapped cells that changed and recomputes its Total / % cells; it is unlinked when none of its mapped cells is left.
+ * Any other table just takes the new cells.
+ */
+export function applyTableEdit(slide: Slide, tableId: string, rows: string[][], merges?: TableMerge[]): Slide {
+    const table = slide.elements.find((e): e is TableElement => e.id === tableId && e.kind === "table");
+    if (!table) return slide;
+    const cells = { rows, merges: merges?.length ? merges : undefined };
+    const chart = table.linkedChartId && table.chartMap ? slide.elements.find((e): e is ChartElement => e.id === table.linkedChartId && e.kind === "chart") : undefined;
+    if (!chart || !table.chartMap) return { ...slide, elements: slide.elements.map((e) => (e.id === tableId ? { ...table, ...cells } : e)) };
+    const r = tableEditToChart(chart, table.rows, rows, table.chartMap);
+    if (!r) return { ...slide, elements: slide.elements.map((e) => (e.id === tableId ? { ...unlinkTable(table), ...cells } : e)) };
+    const colours = keepColours(chart, r.keptSeries);
+    return {
+        ...slide,
+        elements: slide.elements.map((e) => (e.id === tableId ? { ...table, ...cells, rows: r.rows, chartMap: r.map }
+            : e.id === chart.id ? { ...chart, ...r.data, ...(colours ? { seriesColors: colours } : {}) } : e)),
+    };
 }
 
 export const chartIsEmpty = (c: Pick<ChartElement, "series">) => c.series.every((s) => s.values.every((v) => v == null));
@@ -76,7 +136,9 @@ export function cellNumber(cell: string): number | null {
 // Null when the table has no numbers at all.
 export function tableChartData(t: Pick<TableElement, "rows">): { categories: string[]; series: ChartSeries[] } | null {
     if (t.rows.length < 2) return null;
-    const width = Math.max(...t.rows.map((r) => r.length));
+    let width = Math.max(...t.rows.map((r) => r.length));
+    // a "Total" column (chartTableRows with tableTotal) is not a category
+    if (width > 2 && (t.rows[0][width - 1] ?? "").trim().toLowerCase() === TOTAL_HEADER.toLowerCase()) width--;
     const categories = Array.from({ length: width - 1 }, (_, i) => (t.rows[0][i + 1] ?? "").trim());
     const series = t.rows.slice(1)
         .map((r, i) => ({ name: (r[0] ?? "").trim() || `Series ${i + 1}`, values: categories.map((_, j) => cellNumber(r[j + 1] ?? "")) }))
@@ -144,11 +206,14 @@ export function chartFromTable(slide: Slide, tableId: string): { slide: Slide; c
         ...rect, rotation: 0, z: Math.max(0, ...kept.map((e) => e.z)) + 1, style: { fontSize: 10 }, slot: "chart",
     };
     return {
-        slide: { ...slide, elements: [...kept.map((e) => (e.id === table.id ? { ...table, ...tablePatch, linkedChartId: chart.id } : e)), chart] },
+        // A table with its own layout (a Total column, units...) is linked cell by cell, so chart edits never rewrite it.
+        slide: { ...slide, elements: [...kept.map((e) => (e.id === table.id ? { ...table, ...tablePatch, linkedChartId: chart.id, ...withMap(nonDestructiveMap(chart, table)) } : e)), chart] },
         chartId: chart.id,
         replaced: slide.elements.length - kept.length,
     };
 }
+
+const withMap = (m: ChartMap | null) => (m ? { chartMap: m } : {});
 
 export function setSeriesColor(chart: ChartElement, index: number, color: string | null): ChartElement {
     const colors = Array.from({ length: Math.max(chart.series.length, index + 1) }, (_, i) => chart.seriesColors?.[i] ?? null);
@@ -156,4 +221,9 @@ export function setSeriesColor(chart: ChartElement, index: number, color: string
     return { ...chart, seriesColors: colors };
 }
 
-export const seriesColor = (chart: ChartElement, i: number, palette: string[]) => chart.seriesColors?.[i] ?? palette[i % palette.length];
+// A series' own colour: a hex, or a palette slot "chart1".."chart9" (follows the theme), else the palette in order.
+export const seriesColor = (chart: ChartElement, i: number, palette: string[]) => {
+    const c = chart.seriesColors?.[i];
+    const slot = c ? /^chart([1-9])$/.exec(c) : null;
+    return slot ? palette[(Number(slot[1]) - 1) % palette.length] : c ?? palette[i % palette.length];
+};

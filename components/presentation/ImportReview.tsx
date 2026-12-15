@@ -7,12 +7,14 @@ import { AppModal } from "@/components/ui/app-modal";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { checkDrawnChart, drawnChartNote } from "@/lib/presentation/drawn-chart";
+import { linkImportedCharts, mappedLinkCount } from "@/lib/presentation/import-link";
 import { LOGO_URI } from "@/lib/presentation/layouts";
 import { monthLabel, SLIDE_H, SLIDE_W } from "@/lib/presentation/model";
 import type { ImportResult } from "@/lib/presentation/pptx-import";
 import { getTheme } from "@/lib/presentation/themes";
-import { AlertTriangle, BarChart3, RefreshCw, Table2, X } from "lucide-react-native";
-import { memo, useMemo, useState } from "react";
+import { AlertTriangle, BarChart3, Link2, RefreshCw, Table2, X } from "lucide-react-native";
+import { memo, useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -27,14 +29,18 @@ type Props = {
     initialMonth: string;
     busy: boolean;
     onCancel: () => void;
-    onCreate: (p: { month: string; updateReports: boolean }) => void;
+    onCreate: (p: { month: string; updateReports: boolean; fillDrawn: number[] }) => void;
 };
 
 export function ImportReview({ result, fileName, initialMonth, busy, onCancel, onCreate }: Props) {
     const insets = useSafeAreaInsets();
     const [month, setMonth] = useState(initialMonth);
-    // Recognised report slides are rebuilt from the officer's data by default; off, all of them stay as imported.
-    const [updateReports, setUpdateReports] = useState(true);
+    // Off by default: the file's slides stay exactly as imported. On, recognised report slides are synced from the
+    // officer's data (this month only; earlier months keep the file's values).
+    const [updateReports, setUpdateReports] = useState(false);
+    // slides whose drawn chart disagrees with the table and the officer chose "Fill table from chart, then link"
+    const [fillDrawn, setFillDrawn] = useState<number[]>([]);
+    const setFill = useCallback((i: number, on: boolean) => setFillDrawn((f) => (on ? [...f.filter((x) => x !== i), i] : f.filter((x) => x !== i))), []);
     const theme = useMemo(() => getTheme(result?.deck.themeId ?? "newhope"), [result]);
     if (!result) return null;
     const monthOk = isValidMonth(month);
@@ -59,15 +65,15 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
             </View>
             {recognised.length > 0 && (
                 <Pressable onPress={() => setUpdateReports((v) => !v)} disabled={busy} accessibilityRole="switch" accessibilityState={{ checked: updateReports }}
-                    accessibilityLabel="Update report slides from my data"
+                    accessibilityLabel="Sync report slides from my data"
                     className="flex-row items-center gap-3 rounded-2xl border border-border/50 bg-card px-4 py-3 active:opacity-80">
                     <Icon as={RefreshCw} size={18} className="text-primary" />
                     <View className="flex-1">
-                        <Text className="text-sm font-semibold text-foreground">Update report slides from my data</Text>
+                        <Text className="text-sm font-semibold text-foreground">Sync report slides from my data</Text>
                         <Text variant="muted" className="text-[11px] leading-4">
                             {updateReports
-                                ? `${recognised.length} report slide${recognised.length === 1 ? " is" : "s are"} rebuilt from your reports for this month.`
-                                : `${recognised.length} report slide${recognised.length === 1 ? " stays" : "s stay"} as imported. You can update one later from its menu.`}
+                                ? `${recognised.length} report slide${recognised.length === 1 ? " is" : "s are"} synced: this month's numbers from your reports, earlier months keep the file's values.`
+                                : `${recognised.length} report slide${recognised.length === 1 ? " stays" : "s stay"} as imported. You can sync one later from its menu.`}
                         </Text>
                     </View>
                     <Switch value={updateReports} onValueChange={setUpdateReports} disabled={busy} trackColor={{ false: "#9CA3AF", true: PRIMARY }} thumbColor="#FFFFFF" />
@@ -112,6 +118,8 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
                             skipped={item.skipped}
                             recognised={!!item.recognisedSource}
                             updating={updateReports}
+                            fill={fillDrawn.includes(item.slideIndex)}
+                            onFill={setFill}
                         />
                     )}
                 />
@@ -119,7 +127,7 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
                     <Pressable accessibilityRole="button" onPress={onCancel} disabled={busy} className="flex-1 h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
                         <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">Cancel</Text>
                     </Pressable>
-                    <Button onPress={() => onCreate({ month, updateReports: updateReports && recognised.length > 0 })} disabled={busy || !monthOk} className="flex-1 h-12 rounded-2xl">
+                    <Button onPress={() => onCreate({ month, updateReports: updateReports && recognised.length > 0, fillDrawn })} disabled={busy || !monthOk} className="flex-1 h-12 rounded-2xl">
                         {busy ? <ActivityIndicator color="#fff" /> : <Text className="font-bold uppercase tracking-wider text-xs">Create deck</Text>}
                     </Button>
                 </View>
@@ -134,11 +142,16 @@ const hasPictures = (slide: ImportResult["deck"]["slides"][number]) =>
 
 const Separator = () => <View className="h-3" />;
 
-const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, recognised, updating }: {
+const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, recognised, updating, fill, onFill }: {
     index: number; slide: ImportResult["deck"]["slides"][number]; theme: ReturnType<typeof getTheme>; title: string; skipped: string[];
-    recognised: boolean; updating: boolean;
+    recognised: boolean; updating: boolean; fill: boolean; onFill: (index: number, on: boolean) => void;
 }) {
     const on = recognised && updating;
+    // charts that get linked to their table when the deck is made (import-apply.ts)
+    const links = useMemo(() => mappedLinkCount(linkImportedCharts(slide)), [slide]);
+    // a chart drawn with shapes: replaced by a real linked chart, or a note on how it differs from the table
+    const drawn = useMemo(() => checkDrawnChart(slide), [slide]);
+    const drawnNote = drawnChartNote(drawn);
     return (
         <View className="rounded-2xl border border-border/50 bg-card p-3 gap-3">
             <View className="flex-row gap-3">
@@ -160,6 +173,33 @@ const SlideRow = memo(function SlideRow({ index, slide, theme, title, skipped, r
                 <View className="flex-row gap-2 rounded-xl bg-muted/40 px-3 py-2">
                     <Icon as={Table2} size={14} className="text-muted-foreground mt-0.5" />
                     <Text variant="muted" className="flex-1 text-[11px] leading-4">Has pictures — select one in the editor and use AI → Convert to table if it shows a table.</Text>
+                </View>
+            )}
+            {!on && links > 0 && (
+                <View className="flex-row gap-2 rounded-xl bg-primary/10 px-3 py-2">
+                    <Icon as={Link2} size={14} className="text-primary mt-0.5" />
+                    <Text className="flex-1 text-[11px] leading-4 text-primary">Chart and table linked: editing the table updates the chart.</Text>
+                </View>
+            )}
+            {!on && drawn && drawnNote && (
+                <View className={`gap-2 rounded-xl px-3 py-2 ${drawn.kind === "differ" ? "bg-amber-500/10" : drawn.kind === "agree" ? "bg-primary/10" : "bg-muted/40"}`}>
+                    <View className="flex-row gap-2">
+                        <Icon as={drawn.kind === "differ" ? AlertTriangle : drawn.kind === "agree" ? Link2 : BarChart3} size={14}
+                            className={`mt-0.5 ${drawn.kind === "differ" ? "text-amber-600" : drawn.kind === "agree" ? "text-primary" : "text-muted-foreground"}`} />
+                        <Text className={`flex-1 text-[11px] leading-4 ${drawn.kind === "differ" ? "text-amber-700" : drawn.kind === "agree" ? "text-primary" : "text-muted-foreground"}`}>
+                            {drawnNote}
+                        </Text>
+                    </View>
+                    {drawn.kind === "differ" && (
+                        <View className="flex-row gap-2">
+                            {([[false, "Keep as is"], [true, "Fill table from chart, then link"]] as const).map(([value, label]) => (
+                                <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: fill === value }} onPress={() => onFill(index, value)}
+                                    className={`rounded-full border px-3 py-1 active:opacity-80 ${fill === value ? "border-primary bg-primary/10" : "border-border bg-card"}`}>
+                                    <Text className={`text-[11px] font-semibold ${fill === value ? "text-primary" : "text-muted-foreground"}`}>{label}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    )}
                 </View>
             )}
             {skipped.length > 0 && (

@@ -35,7 +35,9 @@ export const COLOR_TOKENS = [
     "tableHeaderFill", "tableHeaderColor", "tableStripe", "tableRow", "tableBorder", "gridColor", "cardFill", "cardBorder",
 ] as const;
 export type ColorToken = (typeof COLOR_TOKENS)[number];
-export type ColorRole = ColorToken | `${ColorToken}@${string}`;
+// The theme's chart colours as roles: "chart1" is chartColors[0] (wrapping round), e.g. the area cards' colours.
+export type ChartToken = "chart1" | "chart2" | "chart3" | "chart4";
+export type ColorRole = ColorToken | ChartToken | `${ColorToken | ChartToken}@${string}`;
 
 // Matches the reference monthly deck (New Hope green).
 export const NEW_HOPE_GREEN: Theme = {
@@ -161,8 +163,10 @@ const isToken = (k: string): k is ColorToken => (COLOR_TOKENS as readonly string
 // "accent@40" -> theme.accent + "40". Unknown token -> undefined.
 export function roleColor(theme: Theme, role: string): string | undefined {
     const [token, alpha] = role.split("@");
-    if (!isToken(token)) return undefined;
-    return alpha ? `${theme[token]}${alpha}` : theme[token];
+    const chart = /^chart([1-9])$/.exec(token);
+    const base = chart ? theme.chartColors[(Number(chart[1]) - 1) % theme.chartColors.length] : isToken(token) ? theme[token] : undefined;
+    if (!base) return undefined;
+    return alpha ? `${base}${alpha}` : base;
 }
 
 type ColorProp = "color" | "fill" | "borderColor";
@@ -285,7 +289,7 @@ export function restyleDeck(deck: Deck, toThemeId: string): Deck {
 
 // ---------------------------------------------------------------- contrast (WCAG 2)
 
-function luminance(hexColor: string): number {
+export function luminance(hexColor: string): number {
     const h = hexColor.replace("#", "").slice(0, 6);
     const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -294,4 +298,51 @@ function luminance(hexColor: string): number {
 export function contrastRatio(a: string, b: string): number {
     const la = luminance(a), lb = luminance(b);
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+// "#RRGGBB" mixed: `alpha` (0-1) of `top` over `bottom`.
+export function blend(top: string, bottom: string, alpha: number): string {
+    const ch = (h: string, i: number) => parseInt(h.replace("#", "").slice(i, i + 2), 16);
+    const out = [0, 2, 4].map((i) => Math.round(alpha * ch(top, i) + (1 - alpha) * ch(bottom, i)));
+    return `#${out.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
+// Background pictures sit under a wash of the slide colour so its text stays readable. The wash is as light as it
+// can be: the lowest opacity at which every text colour keeps `minContrast` against the wash over the darkest and the
+// lightest picture possible (black and white), between 35% and 80%. The alpha byte for a role ("titleBackground@8C").
+export const WASH_MIN = 0x59, WASH_MAX = 0xcc;
+export function washAlpha(wash: string, texts: string[], minContrast = 3): number {
+    for (let a = WASH_MIN; a <= WASH_MAX; a++) {
+        const ok = ["#404040", "#C0C0C0"].every((photo) => {
+            const bg = blend(wash, photo, a / 255);
+            return texts.every((t) => contrastRatio(t, bg) >= minContrast);
+        });
+        if (ok) return a;
+    }
+    return WASH_MAX;
+}
+export const washRole = (theme: Theme, token: ColorToken, texts: string[]): ColorRole =>
+    `${token}@${washAlpha(theme[token], texts).toString(16).toUpperCase().padStart(2, "0")}` as ColorRole;
+
+// The colour most of a text is written in: the colour covering the most non-space characters (runs without their own
+// colour count as `base`).
+export function dominantColor(runs: { t: string; c?: string }[], base: string): string {
+    const count = new Map<string, number>();
+    for (const r of runs) {
+        const c = (r.c ?? base).toUpperCase();
+        count.set(c, (count.get(c) ?? 0) + r.t.replace(/\s/g, "").length);
+    }
+    let best = base.toUpperCase(), n = -1;
+    for (const [c, k] of count) if (k > n) { best = c; n = k; }
+    return best;
+}
+
+export const EDITOR_DARK = "#1F2933";
+// Background of a box the officer types styled text in: the slide colour behind the text (`preferred`) when the text
+// reads on it; otherwise dark for light text (relative luminance over 0.6: `dark`, e.g. the theme's title background,
+// when the text reads on it, else EDITOR_DARK) and white for dark text.
+export function editorBackground(textColor: string, preferred: string, dark: string = EDITOR_DARK): string {
+    if (contrastRatio(textColor, preferred) >= 3) return preferred;
+    if (luminance(textColor) > 0.6) return contrastRatio(textColor, dark) >= 3 ? dark : EDITOR_DARK;
+    return "#FFFFFF";
 }

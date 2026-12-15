@@ -227,17 +227,18 @@ assert.deepEqual(mergesOf({ rows: [["a"]] }), []);
     ] };
     const t = tableOf(G.runningStock(active, theme)[0]);
     assert.deepEqual(t.rows.map((r) => r[0]), ["Farmer", "BABUL", "MAIMUNA POULTRY", "", ""]);
-    assert.deepEqual(t.rows[2], ["MAIMUNA POULTRY", "1200", "1", "186.00", "29/11/2026"]);
-    assert.deepEqual(t.rows[3], ["", "1000", "15", "", ""]);
-    assert.deepEqual(t.merges, [{ r: 2, c: 0, rowSpan: 3, colSpan: 1 }, { r: 2, c: 3, rowSpan: 3, colSpan: 1 }, { r: 2, c: 4, rowSpan: 3, colSpan: 1 }],
-        "farmer name, main stock and last update merged over the farmer's cycles");
+    assert.deepEqual(t.rows[0], ["Farmer", "DOC", "Age", "Main Stock (bags)"], "no Last Stock Updated column");
+    assert.deepEqual(t.rows[2], ["MAIMUNA POULTRY", "1200", "1", "186.00"]);
+    assert.deepEqual(t.rows[3], ["", "1000", "15", ""]);
+    assert.deepEqual(t.merges, [{ r: 2, c: 0, rowSpan: 3, colSpan: 1 }, { r: 2, c: 3, rowSpan: 3, colSpan: 1 }],
+        "farmer name and main stock merged over the farmer's cycles");
     const single = tableOf(G.runningStock({ items: [active.items[2]] }, theme)[0]);
     assert.equal(single.merges, undefined, "one cycle each: no merges");
     // the report through "From last month" (carryOver) and "Update from my data" (refreshSource)
     const auto = { ...EMPTY_AUTO, active } as AutoData;
     const deck = buildDeck({ month: "2026-11", officerName: "T", department: "D", themeId: "newhope", targets: {}, auto });
     const rs = (d: typeof deck) => d.slides.filter((x) => x.source === "runningStock").map(tableOf);
-    assert.equal(rs(deck)[0].merges?.length, 3);
+    assert.equal(rs(deck)[0].merges?.length, 2);
     const next = carryOver(deck, { month: "2026-12", auto, targets: {} });
     assert.deepEqual(rs(next)[0].merges, rs(deck)[0].merges, "carried over: merges rebuilt");
     const refreshed = refreshSource(deck, "runningStock", { ...auto, active: { items: [active.items[2]] } } as AutoData);

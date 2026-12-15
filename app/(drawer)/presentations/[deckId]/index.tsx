@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { deckJob, infographicJob, photoTableJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
-import { ActionSheet, ConfirmSheet, type SheetAction } from "@/components/presentation/EditModals";
+import { ActionSheet, ConfirmSheet, MonthUpdateSheet, type SheetAction } from "@/components/presentation/EditModals";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
 import { ThemeSheet } from "@/components/presentation/ThemePicker";
 import { DRAG_DELAY, SortableGrid } from "@/components/presentation/SortableGrid";
@@ -14,7 +14,8 @@ import { chartTableSlide, photosSlide, sectionSlide, tableSlides, textSlide } fr
 import { addSlide, duplicateSlide, moveSlide, newId, removeSlide, SLIDE_H, SLIDE_W, updateSlide, type Deck, type Slide } from "@/lib/presentation/model";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { afterNextPaint, lockBeforeNavigating, setRotationBackground, useOrientationGate } from "@/lib/presentation/orientation";
-import { carryOver, refreshSource, reportSourceOf } from "@/lib/presentation/templates";
+import { carryOverPlan, refreshPlan, refreshSource, reportSourceOf, type AutoData, type UpdatePlan } from "@/lib/presentation/templates";
+import { SYNC_ACTIONS, type SyncMode } from "@/components/presentation/sync-actions";
 import { useReportData } from "@/components/presentation/use-report-data";
 import { getTheme, restyleDeck, type Theme } from "@/lib/presentation/themes";
 import { useDeck } from "@/lib/presentation/use-deck";
@@ -106,7 +107,8 @@ export default function SlideSorterScreen() {
 
     const [menuFor, setMenuFor] = useState<number | null>(null);
     const [addAt, setAddAt] = useState<number | null>(null);   // insert position while the add sheet is open
-    const [confirm, setConfirm] = useState<null | { kind: "refresh" } | { kind: "deleteSlide"; slideId: string; index: number }>(null);
+    const [confirm, setConfirm] = useState<null | { kind: "deleteSlide"; slideId: string; index: number }>(null);
+    const [syncOpen, setSyncOpen] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [themeOpen, setThemeOpen] = useState(false);
     const [exporting, setExporting] = useState(false);
@@ -173,37 +175,62 @@ export default function SlideSorterScreen() {
     // Dropping a dragged slide: one undo step.
     const onMove = useCallback((from: number, to: number) => commit((d) => moveSlide(d, from, to)), [commit]);
 
-    const refresh = async () => {
+    // Month-by-month report slides take fresh values only for the deck's month; when the data disagrees with
+    // what the slides show for other months (or a report table was restructured), one sheet asks first.
+    const [monthAsk, setMonthAsk] = useState<null | { scope: "slide" | "deck"; source?: string; auto: AutoData; plan: UpdatePlan }>(null);
+    // Same month, so manual slides are only re-id'd; automatic slides are rebuilt in place with the deck's own
+    // DOC targets. id, title and createdAt stay. One undo step.
+    const applyRefresh = useCallback((auto: AutoData, mode: "month" | "all") => commit((d) => {
+        const fresh = carryOverPlan(d, { month: d.month, auto, targets: {} })[mode];
+        return { ...d, slides: fresh.slides, targets: fresh.targets, updatedAt: fresh.updatedAt };
+    }), [commit]);
+
+    // Sync the whole deck: "month" fills only the deck's month on month-by-month slides (earlier months stay as
+    // shown), "all" rebuilds every month. A report table the officer restructured is asked about first.
+    const refresh = async (mode: SyncMode) => {
         if (!deck || loading || refreshing) return;
         setRefreshing(true);
         try {
             const auto = await reportData(deck.month);
             if (!auto) return;
-            commit((d) => {
-                // Same month, so manual slides are only re-id'd; automatic slides are rebuilt in place
-                // with the deck's own DOC targets. id, title and createdAt stay.
-                const fresh = carryOver(d, { month: d.month, auto, targets: {} });
-                return { ...d, slides: fresh.slides, targets: fresh.targets, updatedAt: fresh.updatedAt };
-            });
-            toast.success("Slides updated from your reports");
+            if (mode === "month") {
+                const plan = carryOverPlan(deck, { month: deck.month, auto, targets: {} });
+                if (plan.restructured.length) { setMonthAsk({ scope: "deck", auto, plan }); return; }
+            }
+            applyRefresh(auto, mode);
+            toast.success(mode === "month" ? "This month's data synced. Undo goes back." : "Whole year synced from your reports. Undo goes back.");
         } finally {
             setRefreshing(false);
         }
     };
 
-    // One report slide (and its "(continued)" slides) rebuilt from the officer's data: one undo step.
-    const updateFromData = async (slide: Slide) => {
+    // One report slide (and its "(continued)" slides) synced from the officer's data: one undo step.
+    const updateFromData = async (slide: Slide, mode: SyncMode) => {
         const source = reportSourceOf(slide);
         if (!deck || !source || updating || refreshing) return;
         setUpdating(slide.id);
         try {
             const auto = await reportData(deck.month);
             if (!auto) return;
-            commit((d) => refreshSource(d, source, auto));
-            toast.success("Slide updated from your reports");
+            if (mode === "month") {
+                const plan = refreshPlan(deck, source, auto);
+                if (plan && plan.restructured.length) { setMonthAsk({ scope: "slide", source, auto, plan }); return; }
+            }
+            commit((d) => refreshSource(d, source, auto, mode));
+            toast.success(mode === "month" ? "This month's data synced. Undo goes back." : "Whole year synced from your reports. Undo goes back.");
         } finally {
             setUpdating(null);
         }
+    };
+
+    const answerMonthAsk = (mode: "month" | "all") => {
+        const a = monthAsk;
+        setMonthAsk(null);
+        if (!a) return;
+        if (a.source) commit((d) => refreshSource(d, a.source!, a.auto, mode));
+        else applyRefresh(a.auto, mode);
+        const what = a.scope === "deck" ? "Slides" : "Slide";
+        toast.success(mode === "month" && a.plan.differs.length ? `${what} updated for this month` : `${what} updated from your reports`);
     };
 
     // Back from the sorter goes to the deck list. The sorter is the first screen of its own Stack inside the
@@ -246,7 +273,7 @@ export default function SlideSorterScreen() {
     const menuSlide = menuFor != null ? deck.slides[menuFor] : undefined;
     const menuActions: SheetAction[] = menuSlide && menuFor != null ? [
         { label: "Edit", icon: Pencil, onPress: () => openEditor(menuFor) },
-        ...(reportSourceOf(menuSlide) ? [{ label: "Update from my data", description: "Rebuild this report slide from your reports for this month", icon: RefreshCw, onPress: () => updateFromData(menuSlide) }] : []),
+        ...(reportSourceOf(menuSlide) ? SYNC_ACTIONS((mode) => updateFromData(menuSlide, mode)) : []),
         { label: "Duplicate", icon: Copy, onPress: () => commit((d) => duplicateSlide(d, menuSlide.id)) },
         { label: menuSlide.hidden ? "Show slide" : "Hide slide", icon: menuSlide.hidden ? Eye : EyeOff, onPress: () => commit((d) => updateSlide(d, menuSlide.id, { hidden: !menuSlide.hidden })) },
         ...(menuFor > 0 ? [{ label: "Move up", icon: ArrowUp, onPress: () => commit((d) => moveSlide(d, menuFor, menuFor - 1)) }] : []),
@@ -315,11 +342,11 @@ export default function SlideSorterScreen() {
                         <Text className="font-bold">Add slide</Text>
                     </View>
                 </Button>
-                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() => setConfirm({ kind: "refresh" })}>
+                <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={loading || refreshing} onPress={() => setSyncOpen(true)}>
                     {refreshing ? <ActivityIndicator /> : (
                         <View className="flex-row items-center gap-2">
                             <Icon as={RefreshCw} size={18} className="text-foreground" />
-                            <Text className="font-bold">Refresh data</Text>
+                            <Text className="font-bold">Sync data</Text>
                         </View>
                     )}
                 </Button>
@@ -381,15 +408,10 @@ export default function SlideSorterScreen() {
                     if (c?.kind === "deleteSlide") commit((d) => removeSlide(d, c.slideId));
                 }}
             />
-            <ConfirmSheet
-                open={confirm?.kind === "refresh"}
-                title="Refresh report data?"
-                description="Report slides are rebuilt from the latest data, and changes you made on those slides will be replaced. Your own slides stay as they are. You can undo this."
-                confirmLabel="Refresh"
-                icon={RefreshCw}
-                onCancel={() => setConfirm(null)}
-                onConfirm={() => { setConfirm(null); refresh(); }}
-            />
+            <ActionSheet open={syncOpen} title="Sync data" subtitle="Report slides are synced from your reports. Your own slides stay as they are."
+                onClose={() => setSyncOpen(false)} actions={SYNC_ACTIONS((mode) => { setSyncOpen(false); refresh(mode); }, "deck")} />
+            <MonthUpdateSheet open={monthAsk != null} scope={monthAsk?.scope ?? "deck"} month={deck.month} differs={monthAsk?.plan.differs ?? []} restructured={monthAsk?.plan.restructured ?? []}
+                onMonth={() => answerMonthAsk("month")} onAll={() => answerMonthAsk("all")} onCancel={() => setMonthAsk(null)} />
             <ThemeSheet open={themeOpen} current={deck.themeId} width={Math.min(winW, winH)} onClose={() => setThemeOpen(false)}
                 onPick={(id) => {
                     commit((d) => restyleDeck(d, id));

@@ -173,7 +173,7 @@ export default function PresentationsScreen() {
         setReview(null);
     };
 
-    const createFromImport = async ({ month: m, updateReports: wantUpdate }: { month: string; updateReports: boolean }) => {
+    const createFromImport = async ({ month: m, updateReports: wantUpdate, fillDrawn }: { month: string; updateReports: boolean; fillDrawn?: number[] }) => {
         if (!review || importCreating) return;
         setImportCreating(true);
         try {
@@ -201,7 +201,7 @@ export default function PresentationsScreen() {
                     return;
                 }
             }
-            const deck = applyImportChoices(review.result, { month: m, updateReports, auto });
+            const deck = applyImportChoices(review.result, { month: m, updateReports, auto, fillDrawn });
             await store.save(deck);
             // Pictures of slides that were rebuilt from data are not used by the new deck.
             const used = new Set(deck.slides.flatMap((s) => s.elements.map((e) => (e.kind === "image" ? e.uri : ""))));

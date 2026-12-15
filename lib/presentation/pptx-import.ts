@@ -821,6 +821,8 @@ class Converter {
                 if (!categories.length || n > categories.length) categories = Array.from({ length: n }, (_, i) => cp.get(i) ?? categories[i] ?? "");
                 const name = find(child(s, "c:tx"), "c:v")?.t ?? child(child(s, "c:tx"), "c:v")?.t ?? `Series ${series.length + 1}`;
                 const values = Array.from({ length: n }, (_, i) => { const v = vp.get(i); const x = v == null || v === "" ? NaN : Number(v); return Number.isFinite(x) ? x : null; });
+                // an empty series with a blank name only spaces two bar groups apart (a second axis): not data
+                if (!name.trim() && values.every((v) => v == null)) continue;
                 series.push({ name, values });
                 const spPr = child(s, "c:spPr");
                 colors.push(colorIn(child(spPr, "a:solidFill"), clr) ?? colorIn(path(spPr, "a:ln", "a:solidFill"), clr) ?? null);
@@ -836,23 +838,30 @@ class Converter {
             id: newId(), kind: "chart", chartType, categories, series, showValues, x: r.x, y: r.y, w: r.w, h: r.h, rotation: 0, z: 0,
             style: { fontSize: sz ? Math.round((num(sz) / 100) * this.geo.fontK * 10) / 10 : 10 },
             ...(colors.some((c) => c) ? { seriesColors: colors } : {}),
+            // two bar groups: the second one on its own value axis
+            ...(bars.length >= 2 && !lines.length && series.length >= 2 ? { secondAxis: true } : {}),
         };
     }
 }
 const MIN_LINE = 4;
 
-// Title of an imported slide: the title placeholder's text, else the biggest text in the top half (topmost on ties).
+// Title of an imported slide: the title placeholder's text, else the biggest heading-size text in the header band
+// (a big number on a card lower down is not the title), else the biggest text in the top half (topmost on ties).
 function slideTitle(els: SlideElement[], titleTexts: string[]): string {
     const clean = (t: string) => t.replace(/\s+/g, " ").trim();
     const ph = titleTexts.map(clean).filter(Boolean).join(" ");
     if (ph) return ph;
+    return biggestText(els, (e) => e.y < 100 && (e.style.fontSize ?? 18) >= 20) ?? biggestText(els, (e) => e.y <= SLIDE_H / 2) ?? "";
+}
+function biggestText(els: SlideElement[], where: (e: TextElement) => boolean): string | undefined {
+    const clean = (t: string) => t.replace(/\s+/g, " ").trim();
     let best: TextElement | undefined;
     for (const e of els) {
-        if (e.kind !== "text" || !e.text.trim() || e.locked || e.y > SLIDE_H / 2) continue;
+        if (e.kind !== "text" || !e.text.trim() || e.locked || !where(e)) continue;
         const sz = e.style.fontSize ?? 18;
         if (!best || sz > (best.style.fontSize ?? 18) + 0.5 || (Math.abs(sz - (best.style.fontSize ?? 18)) <= 0.5 && e.y < best.y)) best = e;
     }
-    return best ? clean(best.text) : "";
+    return best ? clean(best.text) : undefined;
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));

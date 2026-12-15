@@ -3,7 +3,7 @@
 // They are typed narrowly here on purpose: the app's AppRouter type (imported from the backend's working tree)
 // may not have them yet, and an older server answers NOT_FOUND. Nothing typed `any` leaves this module.
 import type { AiLang, AiUtils } from "./ai-client";
-import type { BeautifyInput } from "./beautify";
+import { OLD_SERVER_TEXT_CAP, TEXT_CAP, type BeautifyInput } from "./beautify";
 import { normalizeExtras, type PresentationExtras } from "./extras";
 
 type ExtrasClient = {
@@ -24,7 +24,14 @@ export async function fetchPresentationExtras(utils: AiUtils, year: number, mont
 }
 
 // One AI design pass for one slide (one text use). The actions are checked again on the phone (beautify.ts).
-export async function runBeautify(utils: AiUtils, slide: BeautifyInput, lang: AiLang): Promise<{ actions: unknown[] }> {
-    const r = (await client(utils).ai.presentation.beautify.mutate({ lang, slide })) as { actions?: unknown } | null;
-    return { actions: Array.isArray(r?.actions) ? r.actions : [] };
+// textCap: how many characters of each text the server read (older servers do not say: 300).
+// redesign: for a slide sent with `list`, the AI's headings, icons and light copy-edits (unchecked; older servers: none).
+// keySentence: for a slide sent with `sentences`, the one the AI finds most important (checked again on the phone).
+export async function runBeautify(utils: AiUtils, slide: BeautifyInput, lang: AiLang): Promise<{ actions: unknown[]; textCap: number; redesign?: unknown; keySentence?: string }> {
+    const r = (await client(utils).ai.presentation.beautify.mutate({ lang, slide })) as { actions?: unknown; textCap?: unknown; redesign?: unknown; keySentence?: unknown } | null;
+    const cap = typeof r?.textCap === "number" && Number.isFinite(r.textCap) ? Math.max(0, Math.min(TEXT_CAP, Math.floor(r.textCap))) : OLD_SERVER_TEXT_CAP;
+    return {
+        actions: Array.isArray(r?.actions) ? r.actions : [], textCap: cap, redesign: r?.redesign ?? undefined,
+        ...(typeof r?.keySentence === "string" && r.keySentence.trim() ? { keySentence: r.keySentence } : {}),
+    };
 }

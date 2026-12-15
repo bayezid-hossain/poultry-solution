@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.0.67] - 2026-12-15
+
+### Added
+- Presentations: new decks follow the standard monthly deck slide by slide (order, titles, layouts, charts, cards and pictures); with no data a slide keeps its standard layout with blank values to fill in
+- Presentations: Area Wise Volume shows the target, DOC input and achievement cards and one card per area; it uses the same numbers as Monthly Target and Achievement and Month Wise Doc Placement
+- Presentations: Faced with problems shows 12 month cards; Area-Based Farmer No & Capacity has a second axis for the farmer numbers
+- Presentations: Sync this month's data or Sync whole year data on a report slide, in the editor and for the whole deck. This month only keeps earlier months as the slides show them; a table you rearranged is asked about first
+- Presentations: imported charts are linked to their tables (editing the table updates the chart). Charts drawn with shapes become real linked charts when the table agrees; when it does not, import shows the differing values and offers to fill the table from the chart
+- Beautify: list slides become icon grids, icon cards or numbered lists; paragraph slides get Key point, Two columns or Highlight card; report slides get a styled table (best and worst marked), number cards and the best month marked on the chart. Flip between the options before applying
+- Presentation editor: colours grouped as Recent, Theme and Standard (red, blue, purple...), a Select all button, and the selection stays after changing a colour
+- Presentations: a Regular Customers slide (buyers on 3 or more sale days this month) right after the Broiler Customer List; decks from earlier months get it next month
+- Presentation editor: Delete slide in the More menu (asks first, one undo step; the last slide can't be deleted)
+
+### Fixed
+- Presentations: Empty Farmer List shows only farms that have been empty for at most 60 days
+- Presentations: Total Farm List and Equipment lists only farms with a running cycle
+- Presentations: Monthly Feed Sale (Ton) keeps tons exact (bags x 50 / 1000, two decimals instead of one) and its table has a year Total column
+- Presentations: My Area Yearly Price Summary is a bar chart (our price next to the average price)
+- Presentations: the running stock slide no longer has the Last Stock Updated column
+- Presentations: month names in titles and text follow the new month in "From last month" and imports, also written as "November, 2026", "Nov 2026", without a year ("Doc Placement October") or misspelt; month-by-month lists and table cells are left alone
+- Presentations: background pictures from Beautify and AI infographics are visible now (the colour wash over them was almost opaque); the wash stays strong only behind the text and fades out beside it, in the app and in PowerPoint
+- Presentation editor: the text box turns dark while typing white or light text (and white for dark text), and the chosen colour shows a tick
+- Presentations: importing a PowerPoint no longer syncs report slides from your data unless you turn it on
+- Presentations: bar + target charts show their values inside the bars, clear of the target line
+- Presentation editor: the formatting row sits under the text box, so Android's Cut / Copy / Share bar no longer covers the colours
+- Presentations: Beautify visibly changes text slides (a Card layout when the AI picks none, numbered lists become bullets, long texts up to 600 characters can be rewritten, imported text slides get the text layouts) and says "already looks good" instead of showing an unchanged preview
+
 ## [v1.0.66] - 2026-12-14
 
 ### Added

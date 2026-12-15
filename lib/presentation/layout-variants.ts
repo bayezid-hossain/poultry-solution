@@ -3,6 +3,7 @@
 // guessed for older slides), moved and resized; decoration shapes ("deco:*") belong to a variant and are
 // replaced; elements with no slot (the officer's own) stay where they are. Pure functions.
 import { LOGO_URI } from "./layouts";
+import { STD_ASSETS } from "./std-assets";
 import { newId, SLIDE_H, SLIDE_W, type ElementStyle, type Rect, type ShapeElement, type Slide, type SlideElement, type TextElement } from "./model";
 import { themed, type ColorRole, type Theme } from "./themes";
 
@@ -37,12 +38,36 @@ export function fitFontSize(text: string, w: number, h: number, size: number, mi
 // ---------------------------------------------------------------- slots
 
 const isDeco = (e: SlideElement) => !!e.slot?.startsWith("deco:");
-const isLogo = (e: SlideElement) => e.kind === "image" && e.uri === LOGO_URI;
+// Beautify's KPI cards (beautify-table.ts kpiStrip): slots "kpiStrip:card|bar|value|label". A layout keeps them where
+// they are and lays the chart / table out below them.
+export const KPI_STRIP_SLOT = "kpiStrip";
+const isKpiStrip = (e: SlideElement) => !!e.slot?.startsWith(`${KPI_STRIP_SLOT}:`);
+const STRIP_GAP = 20;
+const isLogo = (e: SlideElement) => e.kind === "image" && (e.uri === LOGO_URI || e.uri === STD_ASSETS.groupLogo);
 const area = (e: Rect) => e.w * e.h;
 const bySize = <T extends Rect>(a: T[]) => [...a].sort((x, y) => area(y) - area(x));
 const reading = <T extends Rect>(a: T[]) => [...a].sort((p, q) => (Math.abs(p.y - q.y) > 20 ? p.y - q.y : p.x - q.x));
 const isHeaderTitle = (s: Slide, e: SlideElement) => e.kind === "text" && (e.text === s.title || (e.y < 110 && (e.style.fontSize ?? 0) >= 22));
 const isPhoto = (e: SlideElement) => (e.kind === "shape" && e.shape === "roundRect") || (e.kind === "image" && !isLogo(e));
+
+// An imported (or other free-form) slide that is laid out like a text slide: a header title, one main text box and
+// at most two other small texts, a logo (small picture) or thin decoration lines, and nothing else (no table, chart,
+// photo or card).
+// It gets the text slide's layouts (Beautify and the Layout button).
+export function isTextLike(slide: Slide): boolean {
+    if (slide.type === "text") return true;
+    if (slide.type !== "custom" || slide.layoutId.startsWith("infographic") || slide.layoutId === "keyPoints" || slide.layoutId === "brooding") return false;
+    const els = slide.elements.filter((e) => !isLogo(e) && !isDeco(e) && e.slot !== "background" && e.slot !== "wash");
+    // small pictures (an imported logo) may stay where they are; a photo makes it a photo slide
+    if (els.some((e) => e.kind === "table" || e.kind === "chart" || (e.kind === "image" && area(e) > SLIDE_W * SLIDE_H * 0.05))) return false;
+    if (els.some((e) => e.kind === "shape" && Math.min(e.w, e.h) > 12)) return false;
+    const texts = els.filter((e): e is TextElement => e.kind === "text" && !!e.text.trim());
+    const title = texts.find((e) => isHeaderTitle(slide, e));
+    const rest = bySize(texts.filter((e) => e !== title));
+    if (!title || !rest.length || rest.length > 3) return false;
+    const body = rest[0];
+    return area(body) >= SLIDE_W * SLIDE_H * 0.2 && rest.slice(1).every((e) => area(e) < area(body) / 4);
+}
 
 // slot of every element that has one: recorded, or guessed from the slide type and the element.
 export function slotMap(slide: Slide): Map<string, string> {
@@ -56,14 +81,14 @@ export function slotMap(slide: Slide): Map<string, string> {
     const texts = free.filter((e): e is TextElement => e.kind === "text");
     const has = (slot: string) => [...m.values()].includes(slot);
     const set = (e: SlideElement | undefined, slot: string) => { if (e && !m.has(e.id) && !has(slot)) m.set(e.id, slot); };
-    switch (slide.type) {
+    switch (isTextLike(slide) ? "text" : slide.type) {
         case "title": {
             const order = ["title", "subtitle", "presenterLabel", "presenter", "department"];
             reading(texts).forEach((e, i) => order[i] && set(e, order[i]));
             break;
         }
         case "section":
-            set(free.find((e) => e.kind === "shape" && e.shape === "ellipse"), "dot");
+            set(free.find((e) => e.kind === "shape" && e.shape === "ellipse" && e.w <= 60), "dot");
             set(bySize(free.filter((e) => e.kind === "shape" && e.shape === "roundRect" || (e.kind === "image" && !isLogo(e))))[0], "panel");
             set(bySize(texts)[0], "title");
             break;
@@ -131,9 +156,30 @@ function titleVariant(xs: { logo: Rect; x: number; w: number; label: Rect; align
 
 // ---- section slide
 
-function sectionVariant(p: { logo: Rect; dot: Rect; title: Rect; panel: Rect; align: "left" | "center" }): Variant["build"] {
-    return (i) => plan(i, [["logo", { rect: p.logo }], ["dot", { rect: p.dot }], ["title", { rect: p.title, style: { align: p.align }, size: 40 }], ["panel", { rect: p.panel }]]);
+// A picture keeps its shape: fitted (centred) into the box. Other elements take the box.
+function fitIn(e: SlideElement | undefined, box: Rect): Rect {
+    if (!e || e.kind !== "image" || !(e.naturalW > 0 && e.naturalH > 0)) return box;
+    const k = Math.min(box.w / e.naturalW, box.h / e.naturalH);
+    const w = Math.round(e.naturalW * k), h = Math.round(e.naturalH * k);
+    return R(Math.round(box.x + (box.w - w) / 2), Math.round(box.y + (box.h - h) / 2), w, h);
 }
+// The standard deck's section slide: group logo, dot, title; its picture (on a soft glow) or an empty panel on the right.
+type SectionPlace = { logo: Rect; dot: Rect; title: Rect; titleSize: number; panel: Rect; picture: Rect; glow: Rect; align: "left" | "center" };
+function sectionVariant(p: SectionPlace): Variant["build"] {
+    return (i) => {
+        const panel = i.one("panel"), pic = panel?.kind === "image";
+        const picR = pic ? fitIn(panel, p.picture) : p.panel;
+        const pad = 8;   // layouts.ts FRAME_PAD: the white frame around the picture
+        return plan(i, [
+            ["logo", { rect: fitIn(i.one("logo"), p.logo) }], ["dot", { rect: p.dot }],
+            ["title", { rect: p.title, style: { align: p.align }, size: p.titleSize }],
+            ["panel", { rect: picR }],
+            ["frame", { rect: R(picR.x - pad, picR.y - pad, picR.w + 2 * pad, picR.h + 2 * pad) }],
+            ["glow", { rect: p.glow }],
+        ]);
+    };
+}
+const sectionHasPicture = (s: Slide) => s.elements.some((e) => e.slot === "panel" && e.kind === "image");
 
 // ---- text slide
 
@@ -239,6 +285,48 @@ const kpiCards: Variant["build"] = (i) => {
     ]);
 };
 
+// Monthly Target and Achievement as the standard deck (generators.ts targetVsAchievement): narrow chart with its
+// table under it, the achievement in a circle (on a soft ring) beside the chart, the picture on the right. The ring is
+// this variant's decoration; the other two variants keep the picture beside the chart and the KPI as a card.
+const KPI_CIRCLE = (t: Theme): Partial<ElementStyle> => ({ align: "center", radius: 84, borderColor: undefined, ...themed(t, { color: "onAccent", fill: "chart3" }) });
+const ring = (r: Rect, t: Theme) => deco("ring", "ellipse", r, "chart3@40", t, 2);
+const targetClassic: Variant["build"] = (i) => {
+    const ins = i.one("insights");
+    return plan(i, [
+        ["title", { rect: HEADER, size: 30 }], ["logo", { rect: LOGO }],
+        ["chart", { rect: R(64, 124, 430, 456) }],
+        ["table", { rect: R(54, 602, 630, 82) }],
+        ["kpi", { rect: R(501, 361, 168, 168), style: KPI_CIRCLE(i.theme), size: 32 }],
+        ["kpiLabel", { rect: R(496, 550, 180, 32), style: themed(i.theme, { color: "bodyColor" }), size: 13 }],
+        ["picture", { rect: ins ? R(899, 146 + ins.h + 16, 328, 328) : R(736, 146, 491, 491) }],
+        ["insights", ins ? { rect: R(735, 146, 492, ins.h) } : undefined],
+    ], [ring(R(492, 352, 186, 186), i.theme)]);
+};
+const targetWide: Variant["build"] = (i) => {
+    const ins = i.one("insights");
+    return plan(i, [
+        ["title", { rect: HEADER, size: 30 }], ["logo", { rect: LOGO }],
+        ["chart", { rect: R(64, 124, 680, 456) }],
+        ["table", { rect: R(54, 602, 690, 82) }],
+        ["kpi", { rect: R(878, 140, 168, 168), style: KPI_CIRCLE(i.theme), size: 32 }],
+        ["kpiLabel", { rect: R(855, 318, 214, 32), style: themed(i.theme, { color: "bodyColor" }), size: 13 }],
+        ["picture", { rect: R(812, 380, 300, 300) }],
+        ["insights", ins ? { rect: R(768, 340, 448, Math.min(ins.h, 340)) } : undefined],
+    ], [ring(R(869, 131, 186, 186), i.theme)]);
+};
+const targetCards: Variant["build"] = (i) => {
+    const ins = i.one("insights");
+    return plan(i, [
+        ["title", { rect: HEADER, size: 30 }], ["logo", { rect: LOGO }],
+        ["kpi", { rect: R(64, 130, 440, 150), style: { align: "center", radius: 20, borderColor: undefined, ...themed(i.theme, { color: "onAccent", fill: "accent2" }) }, size: 40 }],
+        ["kpiLabel", { rect: R(84, 140, 400, 30), style: themed(i.theme, { color: "onAccent" }), size: 13 }],
+        ["table", { rect: R(64, 304, 440, 88) }],
+        ["picture", { rect: ins ? R(1216 - 120, 580, 120, 120) : R(144, 416, 280, 280) }],
+        ["insights", ins ? { rect: R(64, 416, 440, Math.min(ins.h, 284)) } : undefined],
+        ["chart", { rect: R(528, 130, 688, ins ? 430 : 570) }],
+    ]);
+};
+
 // ---- photos
 
 type Cell = { photo: Rect; caption?: Rect };
@@ -317,9 +405,10 @@ const VARIANTS: Record<string, Variant> = {
             (t) => [deco("band", "rect", R(0, 0, 436, SLIDE_H), "onTitle@14", t, 0), deco("bar", "rect", R(436, 0, 8, SLIDE_H), "accent", t, 1)]),
     },
 
-    section: { name: "Classic", build: sectionVariant({ logo: R(90, 64, 100, 110), dot: R(90, 222, 24, 24), title: R(90, 260, 740, 200), panel: R(850, 150, 360, 420), align: "left" }) },
-    sectionCentered: { name: "Centred", build: sectionVariant({ logo: R(590, 64, 100, 110), dot: R(628, 210, 24, 24), title: R(190, 290, 900, 110), panel: R(140, 256, 1000, 180), align: "center" }) },
-    sectionBand: { name: "Band", build: sectionVariant({ logo: R(64, 56, 100, 110), dot: R(540, 222, 24, 24), title: R(540, 260, 680, 200), panel: R(0, 0, 480, SLIDE_H), align: "left" }) },
+    section: { name: "Classic", build: sectionVariant({ logo: R(84, 64, 102, 102), dot: R(90, 222, 24, 24), title: R(90, 260, 620, 200), titleSize: 44, panel: R(850, 150, 360, 420), picture: R(808, 150, 420, 420), glow: R(774, 126, 470, 470), align: "left" }) },
+    // no picture only: a centred picture would sit under the title
+    sectionCentered: { name: "Centred", build: sectionVariant({ logo: R(589, 64, 102, 102), dot: R(628, 210, 24, 24), title: R(190, 290, 900, 110), titleSize: 40, panel: R(140, 256, 1000, 180), picture: R(140, 256, 1000, 180), glow: R(774, 126, 470, 470), align: "center" }) },
+    sectionBand: { name: "Band", build: sectionVariant({ logo: R(560, 64, 102, 102), dot: R(560, 222, 24, 24), title: R(560, 260, 660, 200), titleSize: 40, panel: R(0, 0, 480, SLIDE_H), picture: R(40, 160, 400, 400), glow: R(10, 125, 460, 470), align: "left" }) },
 
     text: { name: "Classic", build: textVariant({ title: HEADER, titleSize: 30, body: R(64, 140, 1152, 540) }) },
     textCard: {
@@ -336,6 +425,9 @@ const VARIANTS: Record<string, Variant> = {
     tableTop: { name: "Table on top", build: tableTop },
     tallChart: { name: "Tall chart", build: tallChart },
     kpiCards: { name: "Big number", build: kpiCards },
+    targetAchievement: { name: "Classic", build: targetClassic },
+    targetWide: { name: "Chart left", build: targetWide },
+    targetCards: { name: "Big number", build: targetCards },
 
     photosFeature: { name: "Feature", build: photoVariant("feature") },
     photosRow: { name: "Row", build: photoVariant("row") },
@@ -350,16 +442,21 @@ export function layoutVariants(slide: Slide): LayoutVariant[] {
     const v = (...ids: string[]) => ids.map((id) => ({ id, name: VARIANTS[id].name }));
     switch (slide.type) {
         case "title": return v("title", "titleCentered", "titleSplit");
-        case "section": return v("section", "sectionCentered", "sectionBand");
+        case "section": return sectionHasPicture(slide) ? v("section", "sectionBand") : v("section", "sectionCentered", "sectionBand");
         case "text": return v("text", "textCard", "textTitleLeft");
+        case "custom": return isTextLike(slide) ? v("text", "textCard", "textTitleLeft") : [];
         case "chartTable": {
             const m = slotMap(slide);
             const kpi = [...m.values()].includes("kpi");
+            // the standard deck's target slide (with its picture)
+            if (kpi && [...m.values()].includes("picture")) return v("targetAchievement", "targetWide", "targetCards");
             const table = slide.elements.find((e) => m.get(e.id) === "table");
             if (kpi) return v("chartTable", "chartLeft", "kpiCards");
             return colsOf(table) > 7 ? v("chartTable", "tableTop", "tallChart") : v("chartTable", "chartLeft", "tableTop");
         }
         case "photos": {
+            // Market Visit's cards (photo and caption side by side): one fixed layout
+            if (slide.layoutId === "marketVisit") return [];
             const m = slotMap(slide);
             const n = slide.elements.filter((e) => m.get(e.id) === "photo").length;
             if (!n) return [];
@@ -393,6 +490,20 @@ export function applyLayout(slide: Slide, variantId: string, theme: Theme): Slid
         all: (slot) => slide.elements.filter((e) => slots.get(e.id) === slot),
     };
     const { places, decos } = VARIANTS[id].build(info);
+    // KPI cards across the top: the variant's content area (TOP..BOTTOM) is fitted into the space under them
+    const strip = slide.elements.filter(isKpiStrip);
+    if (strip.length) {
+        const newTop = Math.max(...strip.map((e) => e.y + e.h)) + STRIP_GAP;
+        const k = (BOTTOM - newTop) / (BOTTOM - TOP);
+        if (k > 0 && k < 1) {
+            for (const [eid, p] of places) {
+                const slot = slots.get(eid);
+                if (slot === "title" || slot === "logo" || p.rect.y + p.rect.h <= TOP) continue;
+                const y = newTop + Math.max(0, p.rect.y - TOP) * k;
+                places.set(eid, { ...p, rect: R(p.rect.x, y, p.rect.w, Math.max(20, p.rect.h * k)) });
+            }
+        }
+    }
     const elements: SlideElement[] = [];
     for (const e of slide.elements) {
         if (isDeco(e)) continue;

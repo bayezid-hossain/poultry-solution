@@ -1,7 +1,8 @@
 import { chartTableRows } from "./chart-link";
 import { normalizeTable, tablePage } from "./table-merge";
 import { newId, type TableMerge, type ChartElement, type ChartSeries, type ChartType, type ImageElement, type ShapeElement, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
-import { themed, themedRun, type Theme } from "./themes";
+import { STD_ASSET_SIZE, STD_ASSETS, type StdAsset } from "./std-assets";
+import { themed, themedRun, type ColorRole, type Theme } from "./themes";
 
 // Logo asset key; the renderer and exporter resolve it (see SlideCanvas and export.ts).
 export const LOGO_URI = "asset:new-hope-logo";
@@ -22,8 +23,14 @@ export const header = (title: string, theme: Theme): SlideElement[] => [
 const base = (type: Slide["type"], layoutId: string, title: string, elements: SlideElement[], source?: string): Slide =>
     ({ id: newId(), type, layoutId, title, source, transition: "fade", elements });
 
+// Thin ring outlines on the title background, as on the standard deck's title and section slides.
+const rings = (theme: Theme, list: [number, number, number][]): ShapeElement[] =>
+    list.map(([x, y, d]) => ({ id: newId(), kind: "shape", shape: "ellipse", x, y, w: d, h: d, rotation: 0, z: 0, style: themed(theme, { borderColor: "onTitle@26" }), slot: "ring", locked: true }));
+const TITLE_RINGS: [number, number, number][] = [[694, 0, 694], [788, 94, 506], [960, -98, 352], [-120, 454, 440]];
+
 export function titleSlide(p: { title: string; subtitle: string; presenter: string; department: string }, theme: Theme): Slide {
     return base("title", "title", p.title, [
+        ...rings(theme, TITLE_RINGS),
         logo({ x: 76, y: 62, w: 116, h: 128 }),
         text(p.title, { x: 76, y: 240, w: 900, h: 80 }, { fontSize: 44, bold: true, font: "title", ...themed(theme, { color: "onTitle" }) }, 2, "title"),
         text(p.subtitle, { x: 76, y: 322, w: 900, h: 80 }, { fontSize: 44, bold: true, font: "title", ...themed(theme, { color: "accent" }) }, 2, "subtitle"),
@@ -33,12 +40,34 @@ export function titleSlide(p: { title: string; subtitle: string; presenter: stri
     ]);
 }
 
-export function sectionSlide(p: { title: string }, theme: Theme): Slide {
+// A bundled picture (std-assets.ts) fitted into `box` at its own aspect ratio, centred.
+export function stdPicture(uri: StdAsset, box: { x: number; y: number; w: number; h: number }, slot: string, z = 2): ImageElement {
+    const n = STD_ASSET_SIZE[uri];
+    const k = Math.min(box.w / n.w, box.h / n.h);
+    const w = Math.round(n.w * k), h = Math.round(n.h * k);
+    return { id: newId(), kind: "image", uri, naturalW: n.w, naturalH: n.h, crop: { l: 0, t: 0, r: 0, b: 0 }, flipH: false, flipV: false, x: Math.round(box.x + (box.w - w) / 2), y: Math.round(box.y + (box.h - h) / 2), w, h, rotation: 0, z, style: {}, slot };
+}
+
+// Section divider: group logo, dot, title on the left; the standard deck's picture on the right inside a soft circle
+// (without a picture: the empty panel the officer can fill).
+// The white rounded frame behind a section picture, as on the standard deck.
+export const FRAME_PAD = 8;
+const framed = (pic: ImageElement, theme: Theme): ShapeElement =>
+    ({ ...shape("roundRect", { x: pic.x - FRAME_PAD, y: pic.y - FRAME_PAD, w: pic.w + 2 * FRAME_PAD, h: pic.h + 2 * FRAME_PAD }, { radius: 22, ...themed(theme, { fill: "onTitle" }) }, 1), slot: "frame" });
+export function sectionSlide(p: { title: string; picture?: StdAsset }, theme: Theme): Slide {
+    const pic: SlideElement[] = p.picture
+        ? [
+            { id: newId(), kind: "shape", shape: "ellipse", x: 774, y: 126, w: 470, h: 470, rotation: 0, z: 1, style: themed(theme, { fill: "onTitle@14" }), slot: "glow" },
+            framed(stdPicture(p.picture, { x: 808, y: 150, w: 420, h: 420 }, "panel"), theme),
+            stdPicture(p.picture, { x: 808, y: 150, w: 420, h: 420 }, "panel"),
+        ]
+        : [{ id: newId(), kind: "shape", shape: "roundRect", x: 850, y: 150, w: 360, h: 420, rotation: 0, z: 1, style: { radius: 24, ...themed(theme, { fill: "onTitle@22" }) }, slot: "panel" }];
     return base("section", "section", p.title, [
-        logo({ x: 90, y: 64, w: 100, h: 110 }),
+        ...rings(theme, TITLE_RINGS),
+        { ...stdPicture(STD_ASSETS.groupLogo, { x: 84, y: 64, w: 102, h: 102 }, "logo", 5), locked: true },
         { id: newId(), kind: "shape", shape: "ellipse", x: 90, y: 222, w: 24, h: 24, rotation: 0, z: 1, style: { radius: 12, ...themed(theme, { fill: "accent" }) }, slot: "dot" },
-        text(p.title, { x: 90, y: 260, w: 740, h: 200 }, { fontSize: 40, bold: true, font: "title", ...themed(theme, { color: "onTitle" }) }, 2, "title"),
-        { id: newId(), kind: "shape", shape: "roundRect", x: 850, y: 150, w: 360, h: 420, rotation: 0, z: 1, style: { radius: 24, ...themed(theme, { fill: "onTitle@22" }) }, slot: "panel" },
+        text(p.title, { x: 90, y: 260, w: 620, h: 200 }, { fontSize: 44, bold: true, font: "title", ...themed(theme, { color: "onTitle" }) }, 2, "title"),
+        ...pic,
     ]);
 }
 
@@ -49,7 +78,9 @@ export function contentsSlide(p: { items: string[] }, theme: Theme): Slide {
     const h = Math.min(58, step - 10);
     const items: SlideElement[] = p.items.map((t, i) => {
         const col = i < half ? 0 : 1, row = i < half ? i : i - half;
-        return text(`${i + 1}. ${t}`, { x: 64 + col * 590, y: 140 + row * step, w: 560, h }, { fontSize: h < 50 ? 14 : 16, bold: true, radius: 12, ...themed(theme, { color: "bodyColor", fill: "tableStripe" }) });
+        // white cards with a border, the number in the accent colour (as the standard deck)
+        const num = `${i + 1}. `;
+        return { ...text(`${num}${t}`, { x: 54 + col * 603, y: 140 + row * step, w: 570, h }, { fontSize: h < 50 ? 15 : 17, radius: 12, ...themed(theme, { color: "bodyColor", fill: "cardFill", borderColor: "cardBorder" }) }), runs: [themedRun(theme, num, "titleColor", { b: true }), { t }] };
     });
     return base("contents", "contents", "Contents", [...header("Contents", theme), ...items], "contents");
 }
@@ -71,8 +102,8 @@ export function tableSlides(p: { title: string; rows: string[][]; headerRow: boo
     });
 }
 
-export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string }, theme: Theme): Slide {
-    const chart: ChartElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 }, slot: "chart" };
+export function chartTableSlide(p: { title: string; chartType: ChartType; categories: string[]; series: ChartSeries[]; source?: string; tableTotal?: boolean }, theme: Theme): Slide {
+    const chart: ChartElement = { id: newId(), kind: "chart", chartType: p.chartType, categories: p.categories, series: p.series, showValues: true, x: 64, y: 130, w: 1152, h: 400, rotation: 0, z: 2, style: { fontSize: 10 }, slot: "chart", ...(p.tableTotal ? { tableTotal: true } : {}) };
     const rows = chartTableRows(chart);
     const table: TableElement = { id: newId(), kind: "table", rows, headerRow: true, linkedChartId: chart.id, x: 64, y: 560, w: 1152, h: Math.min(150, 38 * rows.length), rotation: 0, z: 2, style: { fontSize: 10, ...themed(theme, { color: "bodyColor" }) }, slot: "table" };
     return base("chartTable", "chartTable", p.title, [...header(p.title, theme), chart, table], p.source);
@@ -167,4 +198,135 @@ export function broodingSlide(p: { title: string; centre: string; sections: Card
     p.sections.slice(0, 3).forEach((s, i) => els.push(card(s, "", { x: RX, y: Math.round(top + i * (CARD_H + gap)), w: RW, h: CARD_H }, theme)));
     els.push(text(p.centre, { x: 380, y: 604, w: 520, h: 44 }, { fontSize: 18, bold: true, radius: 22, align: "center", ...themed(theme, { color: "onAccent", fill: "accent2" }) }, 3));
     return base("custom", "brooding", p.title, els, p.source);
+}
+
+// ---- standard deck layouts (Nafi-Ul-Habib_Nov_2026.pptx)
+
+export const cardShape = (r: { x: number; y: number; w: number; h: number }, theme: Theme, slot: string, fill: ColorRole = "cardFill", radius = 16): ShapeElement =>
+    ({ ...shape("roundRect", r, { radius, ...themed(theme, { fill, borderColor: "cardBorder" }) }, 1), slot });
+
+// One card per line ("Targets", "Continue……"): a white card, a coloured dot and the line with its number in the accent
+// colour. Lines are text elements with slot "item" (in order); setListItems rewrites them.
+export const LIST_TOP = 136, LIST_STEP = 76, LIST_H = 64;
+// Text boxes are top-aligned: the box is one line tall and centred in its card, so the line sits in the middle.
+const itemPt = (h: number) => (h < 50 ? 15 : 17);
+const itemTextBox = (y: number, h: number) => {
+    const th = Math.min(h, Math.round(itemPt(h) * (720 / 540) * 1.15 + 14));
+    return { x: 120, y: Math.round(y + (h - th) / 2), w: 1090, h: th };
+};
+function listItemEls(lines: string[], theme: Theme, dot: ColorRole): SlideElement[] {
+    const step = lines.length > 7 ? Math.max(44, Math.floor((700 - LIST_TOP) / lines.length)) : LIST_STEP;
+    const h = Math.min(LIST_H, step - 10);
+    return lines.flatMap((line, i) => {
+        const y = LIST_TOP + i * step;
+        const num = /^\s*\d+\.\s*/.exec(line)?.[0] ?? "";
+        const runs: TextRun[] = num ? [themedRun(theme, num, "titleColor", { b: true }), { t: line.slice(num.length) }] : [{ t: line }];
+        return [
+            cardShape({ x: 54, y, w: 1173, h }, theme, "item:card", "cardFill", 12),
+            { ...shape("ellipse", { x: 77, y: y + h / 2 - 11, w: 22, h: 22 }, themed(theme, { fill: dot }), 2), slot: "item:dot" },
+            { ...text(line, itemTextBox(y, h), { fontSize: itemPt(h), ...themed(theme, { color: "bodyColor" }) }, 3, "item"), runs },
+        ];
+    });
+}
+export function cardListSlide(p: { title: string; lines: string[]; dot?: ColorRole; source?: string }, theme: Theme): Slide {
+    return base("custom", "cardList", p.title, [...header(p.title, theme), ...listItemEls(p.lines, theme, p.dot ?? "chart3")], p.source);
+}
+// The list's lines (item texts top to bottom).
+export const listItems = (s: Slide): TextElement[] => s.elements.filter((e): e is TextElement => e.kind === "text" && e.slot === "item").sort((a, b) => a.y - b.y);
+// A card list with other lines: cards, dots and texts rebuilt in the same colours (no theme needed).
+export function setListItems(s: Slide, lines: string[]): Slide {
+    const old = listItems(s);
+    const card = s.elements.find((e) => e.slot === "item:card"), dot = s.elements.find((e) => e.slot === "item:dot");
+    if (!old.length || !card || !dot) return s;
+    const kept = s.elements.filter((e) => e.slot !== "item" && e.slot !== "item:card" && e.slot !== "item:dot");
+    const step = lines.length > 7 ? Math.max(44, Math.floor((700 - LIST_TOP) / lines.length)) : LIST_STEP;
+    const h = Math.min(LIST_H, step - 10);
+    const numRun = old[0].runs?.[0];
+    const els = lines.flatMap((line, i): SlideElement[] => {
+        const y = LIST_TOP + i * step;
+        const num = /^\s*\d+\.\s*/.exec(line)?.[0] ?? "";
+        const runs: TextRun[] = num && numRun ? [{ ...numRun, t: num }, { t: line.slice(num.length) }] : [{ t: line }];
+        return [
+            { ...card, id: newId(), y, h },
+            { ...dot, id: newId(), y: y + h / 2 - dot.h / 2 },
+            { ...old[0], id: newId(), text: line, runs, ...itemTextBox(y, h), style: { ...old[0].style, fontSize: itemPt(h) } },
+        ];
+    });
+    return { ...s, elements: [...kept, ...els] };
+}
+
+// "Working Area": the intro line, one card per area (number in the accent colour, name in bold) and a picture card on
+// the right for the officer's area map.
+export function workingAreaSlide(p: { areas: string[] }, theme: Theme): Slide {
+    const list = p.areas.length ? p.areas.slice(0, 4) : ["", "", ""];
+    const step = list.length > 3 ? 96 : 124, h = step - 24;
+    const els: SlideElement[] = [
+        ...header("Working Area", theme),
+        text("This year My working area was :", { x: 54, y: 152, w: 540, h: 44 }, { fontSize: 18, ...themed(theme, { color: "mutedColor" }) }, 2, "subtitle"),
+        photoCard({ x: 639, y: 145, w: 588, h: 516 }, theme),
+    ];
+    list.forEach((a, i) => {
+        const y = 226 + i * step, num = `${i + 1}.`;
+        els.push(cardShape({ x: 54, y, w: 536, h }, theme, "item:card", "cardFill", 16));
+        els.push({ ...text(`${num}${a}`, { x: 88, y: y + Math.round((h - 50) / 2), w: 490, h: 50 }, { fontSize: 26, bold: true, ...themed(theme, { color: "titleColor" }) }, 3, "item"), runs: [themedRun(theme, num, "accent"), { t: a }] });
+    });
+    return base("custom", "workingArea", "Working Area", els);
+}
+
+// "Market Visit": four cards, a photo on the left of each and the farm's name, capacity and location beside it.
+export function marketVisitSlide(p: { title: string; subtitle: string; caption: string }, theme: Theme): Slide {
+    const els: SlideElement[] = [...header(p.title, theme), text(p.subtitle, { x: 54, y: 104, w: 1060, h: 40 }, { fontSize: 15, ...themed(theme, { color: "mutedColor" }) }, 2, "subtitle")];
+    for (const [x, y] of [[54, 168], [655, 168], [54, 437], [655, 437]]) {
+        els.push(cardShape({ x, y, w: 572, h: 245 }, theme, "card", "cardFill", 18));
+        els.push({ ...photoCard({ x: x + 30, y: y + 28, w: 324, h: 189 }, theme), z: 2 });
+        els.push(text(p.caption, { x: x + 366, y: y + 50, w: 196, h: 150 }, { fontSize: 13, ...themed(theme, { color: "mutedColor" }) }, 3, "caption"));
+    }
+    return base("photos", "marketVisit", p.title, els);
+}
+
+// "Thank You All": the standard deck's photo across the slide, its grid of light squares and a white band with the words.
+export function thankYouSlide(p: { title: string }, theme: Theme): Slide {
+    const cell = (c: number, r: number, fill: ColorRole): ShapeElement => ({ ...shape("rect", { x: c * 256, y: r * 120, w: 256, h: 120 }, themed(theme, { fill }), 2), slot: "tile" });
+    const els: SlideElement[] = [
+        stdPicture(STD_ASSETS.thankYou, { x: 0, y: 0, w: 1280, h: 720 }, "picture", 0),
+        cell(0, 0, "tableStripe"), cell(4, 0, "gridColor"), cell(4, 4, "cardFill"), cell(0, 5, "accent@99"), cell(4, 5, "chart3@33"),
+        { ...shape("rect", { x: 0, y: 240, w: 768, h: 240 }, themed(theme, { fill: "cardFill" }), 2), slot: "band" },
+        text(p.title, { x: 70, y: 292, w: 680, h: 130 }, { fontSize: 54, bold: true, italic: true, font: "title", ...themed(theme, { color: "titleColor" }) }, 3, "title"),
+    ];
+    return base("custom", "thankYou", p.title, els);
+}
+
+// ---- month cards ("Faced with problems from Jan To Dec"): 12 cards, 4 x 3, as on the standard deck. Each card is
+// one text: "<Month>:" in bold title colour, then that month's text on the next line. Months after `current`
+// (0-11) sit on a tinted card. month-merge.ts and the AI drafts read and write the cards through these helpers.
+export const MONTH_CARD = "month";
+export function monthCardsSlide(p: { title: string; months: string[]; values: string[]; current?: number; source?: string }, theme: Theme): Slide {
+    const els: SlideElement[] = [...header(p.title, theme)];
+    p.months.forEach((m, i) => {
+        const x = 54 + (i % 4) * 299, y = 140 + Math.floor(i / 4) * 188;
+        const later = p.current != null && i > p.current;
+        els.push(cardShape({ x, y, w: 276, h: 163 }, theme, `${MONTH_CARD}:card`, later ? "tableStripe" : "cardFill", 16));
+        const label = `${m}:`, value = p.values[i] ?? "";
+        els.push({ ...text(`${label}\n${value}`, { x: x + 28, y: y + 22, w: 228, h: 124 }, { fontSize: 16, ...themed(theme, { color: "bodyColor" }) }, 3, MONTH_CARD), runs: [themedRun(theme, label, "titleColor", { b: true }), { t: `\n${value}` }] });
+    });
+    return base("custom", "monthCards", p.title, els, p.source);
+}
+export const monthCards = (s: Slide): TextElement[] =>
+    s.elements.filter((e): e is TextElement => e.kind === "text" && e.slot === MONTH_CARD).sort((a, b) => a.y - b.y || a.x - b.x);
+// A card's label ("January") and its text.
+export function monthCardParts(e: TextElement): { label: string; value: string } {
+    const i = e.text.indexOf(":");
+    return i < 0 ? { label: e.text.trim(), value: "" } : { label: e.text.slice(0, i).trim(), value: e.text.slice(i + 1).replace(/\s*\n\s*/g, " ").trim() };
+}
+// The card with another text: its label run (formatting) kept.
+export function withMonthCardValue(e: TextElement, value: string): TextElement {
+    const i = e.text.indexOf(":");
+    const label = i < 0 ? e.text : e.text.slice(0, i + 1);
+    const first = e.runs?.[0];
+    return { ...e, text: `${label}\n${value}`, runs: [{ ...(first ?? {}), t: label }, { t: `\n${value}` }] };
+}
+// The cards as "January: …" lines (AI drafts), or null when the slide has none.
+export function monthCardLines(s: Slide): string | null {
+    const cards = monthCards(s);
+    return cards.length ? cards.map((e) => { const p = monthCardParts(e); return `${p.label}: ${p.value}`; }).join("\n") : null;
 }
