@@ -3,7 +3,7 @@
 // string and array is capped to the backend's zod limits so a request is never rejected for its size.
 import type { ChartElement, Deck, Slide, SlideElement, TableElement, TextElement } from "./model";
 import { statRows } from "./generators";
-import { listItems } from "./layouts";
+import { listItems, monthCardLines } from "./layouts";
 import { filledRows } from "./table-merge";
 
 export type InsightSlide = {
@@ -142,6 +142,8 @@ export function draftSlide(s: Slide): DraftSlide | undefined {
     if (!kind) return undefined;
     const table = tableOf(s);
     if (table) return { slideId: s.id, kind, rows: capRows(stripPhoneColumns(table.rows), CAP.draftRows, CAP.draftCols, CAP.draftCell) };
+    const cards = monthCardLines(s);
+    if (cards != null) return { slideId: s.id, kind, text: cards.slice(0, CAP.draftText) };
     const items = listItems(s);
     if (items.length) return { slideId: s.id, kind, text: items.map((e) => e.text).join("\n").slice(0, CAP.draftText) };
     const body = bodyTextOf(s);

@@ -2,7 +2,7 @@
 import { bodyTextOf, draftColumns } from "./ai-facts";
 import { applyLayout, currentLayout } from "./layout-variants";
 import { coverCrop, newImageElement } from "./images";
-import { listItems, setListItems, tableSlides } from "./layouts";
+import { listItems, monthCardParts, monthCards, setListItems, tableSlides, withMonthCardValue } from "./layouts";
 import { newId, SLIDE_H, SLIDE_W, updateSlide, type ChartElement, type Deck, type Slide, type SlideElement, type TableElement, type TextElement, type TextRun } from "./model";
 import { setPlainText } from "./rich-text";
 import { cleanMerges, concatTables, mergesOf, mergesOrUndefined, normalizeTable, sliceTable, tablePage, type MergedTable, type Merge } from "./table-merge";
@@ -155,6 +155,17 @@ export function applyDraft(slide: Slide, result: { text?: string; rows?: string[
     }
     if (result.text != null && result.text.trim()) {
         // a card list (Targets, Continue……): one card per line
+        // month cards (problems by month): "January: ..." lines fill the matching cards
+        const cards = monthCards(slide);
+        if (cards.length) {
+            const byLabel = new Map<string, string>();
+            for (const line of result.text.split("\n")) {
+                const i = line.indexOf(":");
+                if (i > 0) byLabel.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+            }
+            const next = new Map(cards.map((c) => [c.id, byLabel.has(monthCardParts(c).label.toLowerCase()) ? withMonthCardValue(c, byLabel.get(monthCardParts(c).label.toLowerCase())!) : c]));
+            return { ...slide, elements: slide.elements.map((e) => next.get(e.id) ?? e) };
+        }
         if (listItems(slide).length) return setListItems(slide, result.text.split("\n").map((l) => l.trim()).filter(Boolean));
         const body = bodyTextOf(slide);
         if (!body) return slide;

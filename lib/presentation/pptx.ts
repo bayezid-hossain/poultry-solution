@@ -1,4 +1,5 @@
 import PptxGenJS from "pptxgenjs";
+import JSZip from "jszip";
 import { seriesColor } from "./chart-link";
 import { iconPoints } from "./infographic-layouts";
 import { LOGO_URI } from "./layouts";
@@ -8,7 +9,7 @@ import { chartLook, injectChartStyles } from "./pptx-chart";
 import { runsOf, splitRunLines } from "./rich-text";
 import { mergesOf } from "./table-merge";
 import { tableLook, type CellLook } from "./table-look";
-import { getTheme, type Theme } from "./themes";
+import { getTheme, roleColor, type Theme } from "./themes";
 
 // Slide space is 1280 x 720 units on a 13.333 x 7.5 in slide: 96 units per inch.
 const inch = (u: number) => u / 96;
@@ -176,13 +177,17 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
     const data = el.series.map((s) => ({ name: s.name, labels: el.categories, values: s.values.map((v) => (v == null ? null : v)) as number[] }));
     // One colour per series, like ChartView. A single-series chart gets a one-entry list: with more entries
     // pptxgenjs colours every bar differently (varyColors).
-    const colors = el.series.map((_, i) => hex(seriesColor(el, i, theme.chartColors))!);
+    // A colour per bar (pointColors) on a one-series bar chart: the per-bar list makes pptxgenjs vary the colours.
+    const perPoint = el.series.length === 1 && el.chartType === "bar" && !!el.pointColors?.length;
+    const colors = perPoint
+        ? el.categories.map((_, i) => hex((el.pointColors?.[i] && roleColor(theme, el.pointColors[i])) || seriesColor(el, 0, theme.chartColors))!)
+        : el.series.map((_, i) => hex(seriesColor(el, i, theme.chartColors))!);
     const fs = el.style.fontSize ?? 10;
     const common: PptxGenJS.IChartOpts = {
         ...box, // chart frames cannot be rotated in PowerPoint; rotation is ignored for charts
         objectName: shapeName(el.id),
-        showValue: el.showValues, dataLabelFontSize: Math.max(7, fs - 1), dataLabelColor: hex(theme.bodyColor),
-        dataLabelFormatCode: "General", // the default "#,##0" rounds 69.7 -> 70 and FCR 1.56 -> 2
+        showValue: el.showValues, dataLabelFontSize: el.valueLabels?.size ?? Math.max(7, fs - 1), dataLabelColor: hex(theme.bodyColor), dataLabelFontBold: !!el.valueLabels?.bold,
+        dataLabelFormatCode: el.valueLabels?.thousands ? "#,##0" : "General", // the default "#,##0" rounds 69.7 -> 70 and FCR 1.56 -> 2
         catAxisLabelFontFace: theme.bodyFont, valAxisLabelFontFace: theme.bodyFont, dataLabelFontFace: theme.bodyFont, legendFontFace: theme.bodyFont,
         showLegend: el.series.length > 1, legendPos: "t", legendFontSize: fs, legendColor: hex(theme.bodyColor),
         catAxisLabelFontSize: fs, valAxisLabelFontSize: fs, catAxisLabelColor: hex(theme.mutedColor), valAxisLabelColor: hex(theme.mutedColor),
@@ -192,6 +197,28 @@ function addChart(pptx: PptxGenJS, slide: PptxGenJS.Slide, el: ChartElement, the
     // Beautified charts (pptx-chart.ts): number format, label size, grid, legend, dashed target line.
     const look = chartLook(el, theme);
     if (look) Object.assign(common, look.common);
+    if (el.secondAxis && el.chartType === "bar" && data.length >= 2 && !look) {
+        // Last series on a second value axis (right). Two bar groups on two axes would be drawn over each other, so
+        // each group gets an empty series in the other group's place (they stand side by side); the export hides the
+        // empty series' legend entries (hideBlankLegendEntries).
+        const blank = (name: string) => ({ name, labels: el.categories, values: el.categories.map(() => null) as unknown as number[] });
+        const main = data.slice(0, -1), last = data[data.length - 1];
+        const types: PptxGenJS.IChartMulti[] = [
+            { type: pptx.ChartType.bar, data: [...main, blank(" ")], options: { barDir: "col", barGapWidthPct: 60, chartColors: [...colors.slice(0, -1), colors[colors.length - 1]] } },
+            { type: pptx.ChartType.bar, data: [...main.map((_, i) => blank(" ".repeat(i + 2))), last], options: { barDir: "col", barGapWidthPct: 60, secondaryValAxis: true, secondaryCatAxis: true, chartColors: [...colors.slice(0, -1), colors[colors.length - 1]] } },
+        ];
+        const axes = {
+            valAxes: [
+                { showValAxisTitle: false, valAxisLabelFormatCode: "#,##0", valGridLine: { color: hex(theme.gridColor)!, size: 0.5 } },
+                { showValAxisTitle: false, valAxisLabelFormatCode: "#,##0", valGridLine: { style: "none" } },
+            ],
+            catAxes: [{ catAxisTitle: "" }, { catAxisHidden: true }],
+            showLegend: true, legendPos: "t",
+        };
+        const o = { ...common, ...axes } as any;
+        slide.addChart(types, o, o);
+        return;
+    }
     if (el.chartType === "barTarget" && data.length >= 2) {
         // Combo chart: actual = clustered bars, target = dashed line with markers over the bars, same axes.
         // Target values are not labelled (they collide with the bar labels; the table below lists them).
@@ -234,5 +261,23 @@ export async function buildPptxBase64(deck: Deck, photos: Record<string, string>
     for (const s of slides) for (const el of s.elements) if (el.kind === "image" && opts.assets?.[el.uri] && !images[el.id]) images[el.id] = opts.assets[el.uri];
     for (const s of slides) addSlide(pptx, s, theme, images, opts.logoDataUrl);
     const b64 = (await pptx.write({ outputType: "base64", compression: true })) as string;
-    return injectAnimations(await injectChartStyles(b64, slides, theme), slides);
+    const styled = await injectChartStyles(b64, slides, theme);
+    const twoAxes = slides.some((s) => s.elements.some((e) => e.kind === "chart" && e.secondAxis));
+    return injectAnimations(twoAxes ? await hideBlankLegendEntries(styled) : styled, slides);
+}
+
+// Second-axis charts carry empty, blank-named series that only space the two bar groups apart (addChart): their
+// legend entries are deleted so the legend lists the real series only.
+async function hideBlankLegendEntries(b64: string): Promise<string> {
+    const zip = await JSZip.loadAsync(b64, { base64: true });
+    for (const path of Object.keys(zip.files).filter((f) => /^ppt\/charts\/chart\d+\.xml$/.test(f))) {
+        const xml = await zip.file(path)!.async("string");
+        const blank = [...xml.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g)]
+            .map((m) => ({ idx: /<c:idx val="(\d+)"/.exec(m[0])?.[1], name: /<c:tx>[\s\S]*?<c:v>([\s\S]*?)<\/c:v>/.exec(m[0])?.[1] }))
+            .filter((x) => x.idx != null && x.name != null && !x.name.trim());
+        if (!blank.length || !xml.includes("<c:legendPos")) continue;
+        const entries = blank.map((x) => `<c:legendEntry><c:idx val="${x.idx}"/><c:delete val="1"/></c:legendEntry>`).join("");
+        zip.file(path, xml.replace(/(<c:legendPos val="[a-z]+"\/>)/, `$1${entries}`));
+    }
+    return zip.generateAsync({ type: "base64", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
 }

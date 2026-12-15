@@ -1,7 +1,7 @@
 import { seriesColor } from "@/lib/presentation/chart-link";
 import { calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, isBestPoint, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
 import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
-import type { Theme } from "@/lib/presentation/themes";
+import { roleColor, type Theme } from "@/lib/presentation/themes";
 import { memo, useMemo } from "react";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
@@ -21,17 +21,29 @@ const DEFAULT_CHART_PT = 10;
 // several series, value labels thinned so none overlap, the best point highlighted with a callout and the target
 // as one dashed line; pptx-chart.ts writes the same into the PowerPoint chart.
 export const ChartView = memo(function ChartView({ el, theme, width, height, scale }: { el: ChartElement; theme: Theme; width: number; height: number; scale: number }) {
-    const g = useMemo(() => chartGeometry(el, width, height, (el.style.fontSize ?? DEFAULT_CHART_PT) * (SLIDE_H / 540) * scale), [el, width, height, scale]);
+    // second value axis (el.secondAxis, plain bar charts): the last series on its own scale, labelled on the right;
+    // the plot leaves a gutter for those labels and the left axis follows the other series
+    const two = !!el.secondAxis && el.chartType === "bar" && el.series.length >= 2 && !el.clean && !el.highlightBest;
+    const px = (el.style.fontSize ?? DEFAULT_CHART_PT) * (SLIDE_H / 540) * scale;
+    const gutter = two ? (40 * px) / 9 : 0;
+    const g = useMemo(() => chartGeometry(two ? { ...el, series: el.series.slice(0, -1) } : el, width - gutter, height, px), [el, width, height, px, two, gutter]);
     const plan = useMemo(() => (el.clean || el.highlightBest ? labelPlan(el) : null), [el]);
     const fmt = useMemo(() => valueFormat(el), [el]);
     const { fs, fontScale, padL, padR, n, slot, ticks, axis, y } = g;
     const y0 = y(0);
+    const top2 = two ? Math.max(1, ...el.series[el.series.length - 1].values.filter((v): v is number => v != null && Number.isFinite(v))) * 1.1 : 1;
+    const y2 = (v: number) => g.padT + g.plotH - (v / top2) * g.plotH;
+    const yS = (si: number, v: number) => (two && si === el.series.length - 1 ? y2(v) : y(v));
+    const ticks2 = two ? [0, 0.25, 0.5, 0.75, 1].map((f) => (top2 / 1.1) * f) : [];
     const color = (i: number) => seriesColor(el, i, theme.chartColors);
+    // a colour per bar (one-series charts with pointColors), else the series colour
+    const barColor = (si: number, i: number) => (el.series.length === 1 && el.pointColors?.[i] ? roleColor(theme, el.pointColors[i]) ?? color(si) : color(si));
     const clean = !!el.clean;
     const best = plan?.best ?? null;
     const hl = best ? highlightColor(el, theme) : undefined;
-    const label = (v: number) => (clean ? formatValue(v, fmt) : formatChartValue(v));
-    const lfs = plan ? fs * (plan.pt / (el.style.fontSize ?? DEFAULT_CHART_PT)) : fs;
+    const label = (v: number) => (clean ? formatValue(v, fmt) : el.valueLabels?.thousands && Number.isInteger(v) ? v.toLocaleString("en-US") : formatChartValue(v));
+    const lfs = plan ? fs * (plan.pt / (el.style.fontSize ?? DEFAULT_CHART_PT)) : el.valueLabels?.size ? fs * (el.valueLabels.size / (el.style.fontSize ?? DEFAULT_CHART_PT)) : fs;
+    const vw = el.valueLabels?.bold ? "700" : "400";
     const shown = (si: number, i: number) => !plan || !!plan.show[si]?.[i];
     const boxed = !!plan && el.chartType === "barTarget" && !!el.targetLine;
 
@@ -46,16 +58,21 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
     const gridColor = clean ? cleanGridColor(theme) : theme.gridColor;
     const legend = g.legend ? el.series.map((s, i) => ({ name: s.name, color: color(i), line: lineIdx.includes(i) })) : [];
     // label positions: bars above the bar end, line points above the point
-    const labelY = (si: number, v: number) => (barIdx.includes(si) ? Math.min(y(v), y0) - 3 * fontScale : y(v) - 4 * fontScale);
+    const labelY = (si: number, v: number) => (barIdx.includes(si) ? Math.min(yS(si, v), y0) - 3 * fontScale : y(v) - 4 * fontScale);
 
     return (
         <Svg width={width} height={height}>
             {ticks.map((t, i) => (
-                <Line key={`g${i}`} x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={clean && i === 0 ? cleanBaseColor(theme) : gridColor} strokeWidth={clean ? 0.75 * fontScale : 1} />
+                <Line key={`g${i}`} x1={padL} x2={width - gutter - padR} y1={y(t)} y2={y(t)} stroke={clean && i === 0 ? cleanBaseColor(theme) : gridColor} strokeWidth={clean ? 0.75 * fontScale : 1} />
             ))}
             {ticks.map((t, i) => (
                 <SvgText key={`gl${i}`} x={padL - 4 * fontScale} y={y(t) + fs / 3} fontSize={fs * (clean ? 0.85 : 0.9)} fill={clean ? theme.mutedColor : theme.bodyColor} textAnchor="end">
                     {axis ? formatValue(t, { decimals: stepDecimals(axis.step) }) : formatChartValue(Math.round(t * 100) / 100)}
+                </SvgText>
+            ))}
+            {ticks2.map((t, i) => (
+                <SvgText key={`g2${i}`} x={width - gutter + 2 * fontScale} y={y2(t) + fs / 3} fontSize={fs * 0.9} fill={theme.bodyColor} textAnchor="start">
+                    {formatChartValue(Math.round(t * 100) / 100)}
                 </SvgText>
             ))}
             {legend.map((l, i) => {
@@ -74,8 +91,8 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
             {barIdx.map((si, bi) =>
                 el.series[si].values.slice(0, n).map((v, i) =>
                     !valid(v) ? null : (
-                        <Rect key={`b${si}-${i}`} x={bx(bi, i)} y={Math.min(y(v), y0)} width={barW}
-                            height={Math.abs(y0 - y(v))} fill={isBest(si, i) ? hl : color(si)} />
+                        <Rect key={`b${si}-${i}`} x={bx(bi, i)} y={Math.min(yS(si, v), y0)} width={barW}
+                            height={Math.abs(y0 - yS(si, v))} fill={isBest(si, i) ? hl : barColor(si, i)} />
                     ),
                 ),
             )}
@@ -119,8 +136,8 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                             boxed ? <Rect key={`bb${si}-${i}`} x={bx(bi, i) + barW / 2 - (textWidth(label(v), plan!.pt) * scale) / 2 - 2 * fontScale}
                                 y={labelY(si, v) - lfs * (hasCallout(si, i) ? 2.2 : 1) - fontScale} width={Math.max(textWidth(label(v), plan!.pt), hasCallout(si, i) ? textWidth(best!.label, plan!.pt) : 0) * scale + 4 * fontScale}
                                 height={lfs * (hasCallout(si, i) ? 2.2 : 1.1) + 2 * fontScale} fill={theme.background} /> : null,
-                            <SvgText key={`bv${si}-${i}`} x={bx(bi, i) + barW / 2} y={plan ? labelY(si, v) : Math.min(y(v), y0) - 3}
-                                fontSize={lfs} fontWeight={isBest(si, i) ? "700" : "400"} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>,
+                            <SvgText key={`bv${si}-${i}`} x={bx(bi, i) + barW / 2} y={plan ? labelY(si, v) : Math.min(yS(si, v), y0) - 3}
+                                fontSize={lfs} fontWeight={isBest(si, i) ? "700" : vw} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>,
                         ],
                     ),
                 )}
@@ -128,7 +145,7 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                 lineIdx.map((si) =>
                     el.series[si].values.slice(0, n).map((v, i) =>
                         !valid(v) || !shown(si, i) ? null : (
-                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={lfs} fontWeight={isBest(si, i) ? "700" : "400"} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>
+                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={lfs} fontWeight={isBest(si, i) ? "700" : vw} fill={theme.bodyColor} textAnchor="middle">{label(v)}</SvgText>
                         ),
                     ),
                 )}

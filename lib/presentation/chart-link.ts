@@ -221,4 +221,9 @@ export function setSeriesColor(chart: ChartElement, index: number, color: string
     return { ...chart, seriesColors: colors };
 }
 
-export const seriesColor = (chart: ChartElement, i: number, palette: string[]) => chart.seriesColors?.[i] ?? palette[i % palette.length];
+// A series' own colour: a hex, or a palette slot "chart1".."chart9" (follows the theme), else the palette in order.
+export const seriesColor = (chart: ChartElement, i: number, palette: string[]) => {
+    const c = chart.seriesColors?.[i];
+    const slot = c ? /^chart([1-9])$/.exec(c) : null;
+    return slot ? palette[(Number(slot[1]) - 1) % palette.length] : c ?? palette[i % palette.length];
+};

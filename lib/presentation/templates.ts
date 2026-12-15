@@ -105,7 +105,15 @@ export const PROBLEMS_ROWS: string[][] = [
     ["", ""],
 ];
 
-function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme): Record<string, Slide[]> {
+// The officer's branch from the title slide's department line ("CBF Department, <org>, <branch> Branch", made by
+// departmentLine from the account), for the feed sale title. Unknown: undefined (the title goes without it).
+export function branchOf(department: string | undefined): string | undefined {
+    const m = /,\s*([^,]+?)\s+Branch\s*$/i.exec(department ?? "");
+    return m?.[1].trim() || undefined;
+}
+const deckBranch = (d: Deck) => branchOf(d.slides.find((s) => s.type === "title")?.elements.find((e): e is TextElement => e.kind === "text" && e.slot === "department")?.text);
+
+function autoSlides(month: string, auto: AutoData, targets: Record<string, number>, theme: Theme, branch?: string): Record<string, Slide[]> {
     const year = Number(month.slice(0, 4));
     // Typed targets carry forward: a month without one shows the latest earlier target (targets.ts).
     const eff = effectiveTargets([auto.targetHistory, targets], year);
@@ -120,7 +128,7 @@ function autoSlides(month: string, auto: AutoData, targets: Record<string, numbe
         emptyFarmers: G.emptyFarmers(auto.farmers, theme, auto.extras),
         productionRecord: G.productionRecord(auto.production, theme),
         annualPerformance: G.annualPerformance(annual, theme),
-        feedByMonth: [G.feedByMonth(auto.annual, theme, auto.extras, year)],
+        feedByMonth: [G.feedByMonth(auto.annual, theme, auto.extras, year, branch)],
         fcrByMonth: [G.fcrByMonth(auto.annual, theme)],
         priceSummary: [G.priceSummary(auto.annual, auto.policies, year, theme)],
         seasonManagement: seasonSlides(month, theme),
@@ -218,7 +226,7 @@ function assemble(month: string, officerName: string, department: string, theme:
 export function buildDeck(p: { month: string; officerName: string; department: string; themeId: string; auto: AutoData; targets: Record<string, number> }): Deck {
     const theme = getTheme(p.themeId);
     const d = newDeck({ month: p.month, officerName: p.officerName, themeId: p.themeId });
-    return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme), p.auto) };
+    return { ...d, targets: { ...p.targets }, slides: assemble(p.month, p.officerName, p.department, theme, autoSlides(p.month, p.auto, p.targets, theme, branchOf(p.department)), p.auto) };
 }
 
 // Columns of a regenerated report the data cannot fill, typed by the officer: kept from the slides being replaced,
@@ -280,7 +288,7 @@ export const LINKED_REPORTS: string[][] = [["targetVsAchievement", "areaVolume",
 const linkedTo = (source: string) => LINKED_REPORTS.find((g) => g.includes(source)) ?? [source];
 
 export function refreshPlan(deck: Deck, source: string, auto: AutoData): UpdatePlan | null {
-    const fresh = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId));
+    const fresh = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId), deckBranch(deck));
     if (!fresh[source] || !deck.slides.some((s) => reportSourceOf(s) === source)) return null;
     const group = linkedTo(source).filter((src) => fresh[src] && deck.slides.some((s) => reportSourceOf(s) === src));
     const mms = new Map(group.map((src) => {
@@ -330,7 +338,7 @@ export function carryOverPlan(prev: Deck, p: { month: string; auto: AutoData; ta
     const theme = getTheme(prev.themeId);
     // Earlier months' targets come from the previous deck; a target typed now wins.
     const targets = { ...(prev.targets ?? {}), ...p.targets };
-    const fresh = autoSlides(p.month, p.auto, targets, theme);
+    const fresh = autoSlides(p.month, p.auto, targets, theme, deckBranch(prev));
     // "<Season> Management" (section, contents item, photos slide) follows the new season.
     const oldSeason = seasonOf(prev.month), newSeason = seasonOf(p.month);
     const pairs: [string, string][] = oldSeason !== newSeason ? [[`${oldSeason} Management`, `${newSeason} Management`]] : [];

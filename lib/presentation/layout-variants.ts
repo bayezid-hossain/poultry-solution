@@ -168,10 +168,13 @@ type SectionPlace = { logo: Rect; dot: Rect; title: Rect; titleSize: number; pan
 function sectionVariant(p: SectionPlace): Variant["build"] {
     return (i) => {
         const panel = i.one("panel"), pic = panel?.kind === "image";
+        const picR = pic ? fitIn(panel, p.picture) : p.panel;
+        const pad = 8;   // layouts.ts FRAME_PAD: the white frame around the picture
         return plan(i, [
             ["logo", { rect: fitIn(i.one("logo"), p.logo) }], ["dot", { rect: p.dot }],
             ["title", { rect: p.title, style: { align: p.align }, size: p.titleSize }],
-            ["panel", { rect: pic ? fitIn(panel, p.picture) : p.panel }],
+            ["panel", { rect: picR }],
+            ["frame", { rect: R(picR.x - pad, picR.y - pad, picR.w + 2 * pad, picR.h + 2 * pad) }],
             ["glow", { rect: p.glow }],
         ]);
     };

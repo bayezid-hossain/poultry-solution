@@ -10,9 +10,10 @@ import { draftSlide, insightSlides } from "../lib/presentation/ai-facts";
 import { applyDraft, applyInsights } from "../lib/presentation/ai-apply";
 import * as G from "../lib/presentation/generators";
 import { applyLayout, layoutVariants } from "../lib/presentation/layout-variants";
-import { listItems } from "../lib/presentation/layouts";
+import { listItems, monthCards } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type ChartElement, type Deck, type Slide, type TableElement, type TextElement } from "../lib/presentation/model";
-import { monthFigures } from "../lib/presentation/month-figures";
+import { monthFigures, pctText } from "../lib/presentation/month-figures";
+import JSZip from "jszip";
 import { buildPptxBase64 } from "../lib/presentation/pptx";
 import { STD_ASSET_FILE } from "../lib/presentation/std-assets";
 import { buildDeck, carryOver, EMPTY_AUTO, refreshSource } from "../lib/presentation/templates";
@@ -64,7 +65,10 @@ console.log(`slide order ok (${deck.slides.length} slides with data, ${empty.sli
 
     const tva = one(deck, "targetVsAchievement");
     assert.deepEqual(chartOf(tva).series[0].values, [f.target, f.docIn], "slide 6 bars");
-    assert.deepEqual(tableOf(tva).rows[1], ["DOC", String(f.target), String(f.docIn)], "slide 6 table");
+    assert.deepEqual(tableOf(tva).rows, [["", "DOC Target", "DOC IN", "Target Achieved"], ["", String(f.target), String(f.docIn), pctText(f)]], "slide 6 table (as the standard)");
+    assert.equal(tableOf(tva).linkedChartId, undefined, "slide 6 table is its own, like the standard");
+    assert.deepEqual(chartOf(tva).pointColors, ["chart2", "chart1"], "DOC Target dark green, DOC IN light green");
+    assert.ok(chartOf(tva).valueLabels?.bold, "bold value labels");
     assert.equal(texts(tva).find((e) => e.slot === "kpi")!.text, "124%", "slide 6 circle");
 
     const av = one(deck, "areaVolume");
@@ -200,6 +204,7 @@ console.log(`slide order ok (${deck.slides.length} slides with data, ${empty.sli
     for (const src of ["docByMonth", "feedByMonth", "fcrByMonth", "priceSummary"]) assert.equal(chartOf(one(empty, src)).categories.length, 12, `${src}: 12 months`);
     assert.equal(tableOf(one(empty, "annualPerformance")).rows.length, 13, "performance: 12 empty month rows");
     assert.equal(G.statRows(one(empty, "areaVolume")).length, 3 + 5, "area volume: 5 empty area cards");
+    assert.equal(monthCards(one(empty, "problemsByMonth")).length, 12, "problems: 12 empty month cards");
     console.log(`no-data deck ok; automatic slides shown empty: ${NO_DATA.join("; ")}`);
 }
 
@@ -212,11 +217,40 @@ async function write(d: Deck, name: string) {
     writeFileSync(`tmp/${name}-expect.json`, JSON.stringify({ slides: d.slides.filter((s) => !s.hidden).length }));
 }
 
+// ---- the remaining standard details: slide 8's two axes, the problem cards, the feed title's branch, frames
+{
+    const fc = chartOf(one(deck, "farmerCapacity"));
+    assert.deepEqual(fc.series.map((x) => x.name), ["Total Quantity", "Farmer No"], "slide 8: quantity, then farmer no");
+    assert.ok(fc.secondAxis, "slide 8: farmer no on the second axis");
+    const pb = one(deck, "problemsByMonth");
+    assert.equal(monthCards(pb).length, 12, "slide 23: 12 month cards");
+    assert.ok(monthCards(pb).every((e) => inside(e)));
+    assert.equal(pb.elements.filter((e) => e.slot === "month:card" && e.style.roles?.fill === "tableStripe").length, 1, "December (after the deck month) tinted");
+    // the officer's own branch from the account's department line; none: no branch in the title (never a fixed one)
+    const withBranch = buildDeck({ month: "2026-11", officerName: "T", department: "CBF Department, Acme Feeds, Trishal Branch", themeId: "newhope", auto, targets });
+    assert.equal(one(withBranch, "feedByMonth").title, "Monthly Feed Sale/Ton Under Trishal Branch");
+    assert.equal(one(carryOver(withBranch, { month: "2026-12", auto, targets: {} }), "feedByMonth").title, "Monthly Feed Sale/Ton Under Trishal Branch", "branch kept on carry over");
+    assert.equal(one(refreshSource(withBranch, "feedByMonth", auto), "feedByMonth").title, "Monthly Feed Sale/Ton Under Trishal Branch", "and on refresh");
+    assert.equal(one(deck, "feedByMonth").title, "Monthly Feed Sale/Ton", "no branch known: none shown");
+    assert.ok(!deck.slides.some((s) => /Bhaluka Bra/.test(s.title ?? "")));
+    // section pictures sit in a white rounded frame
+    for (const s of deck.slides.filter((x) => x.type === "section")) {
+        const pic = s.elements.find((e) => e.slot === "panel" && e.kind === "image"), frame = s.elements.find((e) => e.slot === "frame");
+        if (!pic) continue;
+        assert.ok(frame && frame.x < pic.x && frame.y < pic.y && frame.x + frame.w > pic.x + pic.w && frame.z < pic.z, `${s.title}: framed picture`);
+    }
+    console.log("slide 8 axes, problem cards, feed branch, section frames ok");
+}
+
 (async () => {
     void extras;
     // bundled pictures stay small (app size)
     for (const f of Object.values(STD_ASSET_FILE)) assert.ok(readFileSync(`assets/presentation/${f}`).length <= 150 * 1024, `${f} <= 150 KB`);
     await write(deck, "standard");
+    // slide 8 in the file: a chart with two value axes
+    const zip = await JSZip.loadAsync(readFileSync("tmp/standard.pptx"));
+    const xmls = await Promise.all(Object.keys(zip.files).filter((f) => /^ppt\/charts\/chart\d+\.xml$/.test(f)).map((f) => zip.file(f)!.async("string")));
+    assert.ok(xmls.some((x) => (x.match(/<c:valAx>/g) ?? []).length === 2 && x.includes("Farmer No") && x.includes("Total Quantity")), "slide 8 chart has a second value axis");
     await write(empty, "standard-empty");
     console.log("STANDARD DECK CHECKS PASSED (wrote tmp/standard.pptx and tmp/standard-empty.pptx)");
 })().catch((e) => { console.error(e); process.exit(1); });

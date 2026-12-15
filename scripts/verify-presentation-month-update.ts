@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chartTableRows } from "../lib/presentation/chart-link";
 import type { PresentationExtras } from "../lib/presentation/extras";
 import { applyImportChoices } from "../lib/presentation/import-apply";
-import { tableSlides } from "../lib/presentation/layouts";
+import { monthCardLines, monthCards, tableSlides, textSlide } from "../lib/presentation/layouts";
 import type { ChartElement, Deck, Slide, TableElement, TextElement } from "../lib/presentation/model";
 import { differsText, isMonthWise, monthIndexOf, monthMerge } from "../lib/presentation/month-merge";
 import { buildDeck, carryOver, carryOverPlan, planChanged, refreshPlan, refreshSource, type AutoData } from "../lib/presentation/templates";
@@ -13,7 +13,6 @@ const theme = getTheme("newhope");
 const m12 = <T>(f: (m: number) => T) => Array.from({ length: 12 }, (_, i) => f(i + 1));
 const tableOf = (s: Slide) => s.elements.find((e): e is TableElement => e.kind === "table")!;
 const chartOf = (s: Slide) => s.elements.find((e): e is ChartElement => e.kind === "chart")!;
-const bodyOf = (s: Slide) => s.elements.find((e): e is TextElement => e.kind === "text" && e.slot === "body")!;
 const of = (d: Deck, source: string) => d.slides.filter((s) => s.source === source);
 const one = (d: Deck, source: string) => of(d, source)[0];
 const series = (d: Deck, source: string, i = 0) => chartOf(one(d, source)).series[i].values;
@@ -89,7 +88,7 @@ const deck = deckFor("2026-10", A, targets);
     assert.equal(ap[10][0], "October");
     assert.equal(ap[10][1], "20000");
     // problems by month
-    const lines = bodyOf(one(m, "problemsByMonth")).text.split("\n");
+    const lines = monthCardLines(one(m, "problemsByMonth"))!.split("\n");
     assert.equal(lines[0], "January: P1x1");
     assert.equal(lines[9], "October: P10x2");
     assert.equal(lines[10], "November: ");
@@ -111,7 +110,20 @@ const deck = deckFor("2026-10", A, targets);
         if (src !== "farmVisit") assert.deepEqual(tableOf(one(plan.all, src)).rows, tableOf(one(fresh, src)).rows, src);   // farm visit: chart only
     }
     assert.deepEqual(tableOf(one(plan.all, "annualPerformance")).rows, tableOf(one(fresh, "annualPerformance")).rows);
-    assert.equal(bodyOf(one(plan.all, "problemsByMonth")).text, bodyOf(one(fresh, "problemsByMonth")).text);
+    assert.equal(monthCardLines(one(plan.all, "problemsByMonth")), monthCardLines(one(fresh, "problemsByMonth")));
+    // an older deck's "January: …" text list (or an imported slide of cards without slots) feeds the new cards
+    {
+        const oldText = textSlide({ title: "Faced with problems", body: m12((i) => `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][i - 1]}: old${i}`).join("\n"), source: "problemsByMonth" }, theme);
+        const fresh2 = one(fresh, "problemsByMonth");
+        const mm = monthMerge("problemsByMonth", [oldText], [fresh2], "2026-10");
+        const got = monthCardLines(mm.merged[0])!.split("\n");
+        assert.equal(got[0], "January: old1", "old text list kept");
+        assert.equal(got[9], "October: P10x2", "deck month fresh");
+        assert.equal(monthCards(mm.merged[0]).length, 12);
+        const unslotted = { ...fresh2, elements: fresh2.elements.map((e) => ({ ...e, slot: undefined })) };
+        const mm2 = monthMerge("problemsByMonth", [unslotted], [one(deckFor("2026-10", data(10, 5)), "problemsByMonth")], "2026-10");
+        assert.equal(monthCardLines(mm2.merged[0])!.split("\n")[0], "January: P1x2", "cards read without slots");
+    }
     assert.equal(plan.month.slides.length, plan.all.slides.length);
     // refreshing with the same data: nothing differs, no prompt
     const same = carryOverPlan(deck, { month: "2026-10", auto: A, targets: {} });

@@ -3,6 +3,7 @@
 // Snapshot reports (farmer lists of the current month) are replaced whole. Pure functions on slides.
 import { applyChartData, cellNumber, TOTAL_HEADER } from "./chart-link";
 import { fitFontSize } from "./layout-variants";
+import { monthCardParts, monthCards, withMonthCardValue } from "./layouts";
 import type { ChartElement, ChartSeries, Slide, TableElement, TextElement } from "./model";
 import { monthOfWord } from "./month-label";
 
@@ -165,22 +166,56 @@ function monthLines(text: string): Map<number, string> {
     }
     return out;
 }
-function mergeMonthLines(old: Slide[], fresh: Slide[], deckMonth: number, counts: Counts): Slide[] | null {
-    const body = (s: Slide) => s.elements.find((e): e is TextElement => e.kind === "text" && e.slot === "body") ?? null;
-    const fb = fresh[0] ? body(fresh[0]) : null;
-    if (!fb) return null;
-    let ol: Map<number, string> | null = null;
+// The old slides' text per month: a "January: …" list in one text (older decks), or 12 month cards — one text
+// per card ("January:" then the month's text), or a label text with the month's text just under it (imported).
+const LABEL = /^\s*([^:\n]+?)\s*:\s*([\s\S]*)$/;
+function oldMonthTexts(old: Slide[]): Map<number, string> | null {
     for (const s of old) for (const e of s.elements) {
-        if (ol || e.kind !== "text") continue;
+        if (e.kind !== "text") continue;
         const l = monthLines(e.text);
-        if (l.size === 12) ol = l;
+        if (l.size === 12) return l;
     }
+    const out = new Map<number, string>();
+    for (const s of old) {
+        const texts = s.elements.filter((e): e is TextElement => e.kind === "text");
+        for (const t of texts) {
+            const m = LABEL.exec(t.text);
+            const k = m ? monthIndexOf(m[1]) : null;
+            if (!m || k == null || out.has(k)) continue;
+            let v = m[2].replace(/\s*\n\s*/g, " ").trim();
+            if (!v) {
+                const under = texts.find((u) => u !== t && !LABEL.test(u.text) && Math.abs(u.x - t.x) < 40 && u.y > t.y && u.y - t.y < 80);
+                v = under ? under.text.replace(/\s*\n\s*/g, " ").trim() : "";
+            }
+            out.set(k, v);
+        }
+    }
+    return out.size === 12 ? out : null;
+}
+function mergeMonthLines(old: Slide[], fresh: Slide[], deckMonth: number, counts: Counts): Slide[] | null {
+    if (!fresh[0]) return null;
+    const ol = oldMonthTexts(old);
     if (!ol) return null;
+    // month cards (the standard slide): each card but the deck month's keeps the old text
+    const cards = monthCards(fresh[0]);
+    if (cards.length === 12) {
+        const next = new Map<string, TextElement>();
+        for (const c of cards) {
+            const k = monthIndexOf(monthCardParts(c).label);
+            if (k == null || k === deckMonth) continue;
+            const v = ol.get(k) ?? "";
+            if (v !== monthCardParts(c).value) bump(counts, k);
+            next.set(c.id, withMonthCardValue(c, v));
+        }
+        return [{ ...fresh[0], elements: fresh[0].elements.map((e) => next.get(e.id) ?? e) }, ...fresh.slice(1)];
+    }
+    const fb = fresh[0].elements.find((e): e is TextElement => e.kind === "text" && e.slot === "body") ?? null;
+    if (!fb) return null;
     const lines = fb.text.split("\n").map((line) => {
         const m = /^\s*([^:]+?)\s*:\s*(.*)$/.exec(line);
         const k = m ? monthIndexOf(m[1]) : null;
         if (!m || k == null || k === deckMonth) return line;
-        const v = ol!.get(k) ?? "";
+        const v = ol.get(k) ?? "";
         if (v !== m[2].trim()) bump(counts, k);
         return `${m[1]}: ${v}`;
     });

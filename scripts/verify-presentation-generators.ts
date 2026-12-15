@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as G from "../lib/presentation/generators";
 import { buildDeck, carryOver, departmentLine, farmerAreas, WORK_PLAN_TITLE, type AutoData } from "../lib/presentation/templates";
-import { listItems, photosSlide, sectionSlide } from "../lib/presentation/layouts";
+import { listItems, monthCardLines, photosSlide, sectionSlide } from "../lib/presentation/layouts";
 import { seasonContent } from "../lib/presentation/season-content";
 import { getTheme } from "../lib/presentation/themes";
 
@@ -238,9 +238,9 @@ assert.ok(cap.elements.some((e) => e.kind === "table" && e.linkedChartId === cap
 const fno = byTitle(rich, "My Area-Based Farmer No & Capacity");
 assert.equal(fno.source, "farmerCapacity");
 assert.deepEqual(chartOf(fno)!.categories, ["Bhaluka", "Trishal", "Total"]);
-assert.deepEqual(chartOf(fno)!.series.map((s) => s.name), ["Farmer No", "Total Quantity ('000)"]);
-assert.deepEqual(chartOf(fno)!.series[0].values, [3, 1, 5], "counts per area, total = all farmers");
-assert.deepEqual(chartOf(fno)!.series[1].values, [null, null, null]);
+assert.deepEqual(chartOf(fno)!.series.map((s) => s.name), ["Total Quantity", "Farmer No"]);
+assert.deepEqual(chartOf(fno)!.series[1].values, [3, 1, 5], "counts per area, total = all farmers");
+assert.deepEqual(chartOf(fno)!.series[0].values, [null, null, null]);
 assert.deepEqual(chartOf(byTitle(noLoc, "My Area-Based Farmer No & Capacity"))!.categories, ["Area 1", "Area 2", "Total"]);
 
 // equipment table: farms with a running cycle only (no empty farms), names + locations prefilled, by name
@@ -274,7 +274,7 @@ assert.deepEqual(chartOf(visit)!.series.map((s) => s.name), ["Visits"]);
 assert.ok(tx(visit).includes("January To December-2026"));
 
 // problems per month: all 12 months
-const prob = tx(byTitle(rich, "Faced with problems from Jan To Dec - 2026")).find((t) => t.startsWith("January:"))!;
+const prob = monthCardLines(byTitle(rich, "Faced with problems from Jan To Dec - 2026"))!;
 assert.equal(prob.split("\n").length, 12);
 assert.ok(prob.endsWith("December: "));
 

@@ -1,6 +1,5 @@
 import type { MonthFarmers, PresentationExtras } from "./extras";
-import { cardShape, chartTableSlide, contentsSlide, header, stdPicture, tableSlides, textSlide } from "./layouts";
-import { fitFontSize } from "./layout-variants";
+import { cardShape, chartTableSlide, contentsSlide, header, monthCardsSlide, stdPicture, tableSlides } from "./layouts";
 import { monthLabel, newId, type ChartElement, type Slide, type SlideElement, type TableElement, type TableMerge, type TextElement } from "./model";
 import type { AreaDoc } from "./month-figures";
 import { STD_ASSETS } from "./std-assets";
@@ -63,12 +62,16 @@ export const TARGET_LAYOUT = "targetAchievement";
 export const KPI_LABEL = "Target Achieved";
 export function targetVsAchievement(p: { placed: number; target: number }, theme: Theme): Slide {
     const s = chartTableSlide({ title: "Monthly Target and Achievement", chartType: "bar", categories: ["DOC Target", "DOC IN"], series: [{ name: "DOC", values: [p.target || null, p.placed || null] }], source: "targetVsAchievement" }, theme);
-    const els = s.elements.map((e): SlideElement => (e.slot === "chart" ? { ...e, x: 64, y: 124, w: 430, h: 456, style: { ...e.style, fontSize: 12 } } as ChartElement
-        : e.slot === "table" ? { ...e, x: 54, y: 602, w: 630, h: 82, style: { ...e.style, fontSize: 14 } } as TableElement : e));
+    // as on the standard slide: DOC Target dark green, DOC IN light green, big bold values; the table is its own
+    // (not linked to the chart): a blank corner, DOC Target, DOC IN and Target Achieved
+    const achieved = p.target > 0 ? pct(p.placed, p.target) : "";
+    const rows = [["", "DOC Target", "DOC IN", KPI_LABEL], ["", p.target > 0 ? String(p.target) : "", p.placed > 0 ? String(p.placed) : "", achieved]];
+    const els = s.elements.map((e): SlideElement => (e.slot === "chart" ? { ...e, x: 64, y: 124, w: 430, h: 456, pointColors: ["chart2", "chart1"], valueLabels: { bold: true, size: 15 }, style: { ...e.style, fontSize: 12 } } as ChartElement
+        : e.slot === "table" ? { ...e, rows, linkedChartId: undefined, x: 54, y: 602, w: 630, h: 82, style: { ...e.style, fontSize: 14 } } as TableElement : e));
     els.push(
         { id: newId(), kind: "shape", shape: "ellipse", x: 492, y: 352, w: 186, h: 186, rotation: 0, z: 2, style: themed(theme, { fill: "chart3@40" }), slot: "deco:ring" },
         // the % in the circle (blank without a target), its label under it
-        { id: newId(), kind: "text", text: p.target > 0 ? pct(p.placed, p.target) : "", x: 501, y: 361, w: 168, h: 168, rotation: 0, z: 3, style: { fontSize: 32, bold: true, align: "center", radius: 84, ...themed(theme, { color: "onAccent", fill: "chart3" }) }, slot: "kpi" },
+        { id: newId(), kind: "text", text: achieved, x: 501, y: 361, w: 168, h: 168, rotation: 0, z: 3, style: { fontSize: 32, bold: true, align: "center", radius: 84, ...themed(theme, { color: "onAccent", fill: "chart3" }) }, slot: "kpi" },
         { id: newId(), kind: "text", text: KPI_LABEL, x: 496, y: 550, w: 180, h: 32, rotation: 0, z: 3, style: { fontSize: 13, bold: true, align: "center", ...themed(theme, { color: "bodyColor" }) }, slot: "kpiLabel" },
         { ...stdPicture(STD_ASSETS.achievement, { x: 735, y: 146, w: 492, h: 491 }, "picture", 2) },
     );
@@ -80,7 +83,8 @@ export function targetVsAchievement(p: { placed: number; target: number }, theme
 // Tons = bags x 50 kg / 1000, kept to 2 decimals (one bag is 0.05 ton, so nothing is lost). The linked table has a
 // Total column (the year's tons).
 export const bagsToTons = (bags: number) => round((bags * KG_PER_BAG) / 1000, 2);
-export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationExtras, "feedSalesByMonth">, year?: number): Slide {
+// Title as on the standard deck: "Monthly Feed Sale/Ton Under <branch> Branch" with the officer's own branch, else without.
+export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationExtras, "feedSalesByMonth">, year?: number, branch?: string): Slide {
     const tons = extras
         ? MONTHS_SHORT.map((_, i) => {
             // from the bags when the server sends them (the server's tons are the same number, rounded)
@@ -88,7 +92,8 @@ export function feedByMonth(a: Annual, theme: Theme, extras?: Pick<PresentationE
             return t > 0 ? round(t, 2) : null;
         })
         : byMonth(a, (r) => bagsToTons(r.feedConsumption));
-    const s = chartTableSlide({ title: "Monthly Feed Sale/Ton", chartType: "bar", categories: MONTH_NAMES_FULL, series: [{ name: "Ton", values: tons }], source: "feedByMonth", tableTotal: true }, theme);
+    const title = branch?.trim() ? `Monthly Feed Sale/Ton Under ${branch.trim()} Branch` : "Monthly Feed Sale/Ton";
+    const s = chartTableSlide({ title, chartType: "bar", categories: MONTH_NAMES_FULL, series: [{ name: "Ton", values: tons }], source: "feedByMonth", tableTotal: true }, theme);
     return withYearSubtitle(s, year, theme);
 }
 
@@ -212,11 +217,13 @@ const capacityMap = (extras?: Pick<PresentationExtras, "farmCapacity">) => new M
 export function farmerCapacity(f: Farmers, theme: Theme, extras?: Pick<PresentationExtras, "farmCapacity">): Slide {
     const areas = areaGroups(f).slice(0, 8);
     const cap = capacityMap(extras);
-    const sum = (ids: string[]) => round(ids.reduce((n, id) => n + (cap.get(id) ?? 0), 0) / 1000, 1);
+    const sum = (ids: string[]) => ids.reduce((n, id) => n + (cap.get(id) ?? 0), 0);
     const categories = areas.length ? [...areas.map((a) => a.name), "Total"] : ["Area 1", "Area 2", "Total"];
     const counts = areas.length ? [...areas.map((a) => a.ids.length), f.items.length] : categories.map(() => null);
     const capacity = extras && areas.length ? [...areas.map((a) => sum(a.ids) || null), sum(f.items.map((x) => x.id)) || null] : categories.map(() => null);
-    return chartTableSlide({ title: "My Area-Based Farmer No & Capacity", chartType: "bar", categories, series: [{ name: "Farmer No", values: counts }, { name: "Total Quantity ('000)", values: capacity }], source: "farmerCapacity" }, theme);
+    // as on the standard slide: Total Quantity (birds, dark green) on the left axis, Farmer No (orange) on a second axis
+    const s = chartTableSlide({ title: "My Area-Based Farmer No & Capacity", chartType: "bar", categories, series: [{ name: "Total Quantity", values: capacity }, { name: "Farmer No", values: counts }], source: "farmerCapacity" }, theme);
+    return { ...s, elements: s.elements.map((e) => (e.kind === "chart" ? { ...e, secondAxis: true, seriesColors: ["chart2", "chart3"], valueLabels: { bold: true, thousands: true } } : e)) };
 }
 
 export const EQUIPMENT_HEAD = ["Farm Name", "Quantity", "Location", "Fan", "Sprinkler/Shower", "Generator"];
@@ -244,9 +251,9 @@ export function farmVisit(month: string, theme: Theme, extras?: Pick<Presentatio
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 // One line per month with the diseases written in that month's visit reports (most frequent first, max 4).
 export function problemsByMonth(month: string, theme: Theme, extras?: Pick<PresentationExtras, "problemsByMonth">): Slide {
-    const lines = MONTH_NAMES.map((m, i) => `${m}: ${(extras?.problemsByMonth.find((x) => x.month === i + 1)?.items ?? []).join(", ")}`);
-    const s = textSlide({ title: `Faced with problems from Jan To Dec - ${month.slice(0, 4)}`, body: lines.join("\n"), source: "problemsByMonth" }, theme);
-    return { ...s, elements: s.elements.map((e) => (e.kind === "text" && e.slot === "body" ? { ...e, style: { ...e.style, fontSize: fitFontSize(e.text, e.w, e.h, 18, 11) } } as TextElement : e)) };
+    // 12 month cards as on the standard slide; months after the deck month on a tinted card
+    const values = MONTH_NAMES.map((_, i) => (extras?.problemsByMonth.find((x) => x.month === i + 1)?.items ?? []).join(", "));
+    return monthCardsSlide({ title: `Faced with problems from Jan To Dec - ${month.slice(0, 4)}`, months: MONTH_NAMES, values, current: Number(month.slice(5, 7)) - 1, source: "problemsByMonth" }, theme);
 }
 
 // Month | Name | Capacity | Total: one row per farmer; the month and its total merged down over that month's

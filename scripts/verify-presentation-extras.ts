@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { applyBeautifyAction, beautifyInput, beautifySlide, grounded, GRID, isFixed, numbersIn, sanitizeActions, tidySlide, withBackground } from "../lib/presentation/beautify";
 import { normalizeExtras, type PresentationExtras } from "../lib/presentation/extras";
 import * as G from "../lib/presentation/generators";
-import { chartTableSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
+import { chartTableSlide, LOGO_URI, monthCardLines, monthCards, sectionSlide, tableSlides, textSlide, titleSlide } from "../lib/presentation/layouts";
 import { SLIDE_H, SLIDE_W, type ChartElement, type Slide, type SlideElement, type TableElement, type TextElement } from "../lib/presentation/model";
 import { buildDeck, carryOver, keepTypedCells, refreshSource, type AutoData } from "../lib/presentation/templates";
 import { effectiveTargets, latestTarget, mergeTargets, targetHistory } from "../lib/presentation/targets";
@@ -77,10 +77,12 @@ const extras: PresentationExtras = {
     // farmer no & capacity per area
     const fc = chartOf(G.farmerCapacity(farmers, theme, extras));
     assert.deepEqual(fc.categories, ["Bhaluka", "Trishal", "Total"]);
-    assert.deepEqual(fc.series[0].values, [2, 1, 4]);
-    assert.deepEqual(fc.series[1].values, [4.5, 1, 5.5], "summed capacity per area in thousands, total of all farmers");
-    assert.equal(fc.series[1].name, "Total Quantity ('000)");
-    assert.deepEqual(chartOf(G.farmerCapacity(farmers, theme)).series[1].values, [null, null, null], "fallback: no capacity");
+    // as on the standard slide: Total Quantity (birds) on the left axis, Farmer No on the second axis
+    assert.deepEqual(fc.series.map((s) => s.name), ["Total Quantity", "Farmer No"]);
+    assert.deepEqual(fc.series[1].values, [2, 1, 4]);
+    assert.deepEqual(fc.series[0].values, [4500, 1000, 5500], "summed capacity per area, total of all farmers");
+    assert.ok(fc.secondAxis, "Farmer No on a second axis");
+    assert.deepEqual(chartOf(G.farmerCapacity(farmers, theme)).series[0].values, [null, null, null], "fallback: no capacity");
 
     // farm list: quantity = capacity, 0 = blank
     const fl = tableOf(G.farmList(farmers, theme, extras)[0]);
@@ -96,7 +98,9 @@ const extras: PresentationExtras = {
 
     // problems by month
     const pb = G.problemsByMonth("2026-11", theme, extras);
-    const body = textsOf(pb).find((t) => t.startsWith("January:"))!;
+    // 12 month cards, as on the standard slide
+    assert.equal(monthCards(pb).length, 12);
+    const body = monthCardLines(pb)!;
     assert.equal(body.split("\n").length, 12);
     assert.ok(body.startsWith("January: Gumboro, IB\nFebruary: \n"));
     assert.ok(body.includes("July: Heat stress"));

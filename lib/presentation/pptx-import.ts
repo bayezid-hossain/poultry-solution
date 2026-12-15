@@ -821,6 +821,8 @@ class Converter {
                 if (!categories.length || n > categories.length) categories = Array.from({ length: n }, (_, i) => cp.get(i) ?? categories[i] ?? "");
                 const name = find(child(s, "c:tx"), "c:v")?.t ?? child(child(s, "c:tx"), "c:v")?.t ?? `Series ${series.length + 1}`;
                 const values = Array.from({ length: n }, (_, i) => { const v = vp.get(i); const x = v == null || v === "" ? NaN : Number(v); return Number.isFinite(x) ? x : null; });
+                // an empty series with a blank name only spaces two bar groups apart (a second axis): not data
+                if (!name.trim() && values.every((v) => v == null)) continue;
                 series.push({ name, values });
                 const spPr = child(s, "c:spPr");
                 colors.push(colorIn(child(spPr, "a:solidFill"), clr) ?? colorIn(path(spPr, "a:ln", "a:solidFill"), clr) ?? null);
@@ -836,6 +838,8 @@ class Converter {
             id: newId(), kind: "chart", chartType, categories, series, showValues, x: r.x, y: r.y, w: r.w, h: r.h, rotation: 0, z: 0,
             style: { fontSize: sz ? Math.round((num(sz) / 100) * this.geo.fontK * 10) / 10 : 10 },
             ...(colors.some((c) => c) ? { seriesColors: colors } : {}),
+            // two bar groups: the second one on its own value axis
+            ...(bars.length >= 2 && !lines.length && series.length >= 2 ? { secondAxis: true } : {}),
         };
     }
 }

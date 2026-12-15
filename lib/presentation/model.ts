@@ -71,7 +71,10 @@ export type ChartSeries = { name: string; values: (number | null)[] };
 // draw, so it follows data edits; every tied point) in the theme's highlight colour with a "Best: <category>" callout;
 // `better` says which way is best ("neutral": no known direction, the highest is marked and called "Highest"). targetLine: the target series of a barTarget chart as one thick dashed line labelled "Target".
 export type ChartHighlight = { better: "higher" | "lower" | "neutral" };
-export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[]; tableTotal?: boolean; clean?: boolean; highlightBest?: ChartHighlight; targetLine?: boolean };
+export type ChartElement = Base & { kind: "chart"; chartType: ChartType; categories: string[]; series: ChartSeries[]; showValues: boolean; seriesColors?: (string | null)[]; tableTotal?: boolean; clean?: boolean; highlightBest?: ChartHighlight; targetLine?: boolean;
+    // one-series bar chart: a colour per bar (theme roles such as "chart2"), and value labels' weight / size (pt)
+    pointColors?: string[]; valueLabels?: { bold?: boolean; size?: number; thousands?: boolean };
+    secondAxis?: boolean };   // bar chart: the last series on a second value axis (right), as on the standard deck's slide 8
 // shape "icon": a line icon (infographic-icons.ts, by `icon` name) drawn in style.color, no fill.
 export type ShapeElement = Base & { kind: "shape"; shape: "rect" | "roundRect" | "ellipse" | "line" | "icon"; icon?: string };
 export type SlideElement = TextElement | ImageElement | TableElement | ChartElement | ShapeElement;

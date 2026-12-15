@@ -50,10 +50,15 @@ export function stdPicture(uri: StdAsset, box: { x: number; y: number; w: number
 
 // Section divider: group logo, dot, title on the left; the standard deck's picture on the right inside a soft circle
 // (without a picture: the empty panel the officer can fill).
+// The white rounded frame behind a section picture, as on the standard deck.
+export const FRAME_PAD = 8;
+const framed = (pic: ImageElement, theme: Theme): ShapeElement =>
+    ({ ...shape("roundRect", { x: pic.x - FRAME_PAD, y: pic.y - FRAME_PAD, w: pic.w + 2 * FRAME_PAD, h: pic.h + 2 * FRAME_PAD }, { radius: 22, ...themed(theme, { fill: "onTitle" }) }, 1), slot: "frame" });
 export function sectionSlide(p: { title: string; picture?: StdAsset }, theme: Theme): Slide {
     const pic: SlideElement[] = p.picture
         ? [
             { id: newId(), kind: "shape", shape: "ellipse", x: 774, y: 126, w: 470, h: 470, rotation: 0, z: 1, style: themed(theme, { fill: "onTitle@14" }), slot: "glow" },
+            framed(stdPicture(p.picture, { x: 808, y: 150, w: 420, h: 420 }, "panel"), theme),
             stdPicture(p.picture, { x: 808, y: 150, w: 420, h: 420 }, "panel"),
         ]
         : [{ id: newId(), kind: "shape", shape: "roundRect", x: 850, y: 150, w: 360, h: 420, rotation: 0, z: 1, style: { radius: 24, ...themed(theme, { fill: "onTitle@22" }) }, slot: "panel" }];
@@ -286,7 +291,42 @@ export function thankYouSlide(p: { title: string }, theme: Theme): Slide {
         stdPicture(STD_ASSETS.thankYou, { x: 0, y: 0, w: 1280, h: 720 }, "picture", 0),
         cell(0, 0, "tableStripe"), cell(4, 0, "gridColor"), cell(4, 4, "cardFill"), cell(0, 5, "accent@99"), cell(4, 5, "chart3@33"),
         { ...shape("rect", { x: 0, y: 240, w: 768, h: 240 }, themed(theme, { fill: "cardFill" }), 2), slot: "band" },
-        text(p.title, { x: 76, y: 300, w: 660, h: 110 }, { fontSize: 44, bold: true, italic: true, font: "title", ...themed(theme, { color: "titleColor" }) }, 3, "title"),
+        text(p.title, { x: 70, y: 292, w: 680, h: 130 }, { fontSize: 54, bold: true, italic: true, font: "title", ...themed(theme, { color: "titleColor" }) }, 3, "title"),
     ];
     return base("custom", "thankYou", p.title, els);
+}
+
+// ---- month cards ("Faced with problems from Jan To Dec"): 12 cards, 4 x 3, as on the standard deck. Each card is
+// one text: "<Month>:" in bold title colour, then that month's text on the next line. Months after `current`
+// (0-11) sit on a tinted card. month-merge.ts and the AI drafts read and write the cards through these helpers.
+export const MONTH_CARD = "month";
+export function monthCardsSlide(p: { title: string; months: string[]; values: string[]; current?: number; source?: string }, theme: Theme): Slide {
+    const els: SlideElement[] = [...header(p.title, theme)];
+    p.months.forEach((m, i) => {
+        const x = 54 + (i % 4) * 299, y = 140 + Math.floor(i / 4) * 188;
+        const later = p.current != null && i > p.current;
+        els.push(cardShape({ x, y, w: 276, h: 163 }, theme, `${MONTH_CARD}:card`, later ? "tableStripe" : "cardFill", 16));
+        const label = `${m}:`, value = p.values[i] ?? "";
+        els.push({ ...text(`${label}\n${value}`, { x: x + 28, y: y + 22, w: 228, h: 124 }, { fontSize: 16, ...themed(theme, { color: "bodyColor" }) }, 3, MONTH_CARD), runs: [themedRun(theme, label, "titleColor", { b: true }), { t: `\n${value}` }] });
+    });
+    return base("custom", "monthCards", p.title, els, p.source);
+}
+export const monthCards = (s: Slide): TextElement[] =>
+    s.elements.filter((e): e is TextElement => e.kind === "text" && e.slot === MONTH_CARD).sort((a, b) => a.y - b.y || a.x - b.x);
+// A card's label ("January") and its text.
+export function monthCardParts(e: TextElement): { label: string; value: string } {
+    const i = e.text.indexOf(":");
+    return i < 0 ? { label: e.text.trim(), value: "" } : { label: e.text.slice(0, i).trim(), value: e.text.slice(i + 1).replace(/\s*\n\s*/g, " ").trim() };
+}
+// The card with another text: its label run (formatting) kept.
+export function withMonthCardValue(e: TextElement, value: string): TextElement {
+    const i = e.text.indexOf(":");
+    const label = i < 0 ? e.text : e.text.slice(0, i + 1);
+    const first = e.runs?.[0];
+    return { ...e, text: `${label}\n${value}`, runs: [{ ...(first ?? {}), t: label }, { t: `\n${value}` }] };
+}
+// The cards as "January: …" lines (AI drafts), or null when the slide has none.
+export function monthCardLines(s: Slide): string | null {
+    const cards = monthCards(s);
+    return cards.length ? cards.map((e) => { const p = monthCardParts(e); return `${p.label}: ${p.value}`; }).join("\n") : null;
 }
