@@ -291,6 +291,9 @@ export function replaceDrawnChart(slide: Slide, fill = false): Slide {
     const chart: ChartElement = {
         id: newId(), kind: "chart", chartType, categories: data.categories, series, showValues: true, seriesColors: order.map((j) => r.series[j].color || null),
         ...r.rect, rotation: 0, z: r.z, style: { fontSize: r.fontSize }, slot: "chart",
+        // Two bar series of very different size (slide 8: bird numbers vs farmer numbers): the smaller, last one
+        // goes on a second axis, as the drawing had it, so its bars are not flat.
+        ...(secondAxisFits(chartType, series) ? { secondAxis: true } : {}),
     };
     const gone = new Set(r.parts);
     return {
@@ -313,4 +316,11 @@ export function drawnChartNote(check: DrawnCheck | null): string | null {
         conflict.length ? `the chart shows ${conflict.join(", ")}` : "",
     ].filter(Boolean).join("; ");
     return `${text[0].toUpperCase()}${text.slice(1)}.`;
+}
+
+function secondAxisFits(chartType: ChartType, series: { values: (number | null)[] }[]): boolean {
+    if (chartType !== "bar" || series.length !== 2) return false;
+    const top = (v: (number | null)[]) => Math.max(0, ...v.map((x) => x ?? 0));
+    const a = top(series[0].values), b = top(series[1].values);
+    return b > 0 && a / b >= 10;
 }
