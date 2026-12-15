@@ -1,5 +1,5 @@
 import { seriesColor } from "@/lib/presentation/chart-link";
-import { calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, isBestPoint, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
+import { barTargetLabelSpecs, calloutColor, chartGeometry, cleanBaseColor, cleanGridColor, formatValue, highlightColor, isBestPoint, labelPlan, stepDecimals, targetColor, textWidth, valueFormat } from "@/lib/presentation/chart-style";
 import { SLIDE_H, type ChartElement } from "@/lib/presentation/model";
 import { roleColor, type Theme } from "@/lib/presentation/themes";
 import { memo, useMemo } from "react";
@@ -128,7 +128,7 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                             : <Circle key={`p${si}-${i}`} cx={cx(i)} cy={y(v)} r={2.5 * fontScale} fill={color(si)} />)),
                     ];
             })}
-            {el.showValues &&
+            {el.showValues && el.chartType !== "barTarget" &&
                 barIdx.map((si, bi) =>
                     el.series[si].values.slice(0, n).map((v, i) =>
                         !valid(v) || !shown(si, i) ? null : [
@@ -149,14 +149,12 @@ export const ChartView = memo(function ChartView({ el, theme, width, height, sca
                         ),
                     ),
                 )}
-            {el.showValues && el.chartType === "barTarget" && !el.targetLine &&
-                lineIdx.map((si) =>
-                    el.series[si].values.slice(0, n).map((v, i) =>
-                        !valid(v) ? null : (
-                            <SvgText key={`lv${si}-${i}`} x={cx(i)} y={y(v) - 4 * fontScale} fontSize={fs} fill={theme.bodyColor} textAnchor="middle">{formatChartValue(v)}</SvgText>
-                        ),
-                    ),
-                )}
+            {/* bar + target: values inside the bars, clear of the target line (chart-style.ts barTargetLabelSpecs) */}
+            {el.chartType === "barTarget" && el.series.length >= 2 && barTargetLabelSpecs(el, theme, g).map((l) => [
+                l.box ? <Rect key={`${l.key}b`} x={l.box.x} y={l.box.y} width={l.box.w} height={l.box.h} fill={l.box.fill} /> : null,
+                l.swatch ? <Line key={`${l.key}s`} x1={l.swatch.x1} x2={l.swatch.x2} y1={l.swatch.y} y2={l.swatch.y} stroke={l.color} strokeWidth={2.5 * fontScale} strokeDasharray={`${4 * fontScale},${3 * fontScale}`} /> : null,
+                <SvgText key={l.key} x={l.x} y={l.y} fontSize={l.size} fontWeight={l.bold ? "700" : "400"} fill={l.color} textAnchor={l.anchor}>{l.text}</SvgText>,
+            ])}
             {best && (() => {
                 // the callout sits one line above the best value (or where the value would be)
                 const bi = barIdx.indexOf(best.series);

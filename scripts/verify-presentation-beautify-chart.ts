@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import JSZip from "jszip";
 import { betterOf, chartBeautifyOptions } from "../lib/presentation/beautify-chart";
-import { bestPoint, chartGeometry, formatValue, highlightColor, isBeautified, labelPlan, lowerIsBetter, textWidth, valueFormat, calloutColor } from "../lib/presentation/chart-style";
+import { barTargetLabelSpecs, barTargetPlacement, insideLabelColor, bestPoint, chartGeometry, formatValue, highlightColor, isBeautified, labelPlan, lowerIsBetter, textWidth, valueFormat, calloutColor } from "../lib/presentation/chart-style";
 import * as G from "../lib/presentation/generators";
 import { chartTableSlide } from "../lib/presentation/layouts";
 import { newDeck, SLIDE_H, SLIDE_W, type ChartElement, type Slide, type TableElement } from "../lib/presentation/model";
@@ -185,6 +185,53 @@ assert.ok(colours.size >= 3, "highlight follows the theme");
 // an officer's own series colour is respected and the highlight avoids it
 const own = { ...chartOf(feedBest), seriesColors: ["#F2A93B"] };
 assert.notEqual(highlightColor(own, theme), "#F2A93B");
+
+// ---------------------------------------------------------------- bar + target: values inside the bars (every such chart)
+{
+    // the import case: actual close to the target in some months (the dashed line runs near the bar tops)
+    const IMP = [37300, 38000, 31720, 39000, 28520, 25680, 35840, 35000, 33200, 38400, 49540, null];
+    const TGT = [40000, 40000, 40000, 40000, 35000, 30000, 35000, 35000, 40000, 40000, 40000, null];
+    const plain = chartOf(chartTableSlide({ title: "This Year Month Wise Doc Placement", chartType: "barTarget", categories: chartOf(docSlide).categories, series: [{ name: "Actual", values: IMP }, { name: "Target", values: TGT }] }, theme));
+    for (const el of [plain, chartOf(docSlide), chartOf(docBest), chartOf(docTarget)]) {
+        const g = chartGeometry(el, el.w, el.h, (el.style.fontSize ?? 10) * (720 / 540));
+        const { pt, pos, shift } = barTargetPlacement(el, g);
+        const lh = pt * (720 / 540) * 1.2, pad = 3 * g.fontScale;
+        pos.forEach((p, i) => {
+            const v = el.series[0].values[i];
+            if (v == null) { assert.equal(p, null); return; }
+            assert.ok(p !== null, `${el.categories[i]}: placed`);
+            if (p === "inEnd" || p === "under") {
+                // inside the bar, and the target line does not cross the label (its value at this category)
+                const top = g.y(v) + pad + shift[i];
+                assert.ok(top + lh <= g.y(0), `${el.categories[i]}: inside the bar`);
+                const t = el.series[1].values[i];
+                if (t != null) assert.ok(g.y(t) < top - 1 || g.y(t) > top + lh + 1, `${el.categories[i]}: target ${t} clear of the label ${v}`);
+            }
+        });
+        // labels with separators and readable on the bar
+        const specs = barTargetLabelSpecs(el, theme, g);
+        for (const sp of specs.filter((x) => !x.box && x.key !== "btTarget")) {
+            assert.match(sp.text, /^\d{1,3}(,\d{3})*$/, `"${sp.text}" with separators`);
+            assert.ok(contrastRatio(sp.color, theme.chartColors[0]) >= 3, "inside text readable on the bar");
+        }
+        assert.equal(specs.filter((x) => x.text === "Target").length, el.targetLine ? 0 : 1, "one Target label (a target line labels itself)");
+    }
+    assert.ok(barTargetPlacement(plain, chartGeometry(plain, plain.w, plain.h, 10 * (720 / 540))).pos.includes("under"), "July 35,840: moved under the line");
+    // a bar too short for its label: above it when clear of the line, else none
+    const short = { ...plain, series: [{ name: "Actual", values: [40000, 900, 41000, 800] }, { name: "Target", values: [40000, 40000, 40000, 2000] }], categories: ["Jan", "Feb", "Mar", "Apr"] };
+    const sp = barTargetPlacement(short, chartGeometry(short, short.w, short.h, 10 * (720 / 540))).pos;
+    assert.equal(sp[1], "above", "short bar, line far above: label above");
+    assert.equal(sp[3], "hidden", "short bar, line right there: no label");
+    for (const t of listThemes()) for (const c of t.chartColors) assert.ok(contrastRatio(insideLabelColor(c, t), c) >= 3, `${t.id} ${c}: inside label contrast`);
+    // the export: inside end, separators, the line crossing moved, plain bar charts untouched
+    const fake = `<c:barChart><c:ser><c:idx val="0"/><c:spPr/><c:invertIfNegative val="0"/><c:dLbls><c:numFmt formatCode="General" sourceLinked="0"/><c:txPr><a:bodyPr/></c:txPr><c:showLegendKey val="0"/><c:showVal val="1"/></c:dLbls><c:cat/></c:ser></c:barChart><c:lineChart><c:ser><c:idx val="1"/><c:spPr/><c:dLbls><c:showVal val="0"/></c:dLbls><c:marker/><c:cat/></c:ser></c:lineChart>`;
+    const x = patchChartXml(fake, plain, theme);
+    assert.match(x, /<c:numFmt formatCode="#,##0" sourceLinked="0"\/>(?:(?!<c:dLbl>)[\s\S])*<c:dLblPos val="inEnd"\/><c:showLegendKey/, "series labels inside end with separators");
+    assert.match(x, /<c:dLbl><c:idx val="6"\/><c:layout><c:manualLayout><c:x val="0"\/><c:y val="0\.\d+"\/>/, "July moved under the line");
+    assert.ok(!x.includes("<a:t>Target</a:t>"), "plain chart: the legend names the target");
+    const plainBar = `<c:barChart><c:ser><c:idx val="0"/><c:dLbls><c:showVal val="1"/></c:dLbls><c:cat/></c:ser></c:barChart>`;
+    assert.equal(patchChartXml(plainBar, chartOf(feedSlide), theme), plainBar, "plain bar chart unchanged");
+}
 
 // ---------------------------------------------------------------- PowerPoint
 (async () => {

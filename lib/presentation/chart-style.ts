@@ -203,7 +203,8 @@ export function labelPlan(el: ChartElement): LabelPlan {
     const widest = (series: number[], pt: number) =>
         Math.max(0, ...series.flatMap((s) => el.series[s].values.slice(0, n).filter(valid).map((v) => textWidth(formatValue(v, fmt), pt))));
     const barW = (slot * 0.6) / Math.max(1, bars.length);
-    const room = bars.length > 1 ? barW * 1.15 : slot * 0.92;
+    // barTarget: the values sit inside the bars (barTargetPlacement), so they must fit the bar width
+    const room = el.chartType === "barTarget" ? barW * 0.95 : bars.length > 1 ? barW * 1.15 : slot * 0.92;
     const minPt = Math.max(7, Math.round(pt0 * 0.8 * 2) / 2);
     let pt = pt0, keep = labelled, step = 1;
     const fits = (p: number) => widest(labelled, p) <= room;
@@ -237,4 +238,108 @@ export function labelPlan(el: ChartElement): LabelPlan {
         }
     }
     return { pt, show, best, catEvery };
+}
+
+// ---------------------------------------------------------------- bar + target charts: values inside the bars
+
+// Every barTarget chart (plain or beautified) shows its values inside the bars, near the top, so the dashed target
+// line never runs through them. A bar too short for its label gets it just above, unless the target line passes
+// there (then none). The best point (highlightBest) keeps its value above the bar under its "Best" callout.
+// Inside a bar the label moves down when the target line crosses the top spot: just under the line ("under", `shift`
+// below the inside-end spot), else the centre, else the base.
+// "best": that label; null: no label (missing value, thinned out, or values off).
+export type BarLabelPos = "inEnd" | "under" | "ctr" | "inBase" | "above" | "hidden" | "best" | null;
+export const insideBarLabels = (el: Pick<ChartElement, "chartType" | "series">) => el.chartType === "barTarget" && el.series.length >= 2;
+
+// Text inside a bar: the theme's text-on-accent or body colour, whichever reads better (>= 3:1); else white or black.
+export function insideLabelColor(bar: string, theme: Theme): string {
+    const pick = (cs: string[]) => cs.reduce((b, c) => (contrastRatio(c, bar) > contrastRatio(b, bar) ? c : b));
+    const themed = pick([theme.onAccent, theme.bodyColor]);
+    return contrastRatio(themed, bar) >= 3 ? themed : pick(["#FFFFFF", "#000000"]);
+}
+
+// Height of the target line at x (geometry g): a polyline through the category centres (targetLine) or a short
+// segment per category (plain charts); null where there is none.
+function targetYAt(el: ChartElement, g: ReturnType<typeof chartGeometry>, x: number): number | null {
+    const t = el.series[1]?.values ?? [];
+    const pos = (x - g.padL) / g.slot - 0.5;           // in category steps from the first centre
+    if (el.targetLine) {
+        const i = Math.floor(pos), f = pos - i;
+        const a = t[i], b = t[i + 1];
+        if (valid(a) && valid(b)) return g.y(a + (b - a) * f);
+        const near = t[Math.round(pos)];
+        return valid(near) && Math.abs(pos - Math.round(pos)) < 0.01 ? g.y(near) : null;
+    }
+    const i = Math.round(pos);
+    return valid(t[i]) && Math.abs(pos - i) <= 0.38 ? g.y(t[i]) : null;
+}
+
+// Where each bar's value label goes; g: the chart's geometry at its drawn size, k: drawn px per slide unit.
+export function barTargetPlacement(el: ChartElement, g: ReturnType<typeof chartGeometry>, k = 1): { pt: number; pos: BarLabelPos[]; shift: number[] } {
+    const plan = labelPlan(el);
+    const fmt = valueFormat(el);
+    const lh = plan.pt * PT_UNITS * k * 1.2, pad = 3 * g.fontScale, lw = 2 * g.fontScale;
+    const y0 = g.y(0);
+    const shift = el.categories.map(() => 0);
+    const pos = el.categories.map((_, i): BarLabelPos => {
+        const v = el.series[0]?.values[i];
+        if (!el.showValues || !valid(v) || !plan.show[0]?.[i]) return null;
+        if (isBestPoint(plan.best, 0, i)) return "best";
+        const cx = g.padL + (i + 0.5) * g.slot, half = (textWidth(formatValue(v, fmt), plan.pt) * k) / 2;
+        // a label box from `top` down: clear of the target line?
+        const clear = (top: number) => ![-half, -half / 2, 0, half / 2, half].some((dx) => {
+            const ty = targetYAt(el, g, cx + dx);
+            return ty != null && ty > top - lw && ty < top + lh + lw;
+        });
+        const yv = g.y(v);
+        if (v > 0 && y0 - yv >= lh + 2 * pad) {
+            if (clear(yv + pad)) return "inEnd";
+            // just under the line: below its lowest point over the label's width
+            const ys = [-half, 0, half].map((dx) => targetYAt(el, g, cx + dx)).filter((t): t is number => t != null);
+            const under = Math.max(...ys) + lw + pad * 0.5;
+            if (ys.length && under + lh <= y0 - pad && clear(under)) { shift[i] = under - (yv + pad); return "under"; }
+            if (y0 - yv >= 3 * lh && clear((yv + y0) / 2 - lh / 2)) return "ctr";
+            if (y0 - yv >= 2 * lh + 2 * pad && clear(y0 - pad - lh)) return "inBase";
+            return "inEnd";
+        }
+        // too short: just above the bar, if the target line does not pass there
+        return clear(Math.min(yv, y0) - pad - lh) ? "above" : "hidden";
+    });
+    return { pt: plan.pt, pos, shift };
+}
+
+export type BarLabelSpec = { key: string; x: number; y: number; text: string; color: string; bold: boolean; size: number; anchor: "middle" | "end"; swatch?: { x1: number; x2: number; y: number }; box?: { x: number; y: number; w: number; h: number; fill: string } };
+
+// The value labels of a barTarget chart as ChartView draws them (g: geometry at the drawn size, px), plus the target's
+// own "Target" label on plain charts (a targetLine chart draws its label with the line).
+export function barTargetLabelSpecs(el: ChartElement, theme: Theme, g: ReturnType<typeof chartGeometry>): BarLabelSpec[] {
+    const k = g.fs / ((el.style.fontSize ?? 10) * PT_UNITS);
+    const { pt, pos, shift } = barTargetPlacement(el, g, k);
+    const fmt = valueFormat(el);
+    const size = pt * PT_UNITS * k, pad = 3 * g.fontScale, y0 = g.y(0);
+    const best = bestPoint(el);
+    const out: BarLabelSpec[] = [];
+    pos.forEach((p, i) => {
+        const v = el.series[0].values[i];
+        if (!p || p === "hidden" || !valid(v)) return;
+        const x = g.padL + (i + 0.5) * g.slot, text = formatValue(v, fmt);
+        if (p === "inEnd" || p === "under" || p === "ctr" || p === "inBase") {
+            const lh = size * 1.2, top = p === "inEnd" || p === "under" ? g.y(v) + pad + shift[i] : p === "ctr" ? (g.y(v) + y0) / 2 - lh / 2 : y0 - pad - lh;
+            out.push({ key: `bt${i}`, x, y: top + size * 0.85, text, color: insideLabelColor(seriesColor(el, 0, theme.chartColors), theme), bold: false, size, anchor: "middle" });
+            return;
+        }
+        const yb = Math.min(g.y(v), y0) - pad;
+        const callout = p === "best" && best?.index === i;
+        // above the bar: on a box in the slide colour (the best one's box also covers its callout line)
+        const w = Math.max(textWidth(text, pt), callout ? textWidth(best!.label, pt) : 0) * k + 4 * g.fontScale;
+        const h = size * (callout ? 2.3 : 1.15) + pad;
+        out.push({ key: `bt${i}`, x, y: yb, text, color: theme.bodyColor, bold: p === "best", size, anchor: "middle", box: { x: x - w / 2, y: yb - h + pad * 0.6, w, h, fill: theme.background } });
+    });
+    if (!el.targetLine && el.series[1].values.some(valid)) {
+        // plain chart: "Target" named once at the top right, over a dashed swatch (the export's legend does the same)
+        const sw = 2.2 * g.fs, xr = g.padL + g.plotW, yl = g.padT - 6 * g.fontScale;
+        out.push({ key: "btTarget", x: xr, y: yl + size * 0.35, text: "Target", color: targetColor(el, theme), bold: true, size, anchor: "end",
+            swatch: { x1: xr - textWidth("Target", pt) * k - 4 * g.fontScale - sw, x2: xr - textWidth("Target", pt) * k - 4 * g.fontScale, y: yl } });
+    }
+    return out;
 }
