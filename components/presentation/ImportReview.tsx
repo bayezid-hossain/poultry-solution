@@ -34,8 +34,9 @@ type Props = {
 export function ImportReview({ result, fileName, initialMonth, busy, onCancel, onCreate }: Props) {
     const insets = useSafeAreaInsets();
     const [month, setMonth] = useState(initialMonth);
-    // Recognised report slides are rebuilt from the officer's data by default; off, all of them stay as imported.
-    const [updateReports, setUpdateReports] = useState(true);
+    // Off by default: the file's slides stay exactly as imported. On, recognised report slides are synced from the
+    // officer's data (this month only; earlier months keep the file's values).
+    const [updateReports, setUpdateReports] = useState(false);
     const theme = useMemo(() => getTheme(result?.deck.themeId ?? "newhope"), [result]);
     if (!result) return null;
     const monthOk = isValidMonth(month);
@@ -60,15 +61,15 @@ export function ImportReview({ result, fileName, initialMonth, busy, onCancel, o
             </View>
             {recognised.length > 0 && (
                 <Pressable onPress={() => setUpdateReports((v) => !v)} disabled={busy} accessibilityRole="switch" accessibilityState={{ checked: updateReports }}
-                    accessibilityLabel="Update report slides from my data"
+                    accessibilityLabel="Sync report slides from my data"
                     className="flex-row items-center gap-3 rounded-2xl border border-border/50 bg-card px-4 py-3 active:opacity-80">
                     <Icon as={RefreshCw} size={18} className="text-primary" />
                     <View className="flex-1">
-                        <Text className="text-sm font-semibold text-foreground">Update report slides from my data</Text>
+                        <Text className="text-sm font-semibold text-foreground">Sync report slides from my data</Text>
                         <Text variant="muted" className="text-[11px] leading-4">
                             {updateReports
-                                ? `${recognised.length} report slide${recognised.length === 1 ? " is" : "s are"} rebuilt from your reports for this month.`
-                                : `${recognised.length} report slide${recognised.length === 1 ? " stays" : "s stay"} as imported. You can update one later from its menu.`}
+                                ? `${recognised.length} report slide${recognised.length === 1 ? " is" : "s are"} synced: this month's numbers from your reports, earlier months keep the file's values.`
+                                : `${recognised.length} report slide${recognised.length === 1 ? " stays" : "s stay"} as imported. You can sync one later from its menu.`}
                         </Text>
                     </View>
                     <Switch value={updateReports} onValueChange={setUpdateReports} disabled={busy} trackColor={{ false: "#9CA3AF", true: PRIMARY }} thumbColor="#FFFFFF" />

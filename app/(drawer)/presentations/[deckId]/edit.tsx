@@ -16,8 +16,9 @@ import { importPhoto } from "@/lib/presentation/photos";
 import { applyTransitionToAll, setTransition, TRANSITION_NAMES, TRANSITIONS } from "@/lib/presentation/animation";
 import { currentLayout, layoutVariants, nextLayout } from "@/lib/presentation/layout-variants";
 import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
-import { planChanged, refreshPlan, refreshSource, reportSourceOf, type AutoData, type UpdatePlan } from "@/lib/presentation/templates";
+import { refreshPlan, refreshSource, reportSourceOf, type AutoData, type UpdatePlan } from "@/lib/presentation/templates";
 import { useReportData } from "@/components/presentation/use-report-data";
+import { SYNC_ACTIONS } from "@/components/presentation/sync-actions";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -167,7 +168,7 @@ export default function SlideEditorScreen() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [cropMode, setCropMode] = useState(false);
     const [area, setArea] = useState({ w: 0, h: 0 });
-    const [sheet, setSheet] = useState<null | "more" | "image" | "transition" | "delete">(null);
+    const [sheet, setSheet] = useState<null | "more" | "image" | "transition" | "delete" | "sync">(null);
     const [busy, setBusy] = useState(false);
 
     // Landscape while the editor is on screen. The app itself is portrait-only (app.json), so going
@@ -361,7 +362,9 @@ export default function SlideEditorScreen() {
     // for the deck's month, one undo step. The slide at this position afterwards is the fresh first one.
     const reportData = useReportData();
     const updating = useRef(false);
-    const updateFromData = useCallback(async () => {
+    // mode "month": only the deck's month takes fresh values (earlier months keep what the slide shows);
+    // "all": the whole year is rebuilt from the data. A table the officer restructured is asked about first.
+    const updateFromData = useCallback(async (mode: "month" | "all") => {
         const d = deckNow.current, s = slideRef.current;
         const source = s ? reportSourceOf(s) : undefined;
         if (!d || !source || updating.current) return;
@@ -370,13 +373,13 @@ export default function SlideEditorScreen() {
         try {
             const auto = await reportData(d.month);
             if (!auto) return;
-            // Month-by-month slides: earlier months that differ from the data (or a table the officer restructured)
-            // are asked about first; otherwise only the deck's month is updated straight away.
-            const plan = refreshPlan(deckNow.current ?? d, source, auto);
-            if (plan && planChanged(plan)) { setMonthAsk({ source, auto, plan }); return; }
+            if (mode === "month") {
+                const plan = refreshPlan(deckNow.current ?? d, source, auto);
+                if (plan && plan.restructured.length) { setMonthAsk({ source, auto, plan }); return; }
+            }
             select(null);
-            commit((x) => refreshSource(x, source, auto));
-            toast.success("Slide updated from your reports");
+            commit((x) => refreshSource(x, source, auto, mode));
+            toast.success(mode === "month" ? "This month's data synced. Undo goes back." : "Whole year synced from your reports. Undo goes back.");
         } finally {
             updating.current = false;
             setBusy(false);
@@ -660,7 +663,7 @@ export default function SlideEditorScreen() {
                         {reportSourceOf(slide) && (
                             <>
                                 <View className="w-px h-8 bg-border mx-1 self-center" />
-                                <ToolButton label="My data" icon={RefreshCw} disabled={busy} onPress={updateFromData} />
+                                <ToolButton label="My data" icon={RefreshCw} disabled={busy} onPress={() => setSheet("sync")} />
                             </>
                         )}
                     </View>
@@ -673,17 +676,13 @@ export default function SlideEditorScreen() {
                 onDone={done} onUndo={onUndo} onRedo={onRedo} onAi={onAi} onMore={onMore} onToggleSlides={toggleSlides} />
             </View>
 
+            <ActionSheet open={sheet === "sync"} title="Sync from my data" onClose={closeSheet} actions={SYNC_ACTIONS(updateFromData)} />
             <ActionSheet open={sheet === "image"} title="Add photo" onClose={closeSheet} actions={[
                 { label: "Choose from gallery", icon: ImageIcon, onPress: () => addImage("library") },
                 { label: "Take a photo", icon: Camera, onPress: () => addImage("camera") },
             ]} />
             <ActionSheet open={sheet === "more"} title={`Slide ${i + 1}`} onClose={closeSheet} actions={[
-                ...(reportSourceOf(slide) ? [{
-                    label: "Update from my data",
-                    description: "Rebuild this report slide from your reports for this month. Undo goes back.",
-                    icon: RefreshCw,
-                    onPress: updateFromData,
-                }] : []),
+                ...(reportSourceOf(slide) ? SYNC_ACTIONS(updateFromData) : []),
                 ...(layout && nextLayoutName ? [{
                     label: `Layout: ${layout.name}`,
                     description: `Tap to switch to ${nextLayoutName} (${layouts.map((l) => l.name).join(", ")}). Undo goes back.`,
