@@ -2,6 +2,7 @@ import type { PresentationExtras } from "./extras";
 import * as G from "./generators";
 import { broodingSlide, captionedPhotosSlide, chartTableSlide, contentsSlide, keyPointsSlide, LOGO_URI, sectionSlide, tableSlides, textSlide, titleSlide } from "./layouts";
 import { monthLabel, newDeck, newId, withNewIds, type Deck, type Slide, type TableElement, type TextElement } from "./model";
+import { monthMerge, sumDiffers, type MonthDiff } from "./month-merge";
 import { monthEdits } from "./month-label";
 import { applyTextEdit, compactRuns, replaceInRuns, runsOf } from "./rich-text";
 import { seasonContent } from "./season-content";
@@ -250,24 +251,43 @@ export function keepTypedCells(source: string, old: Slide[], fresh: Slide[]): Sl
 // The report a slide shows: its generator, or the report an imported slide was recognised as.
 export const reportSourceOf = (s: Slide): string | undefined => s.source ?? s.reportSource;
 
+// What an update from the officer's data would make of a deck: `month` takes fresh values only for the deck's month
+// on month-by-month report slides (other months as the slides show them; month-merge.ts), `all` rebuilds every month
+// (the old behaviour). `differs`: earlier months where the slides and the data disagree; `restructured`: titles of
+// report slides whose table the officer changed so much it could not be matched (both decks rebuild those whole).
+// Snapshot reports (farmer lists of the month) are rebuilt whole in both.
+export type UpdatePlan = { month: Deck; all: Deck; differs: MonthDiff[]; restructured: string[] };
+export const planChanged = (p: UpdatePlan) => p.differs.length > 0 || p.restructured.length > 0;
+
 // "Update from my data" on one slide: every slide of that report (e.g. a table and its "(continued)" slides,
 // or a copy the officer made) is replaced by ONE fresh set built from `auto` for the deck's own month and DOC
 // targets, placed where the first of them was. Same rule as carryOver: the first one's `hidden` flag applies
 // to the whole set. Fresh slides use the deck's current theme. Other slides are untouched.
-// Returns the deck unchanged when the source is not a report.
-export function refreshSource(deck: Deck, source: string, auto: AutoData): Deck {
+// Null when the source is not a report of this deck.
+export function refreshPlan(deck: Deck, source: string, auto: AutoData): UpdatePlan | null {
     const built = autoSlides(deck.month, auto, deck.targets ?? {}, getTheme(deck.themeId))[source];
-    if (!built || !deck.slides.some((s) => reportSourceOf(s) === source)) return deck;
-    const fresh = keepTypedCells(source, deck.slides.filter((s) => reportSourceOf(s) === source), built);
-    const slides: Slide[] = [];
-    let placed = false;
-    for (const s of deck.slides) {
-        if (reportSourceOf(s) !== source) { slides.push(s); continue; }
-        if (placed) continue;
-        slides.push(...fresh.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
-        placed = true;
-    }
-    return { ...deck, slides, updatedAt: new Date().toISOString() };
+    const old = deck.slides.filter((s) => reportSourceOf(s) === source);
+    if (!built || !old.length) return null;
+    const mm = monthMerge(source, old, keepTypedCells(source, old, built), deck.month);
+    const place = (fresh: Slide[]): Deck => {
+        const slides: Slide[] = [];
+        let placed = false;
+        for (const s of deck.slides) {
+            if (reportSourceOf(s) !== source) { slides.push(s); continue; }
+            if (placed) continue;
+            slides.push(...fresh.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+            placed = true;
+        }
+        return { ...deck, slides, updatedAt: new Date().toISOString() };
+    };
+    return { month: place(mm.merged), all: place(mm.all), differs: mm.differs, restructured: mm.restructured ? [old[0].title ?? source] : [] };
+}
+
+// The deck with that report updated; `mode` "month" (default): month-by-month slides take only the deck's month.
+// Returns the deck unchanged when the source is not a report.
+export function refreshSource(deck: Deck, source: string, auto: AutoData, mode: "month" | "all" = "month"): Deck {
+    const plan = refreshPlan(deck, source, auto);
+    return plan ? plan[mode] : deck;
 }
 
 // Automatic slides added to the template later: a deck made before one of them gets it right after the slides of
@@ -279,7 +299,13 @@ const ADDED_AFTER: Record<string, string> = { regularCustomers: "customers" };
 // - 2026", "Doc Placement October", "Targets December, 2026", "Jan To Dec - 2026" ...; titles and text boxes only,
 // never table cells); the title slide is copied the same way (its presenter and department lines untouched) so the
 // officer's edits survive. `p.targets` holds only what was typed now; it is merged over prev.targets.
+// Month-by-month report slides take fresh values only for the new month; earlier months of the same year keep what
+// the previous deck's slides show (month-merge.ts). Refresh (same month) uses carryOverPlan to offer "all months".
 export function carryOver(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): Deck {
+    return carryOverPlan(prev, p).month;
+}
+
+export function carryOverPlan(prev: Deck, p: { month: string; auto: AutoData; targets: Record<string, number> }): UpdatePlan {
     const theme = getTheme(prev.themeId);
     // Earlier months' targets come from the previous deck; a target typed now wins.
     const targets = { ...(prev.targets ?? {}), ...p.targets };
@@ -314,13 +340,17 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
     });
     const used = new Set<string>();
     const has = new Set(prev.slides.map((s) => s.source).filter(Boolean));
-    const slides: Slide[] = [];
+    const slides: Slide[] = [];   // month-merged
+    const allSlides: Slide[] = [];   // every month fresh
+    const differs: MonthDiff[][] = [];
+    const restructured: string[] = [];
+    const push = (merged: Slide[], all = merged) => { slides.push(...merged); allSlides.push(...all); };
     for (const s of prev.slides) {
         if (!s.source && s.type === "photos" && s.layoutId === "photos2" && s.title === `${oldSeason} Management` && !s.elements.some((e) => e.kind === "image" && e.uri !== LOGO_URI)) {
             // Decks built before the seasonal slides had two empty photo cards here (no photo added, only the logo):
             // the season pair takes its place.
             if (!used.has("seasonManagement")) {
-                slides.push(...fresh.seasonManagement);
+                push(fresh.seasonManagement);
                 used.add("seasonManagement");
             }
         } else if (s.source && fresh[s.source]) {
@@ -329,21 +359,30 @@ export function carryOver(prev: Deck, p: { month: string; auto: AutoData; target
             // first of them was. The first one's `hidden` flag applies to the whole fresh set.
             if (!used.has(s.source)) {
                 const src = s.source;
-                const set = keepTypedCells(src, prev.slides.filter((x) => x.source === src), fresh[src]);
-                slides.push(...set.map((f) => (s.hidden ? { ...f, hidden: true } : f)));
+                const old = prev.slides.filter((x) => x.source === src);
+                const mm = monthMerge(src, old, keepTypedCells(src, old, fresh[src]), p.month, prev.month);
+                const hide = (list: Slide[]) => list.map((f) => (s.hidden ? { ...f, hidden: true } : f));
+                push(hide(mm.merged), hide(mm.all));
+                differs.push(mm.differs);
+                if (mm.restructured) restructured.push(s.title ?? src);
                 used.add(s.source);
                 // a newer automatic slide that belongs after this one, missing from the old deck
                 for (const [added, after] of Object.entries(ADDED_AFTER)) {
                     if (after === src && !has.has(added) && !used.has(added) && fresh[added]) {
-                        slides.push(...fresh[added]);
+                        push(fresh[added]);
                         used.add(added);
                     }
                 }
             }
         } else {
-            slides.push(copy(s));
+            push([copy(s)]);
         }
     }
     const d = newDeck({ month: p.month, officerName: prev.officerName, themeId: prev.themeId });
-    return { ...d, slides, targets, carriedFromDeckId: prev.id };
+    return {
+        month: { ...d, slides, targets, carriedFromDeckId: prev.id },
+        all: { ...d, slides: allSlides, targets, carriedFromDeckId: prev.id },
+        differs: sumDiffers(differs),
+        restructured,
+    };
 }

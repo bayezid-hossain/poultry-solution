@@ -135,10 +135,13 @@ const autoFor = (jan: number): AutoData => ({
     }
 
     // ---- 4. apply choices
-    const next = applyImportChoices(r, { month: "2026-12", updateReports: true, auto: autoFor(11111) });
+    const newData = autoFor(11111);
+    const next = applyImportChoices(r, { month: "2026-12", updateReports: true, auto: { ...newData, annual: { monthlyData: [...newData.annual.monthlyData, row(11, 22222, 300, 1.5, 132)] } } as AutoData });
     assert.equal(next.month, "2026-12");
     const nd = next.slides.find((s) => s.source === "docByMonth")!;
-    assert.equal(nd.elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 11111, "regenerated from the new data");
+    // month-by-month slides: only the new month comes from the data, earlier months stay as imported (month-merge.ts)
+    assert.equal(nd.elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[11], 22222, "December from the new data");
+    assert.equal(nd.elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 37300, "January kept as imported");
     assert.ok(next.slides.some((s) => s.title === "Targets December - 2026"), "manual slides relabelled to the new month");
     assert.equal(next.slides.filter((s) => s.source === "runningStock").length, deck.slides.filter((s) => s.source === "runningStock").length);
     const kept = applyImportChoices(r, { month: "2026-12", updateReports: false });
@@ -151,7 +154,9 @@ const autoFor = (jan: number): AutoData => ({
 
     // ---- 4b. "Update from my data" on one slide (refreshSource)
     const kd = { ...kept, slides: kept.slides.map((s) => (s.reportSource === "runningStock" ? { ...s, hidden: true } : s)) };
-    const one = refreshSource(kd, "docByMonth", autoFor(22222));
+    // "Update all months" rebuilds every month; the default (deck month only) keeps January as the slide shows it
+    assert.equal(refreshSource(kd, "docByMonth", autoFor(22222)).slides[di].elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 37300, "default: earlier months kept");
+    const one = refreshSource(kd, "docByMonth", autoFor(22222), "all");
     const oneDoc = one.slides.filter((s) => reportSourceOf(s) === "docByMonth");
     assert.equal(oneDoc.length, 1);
     assert.equal(oneDoc[0].source, "docByMonth", "rebuilt slide is a report slide");
@@ -171,7 +176,8 @@ const autoFor = (jan: number): AutoData => ({
     assert.equal(refreshSource({ ...kd, slides: kd.slides.filter((s) => reportSourceOf(s) !== "fcrByMonth") }, "fcrByMonth", autoFor(1)).slides.length, kd.slides.length - kd.slides.filter((s) => reportSourceOf(s) === "fcrByMonth").length);
     // a generated deck (slides with `source`) updates the same way, with the deck's own DOC targets
     const gen = buildDeck({ month: "2026-11", officerName: "T", department: "D", themeId: "corporate", targets: { "2026-01": 40000 }, auto: autoFor(37300) });
-    const g2 = refreshSource(gen, "docByMonth", autoFor(30000));
+    assert.equal(refreshSource(gen, "docByMonth", autoFor(30000)).slides.find((s) => s.source === "docByMonth")!.elements.find((e): e is ChartElement => e.kind === "chart")!.series[0].values[0], 37300, "default: January (an earlier month) kept");
+    const g2 = refreshSource(gen, "docByMonth", autoFor(30000), "all");
     const gChart = g2.slides.find((s) => s.source === "docByMonth")!.elements.find((e): e is ChartElement => e.kind === "chart")!;
     assert.equal(gChart.series[0].values[0], 30000);
     assert.equal(gChart.series[1].values[0], 40000, "deck's DOC target kept");

@@ -1,7 +1,7 @@
 import { useAiFlow } from "@/components/presentation/AiFlow";
 import { slideJob } from "@/components/presentation/ai-jobs";
 import { RotationCover } from "@/components/presentation/RotationCover";
-import { ActionSheet, ConfirmSheet } from "@/components/presentation/EditModals";
+import { ActionSheet, ConfirmSheet, MonthUpdateSheet } from "@/components/presentation/EditModals";
 import { ElementHandles } from "@/components/presentation/ElementHandles";
 import { coverCrop, ElementToolbar, fitRect, newImageElement, ToolButton } from "@/components/presentation/ElementToolbar";
 import { SlideCanvas } from "@/components/presentation/SlideCanvas";
@@ -16,7 +16,7 @@ import { importPhoto } from "@/lib/presentation/photos";
 import { applyTransitionToAll, setTransition, TRANSITION_NAMES, TRANSITIONS } from "@/lib/presentation/animation";
 import { currentLayout, layoutVariants, nextLayout } from "@/lib/presentation/layout-variants";
 import { getTheme, themed, type Theme } from "@/lib/presentation/themes";
-import { refreshSource, reportSourceOf } from "@/lib/presentation/templates";
+import { planChanged, refreshPlan, refreshSource, reportSourceOf, type AutoData, type UpdatePlan } from "@/lib/presentation/templates";
 import { useReportData } from "@/components/presentation/use-report-data";
 import { useDeck } from "@/lib/presentation/use-deck";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -370,6 +370,10 @@ export default function SlideEditorScreen() {
         try {
             const auto = await reportData(d.month);
             if (!auto) return;
+            // Month-by-month slides: earlier months that differ from the data (or a table the officer restructured)
+            // are asked about first; otherwise only the deck's month is updated straight away.
+            const plan = refreshPlan(deckNow.current ?? d, source, auto);
+            if (plan && planChanged(plan)) { setMonthAsk({ source, auto, plan }); return; }
             select(null);
             commit((x) => refreshSource(x, source, auto));
             toast.success("Slide updated from your reports");
@@ -378,6 +382,16 @@ export default function SlideEditorScreen() {
             setBusy(false);
         }
     }, [reportData, commit, select]);
+    const [monthAsk, setMonthAsk] = useState<null | { source: string; auto: AutoData; plan: UpdatePlan }>(null);
+    // One undo step either way; rebuilt from the deck as it is now.
+    const applyMonthAsk = useCallback((mode: "month" | "all") => {
+        const a = monthAsk;
+        setMonthAsk(null);
+        if (!a) return;
+        select(null);
+        commit((x) => refreshSource(x, a.source, a.auto, mode));
+        toast.success(mode === "month" && a.plan.differs.length ? "Slide updated for this month" : "Slide updated from your reports");
+    }, [monthAsk, commit, select]);
 
     const { viewGesture, zoomGestures } = useMemo(() => {
         const cx = area.w / 2, cy = area.h / 2, extra = 2 * PAD;
@@ -737,6 +751,8 @@ export default function SlideEditorScreen() {
                     },
                 },
             ]} />
+            <MonthUpdateSheet open={monthAsk != null} scope="slide" month={deck.month} differs={monthAsk?.plan.differs ?? []} restructured={monthAsk?.plan.restructured ?? []}
+                onMonth={() => applyMonthAsk("month")} onAll={() => applyMonthAsk("all")} onCancel={() => setMonthAsk(null)} />
             {aiSheets}
             {/* Rotating away (photo picker, leaving): cover the content instead of drawing it at the wrong size. */}
             {exiting ? <RotationCover overlay /> : !gate.visible && <RotationCover overlay />}

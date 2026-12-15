@@ -3,10 +3,12 @@ import { ColourSwatches } from "@/components/presentation/ColourSwatches";
 import { selectionJob } from "@/components/presentation/ai-jobs";
 import { ORIENTATIONS, Sheet, SheetButtons, skipWhileClosed } from "@/components/presentation/Sheet";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useKeyboardVisible } from "@/hooks/use-keyboard-visible";
 import type { ChartSeries, TextRun } from "@/lib/presentation/model";
+import { differsText, shortMonth, type MonthDiff } from "@/lib/presentation/month-merge";
 import { applyTextEdit, compactRuns, diffText, isRangeAll, rangeColor, runsOf, styleAt, styleRange, wordRange, type RunPatch } from "@/lib/presentation/rich-text";
 import type { LucideIcon } from "lucide-react-native";
 import { dominantColor, editorBackground } from "@/lib/presentation/themes";
@@ -38,6 +40,46 @@ export const ConfirmSheet = memo(function ConfirmSheet({ open, title, descriptio
                 <SheetButtons onCancel={onCancel} onConfirm={onConfirm} confirmLabel={confirmLabel} destructive={destructive} />
             </View>
         </BottomSheetModal>
+    );
+}, skipWhileClosed);
+
+// ---------- "Update from my data" when earlier months differ ----------
+
+// Month-by-month report slides take only the deck's month from the data unless the officer chooses all months
+// (month-merge.ts). Shown when the slides and the data disagree on other months, or when a report table the officer
+// restructured can only be replaced whole. `scope`: one slide or the whole deck (one sheet for every slide).
+export const MonthUpdateSheet = memo(function MonthUpdateSheet({ open, scope, month, differs, restructured, onMonth, onAll, onCancel }: {
+    open: boolean; scope: "slide" | "deck"; month: string; differs: MonthDiff[]; restructured: string[];
+    onMonth: () => void; onAll: () => void; onCancel: () => void;
+}) {
+    const choice = differs.length > 0;
+    const replaced = restructured.length === 0 ? ""
+        : scope === "slide" ? "This slide's table was changed by you; replace it with fresh data?"
+            : restructured.length === 1 ? `The table on "${restructured[0]}" was changed by you and will be replaced with fresh data.`
+                : `Tables you changed on ${restructured.length} slides (${restructured.join(", ")}) will be replaced with fresh data.`;
+    const description = [choice ? `Your data now differs for ${differsText(differs)}. Keep what the slides show?` : "", replaced].filter(Boolean).join(" ");
+    const title = choice ? "Earlier months differ" : scope === "slide" ? "Replace this table?" : "Replace changed tables?";
+    return (
+        <Sheet open={open} onClose={onCancel} title={title}>
+            <ScrollView style={{ maxHeight: 140 }} contentContainerClassName="px-6">
+                <Text className="text-sm text-muted-foreground leading-5">{description}</Text>
+            </ScrollView>
+            <View className="px-6 pt-4 pb-8 gap-3">
+                <Button onPress={onMonth} className="h-12 rounded-2xl" accessibilityHint={choice ? "Earlier months keep what the slides show" : undefined}>
+                    <Text className="font-bold uppercase tracking-wider text-xs">{choice ? `Update ${shortMonth(month)} only` : "Replace with fresh data"}</Text>
+                </Button>
+                <View className="flex-row gap-3">
+                    <Pressable accessibilityRole="button" onPress={onCancel} className="flex-1 h-12 rounded-2xl bg-muted items-center justify-center active:opacity-80">
+                        <Text className="font-bold text-muted-foreground uppercase tracking-wider text-xs">Cancel</Text>
+                    </Pressable>
+                    {choice && (
+                        <Button variant="outline" onPress={onAll} className="flex-1 h-12 rounded-2xl">
+                            <Text className="font-bold uppercase tracking-wider text-xs" numberOfLines={1}>Update all months</Text>
+                        </Button>
+                    )}
+                </View>
+            </View>
+        </Sheet>
     );
 }, skipWhileClosed);
 
