@@ -185,7 +185,7 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
             ) : picked?.kind === "infographic" ? (
                 <>
                     <ScrollView className="grow-0" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, gap: 12 }}>
-                        <TextInput value={prompt} onChangeText={setPrompt} maxLength={200} placeholder={picked.placeholder ?? "Topic, e.g. Brooding management"}
+                        <TextInput disableFullscreenUI value={prompt} onChangeText={setPrompt} maxLength={200} placeholder={picked.placeholder ?? "Topic, e.g. Brooding management"}
                             accessibilityLabel="Infographic topic"
                             className="h-12 rounded-2xl border border-border bg-background px-4 text-base text-foreground" />
                         {picked.suggestions?.length ? (
@@ -226,7 +226,7 @@ export const AiSheet = memo(function AiSheet({ open, title, subtitle, actions, e
             ) : picked ? (
                 <>
                     <ScrollView className="grow-0" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, gap: 12 }}>
-                        <TextInput
+                        <TextInput disableFullscreenUI
                             value={prompt}
                             onChangeText={setPrompt}
                             autoFocus

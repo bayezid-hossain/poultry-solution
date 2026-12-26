@@ -95,7 +95,7 @@ export const PromptSheet = memo(function PromptSheet({ open, title, initial, con
     return (
         <Sheet open={open} onClose={onCancel} title={title}>
             <View className="px-6">
-                <TextInput
+                <TextInput disableFullscreenUI
                     value={value}
                     onChangeText={setValue}
                     autoFocus
@@ -382,7 +382,7 @@ function CellGrid({ rows, merges, onChange, focus, onFocusCell, headerRow, first
                     const box = `border px-2 justify-center ${selected ? "border-primary border-2" : "border-border"} ${head ? "bg-muted" : active ? "bg-primary/10" : "bg-background"}`;
                     if (selected && editing) {
                         return (
-                            <TextInput
+                            <TextInput disableFullscreenUI
                                 key={`${i}-${j}`}
                                 value={c}
                                 autoFocus
