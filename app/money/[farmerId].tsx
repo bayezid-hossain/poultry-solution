@@ -30,8 +30,8 @@ function StatementRow({ row, onPress }: { row: FarmerRow; onPress: () => void })
     const reverted = e.status === "reverted";
     const kg = e.sales.reduce((s: number, x: { kg: number }) => s + x.kg, 0);
     const title = sale
-        ? `Broiler sale · ${e.sales.length} ${e.sales.length === 1 ? "sale" : "sales"} · ${kgText(kg)} kg`
-        : `Security money · ${statementDescription(e.bankCode, e.fromBankCode)}`;
+        ? `Broiler sale · ${e.sales.length} ${e.sales.length === 1 ? "sale" : "sales"} · ${kgText(kg)} kg · ${statementDescription(e.bankCode, e.fromBankCode)}`
+        :`Security money · ${statementDescription(e.bankCode, e.fromBankCode)}`;
     return (
         <Pressable onPress={onPress} className={`flex-row items-center gap-3 py-3 border-b border-border/60 active:opacity-70 ${reverted ? "opacity-50" : ""}`}>
             <View className={`w-9 h-9 rounded-xl items-center justify-center ${sale ? "bg-destructive/10" : "bg-primary/10"}`}>
@@ -235,7 +235,11 @@ export default function MoneyFarmerScreen() {
                 open={openingOpen}
                 farmerId={farmer.id}
                 initial={account}
-                onDone={() => setOpeningOpen(false)}
+                onDone={() => {
+                    setOpeningOpen(false);
+                    // `account` is still the pre-save value here: first-time setup via ?new=1 continues to the entry form.
+                    if (newParam === "1" && canEdit && !account) setFormOpen(true);
+                }}
                 onClose={() => setOpeningOpen(false)}
             />
             <FarmerCodeSheet open={codeOpen} farmerId={farmer.id} code={farmer.code} onClose={() => setCodeOpen(false)} />

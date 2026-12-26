@@ -35,7 +35,8 @@ export function SalesPickerSheet({ open, farmerId, entryId, selected, onDone, on
     const sales = useMemo(() => (query.data ?? []) as AvailableSale[], [query.data]);
 
     useEffect(() => {
-        for (const s of sales) seen.current.set(s.saleEventId, s);
+        // Only older sales need remembering; everything else is resolved from the fresh list.
+        for (const s of sales) if (s.olderThanCutoff) seen.current.set(s.saleEventId, s);
     }, [sales]);
 
     // Fresh start each time the sheet opens; reload so sales taken elsewhere disappear.
@@ -44,6 +45,7 @@ export function SalesPickerSheet({ open, farmerId, entryId, selected, onDone, on
         if (!open) return;
         setTicked(selected);
         setQ("");
+        seen.current.clear();
         if (orgId && farmerId) refetch();
         // Only on open: `selected` changes while open are this sheet's own ticks.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -59,7 +61,9 @@ export function SalesPickerSheet({ open, farmerId, entryId, selected, onDone, on
         );
     }, [sales, q]);
 
-    const known = (id: string) => sales.find((s) => s.saleEventId === id) ?? seen.current.get(id);
+    // Fresh list first; the remembered older sales only stand in while "Show older sales" is off.
+    const known = (id: string) =>
+        sales.find((s) => s.saleEventId === id) ?? (includeOlder ? undefined : seen.current.get(id));
     const pickedSales = ticked.map(known).filter((s): s is AvailableSale => !!s);
     const total = pickedSales.reduce((sum, s) => sum + s.amount, 0);
     const notAdded = sales.filter((s) => !s.inThisEntry).length;

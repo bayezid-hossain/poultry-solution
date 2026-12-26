@@ -10,6 +10,7 @@ import { BirdyLoader } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
 import { useGlobalFilter } from "@/context/global-filter-context";
 import { useMoneyApi } from "@/lib/use-money-api";
+import { keepPreviousData } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { router, useLocalSearchParams } from "expo-router";
 import { CalendarDays, Search, Wallet, X } from "lucide-react-native";
@@ -53,19 +54,29 @@ export default function MoneyScreen() {
     // The tab stays mounted, so follow later links like ?filter=collect from the Dashboard alert.
     useEffect(() => {
         const f = asFilter(params.filter);
-        if (f) setFilter(f);
+        if (f) {
+            setFilter(f);
+            // Clear it so tapping the same link again re-applies the filter.
+            router.setParams({ filter: undefined });
+        }
     }, [params.filter]);
+
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedSearch(search), 300);
+        return () => clearTimeout(t);
+    }, [search]);
 
     const query = api.list.useQuery(
         {
             orgId,
             officerId: isManagement ? selectedOfficerId || undefined : undefined,
-            search: search.trim() || undefined,
+            search: debouncedSearch.trim() || undefined,
             filter,
             from: from ? parseISO(from) : undefined,
             to: to ? parseISO(to) : undefined,
         },
-        { enabled: !!orgId }
+        { enabled: !!orgId, placeholderData: keepPreviousData }
     );
 
     const items: MoneyListItem[] = query.data?.items ?? [];

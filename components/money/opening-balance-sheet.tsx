@@ -5,7 +5,7 @@ import { useMoneyApi } from "@/lib/use-money-api";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { format } from "date-fns";
 import { CalendarIcon, X } from "lucide-react-native";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, TextInput, View } from "react-native";
 import { toast } from "sonner-native";
 
@@ -59,19 +59,23 @@ export function OpeningBalanceSheet({ open, farmerId, initial, onDone, onClose }
         onDone();
     };
     const onError = (err: { message: string }) => setError(err.message);
-    const openMut = money.openAccount.useMutation({ onSuccess, onError });
-    const updateMut = money.updateAccount.useMutation({ onSuccess, onError });
+    const submitting = useRef(false);
+    const onSettled = () => { submitting.current = false; };
+    const openMut = money.openAccount.useMutation({ onSuccess, onError, onSettled });
+    const updateMut = money.updateAccount.useMutation({ onSuccess, onError, onSettled });
     const pending = openMut.isPending || updateMut.isPending;
 
     const parsed = amount.trim() === "" ? 0 : Number(amount.replace(/,/g, ""));
     const valid = Number.isFinite(parsed) && parsed >= 0;
 
     const save = () => {
+        if (submitting.current) return;
         if (!valid) {
             setError("Enter a valid amount");
             return;
         }
         setError(null);
+        submitting.current = true;
         const openingBalance = advance ? -parsed : parsed;
         if (initial) updateMut.mutate({ orgId, farmerId, openingBalance, cutoffDate: date });
         else openMut.mutate({ orgId, farmerId, openingBalance, cutoffDate: date });

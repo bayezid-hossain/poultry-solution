@@ -10,7 +10,7 @@ import { useMoneyApi } from "@/lib/use-money-api";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { format } from "date-fns";
 import { Calendar, ChevronDown, X } from "lucide-react-native";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { toast } from "sonner-native";
 import type { AvailableSale, FarmerRow, Purpose } from "./types";
@@ -129,11 +129,15 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
             setSalesOpen(true);
         }
     };
-    const create = api.createEntry.useMutation({ onSuccess, onError });
-    const update = api.updateEntry.useMutation({ onSuccess, onError });
+    const submitting = useRef(false);
+    const onSettled = () => { submitting.current = false; };
+    const create = api.createEntry.useMutation({ onSuccess, onError, onSettled });
+    const update = api.updateEntry.useMutation({ onSuccess, onError, onSettled });
     const saving = create.isPending || update.isPending;
 
     const submit = () => {
+        if (submitting.current) return;
+        submitting.current = true;
         const common = {
             entryDate: date,
             bankCode: bankCode!,
