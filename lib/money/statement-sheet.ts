@@ -93,9 +93,8 @@ export function buildStatementSheet(i: StatementSheetInput) {
         for (let c = 0; c < 7; c++) {
             const v = ws[at(r, c)]?.v;
             const s: any = { font: f(), border: grid, alignment: center };
-            if (c === 0) s.alignment = center;
-            if (c === 4) { s.alignment = center; s.numFmt = kgFmt(v); }
-            if (c >= 5) { s.alignment = center; s.numFmt = MONEY; }
+            if (c === 4) s.numFmt = kgFmt(v);
+            if (c >= 5) s.numFmt = MONEY;
             style(r, c, s);
         }
     }
