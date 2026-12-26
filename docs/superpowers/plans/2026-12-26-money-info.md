@@ -721,8 +721,8 @@ Then implement, using the helpers above:
   - log `"Date changed"` (entryDate differs), `"Bank changed"` (any of bankCode/fromBankCode/bankNote/bankCharge/branchName differs), `"Order no changed"`, `"Note changed"`. One log row per kind.
 - `revertEntry(db, scope, userId, entryId, reason)` (reason required, 1–300 chars): compute current amount via `loadEntries`, set `status='reverted'`, `revertReason`, `revertedAmount`; `update moneyEntrySales set active=false where entryId`; security → `adjustSecurity(tx, farmer, −amount, ...)`; log `"Reverted"` with `reason`.
 - `setFarmerCode(db, scope, {farmerId, code})` — `code` trimmed, empty → null; unique violation → CONFLICT "Another farmer in this organization already has code <code>".
-- `branches(db, scope, {bankCode, q})` → up to 30 `{name}` where `bankCode` matches and (`organizationId is null` or `= scope.orgId`), `name ilike %q%`, distinct by lower(name), ordered by name.
-- `rememberBranch(tx, orgId, bankCode, name)` (internal, called by create/update when `branchName` is set): insert into `bankBranches` with `organizationId = orgId` if no row exists with same `bankCode` and `lower(name)` for that org or seeded.
+- `branches(db, scope, {bankCode, q})` → up to 30 `{name}` where `bankCode` matches and `name ilike %q%` — **shared across all organizations** (no org filter), distinct by lower(name), ordered by name.
+- `rememberBranch(tx, orgId, bankCode, name)` (internal, called by create/update when `branchName` is set): insert into `bankBranches` (`organizationId = orgId`, kept only as who-added-it) if no row exists with the same `bankCode` and `lower(name)` in any org.
 - `statement(db, scope, {farmerId, from, to})` → `{ farmer: {name, code, location}, preparedBy: officer user name, ...buildStatement(...) }` (requires an opened account).
 
 - [ ] **Step 3: Typecheck** — `npx tsc --noEmit -p . 2>&1 | grep -c "error TS"` → `24`.
@@ -792,7 +792,7 @@ if (ctx.user.globalRole !== "ADMIN" && ctx.membership?.accessLevel !== "EDIT") {
 
 ### Task 6: Bank branch seed — dropped
 
-User decision (2026-12-26): no third-party data. The branch list fills up only from what officers type (`rememberBranch` in Task 4); `branches` suggests them per bank. Nothing to build here.
+User decision (2026-12-26): no third-party data. The branch list fills up only from what officers type (`rememberBranch` in Task 4), shared across all organizations; `branches` suggests them per bank. Nothing to build here.
 
 ---
 
