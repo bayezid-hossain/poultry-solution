@@ -98,7 +98,7 @@ Purpose : Broiler sale.
 
 - Static list of Bangladesh scheduled banks (~61) in the app, each `{code, name, short}` — e.g. `{DBBL, Dutch-Bangla Bank, Dutch}`, `{BRAC, BRAC Bank, Brac}`. Checked against Bangladesh Bank's list at build time.
 - Picker: search box, **Popular** on top (DBBL, BRAC, Islami, Sonali, City, Pubali, Krishi), then all A–Z.
-- **Branches**: seeded from Bangladesh Bank's routing-number list (bank + branch names), filtered by chosen bank, searchable. No match → typed text is saved as the branch. Typed branches are remembered per org for next time.
+- **Branches**: no third-party list. The table fills up from officers' input: a typed branch is saved per org and suggested next time for that bank. No match → typed text is saved.
 - Statement description for an entry: `<short of bank>` or `<short of bank>-<short of from bank>` (e.g. `Dutch`, `Dutch-Brac`).
 
 ### 4.8 Dashboard alert

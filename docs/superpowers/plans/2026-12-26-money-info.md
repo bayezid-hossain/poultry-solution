@@ -790,14 +790,9 @@ if (ctx.user.globalRole !== "ADMIN" && ctx.membership?.accessLevel !== "EDIT") {
 
 ---
 
-### Task 6: Bank branch seed (best effort)
+### Task 6: Bank branch seed — dropped
 
-**Files:** Create `scripts/seed-bank-branches.ts`, `data/bank-branches.csv` (if a source is found).
-
-- [ ] **Step 1:** Look for Bangladesh Bank's published BEFTN/BACH routing-number list (bank name, branch name, routing number). Use only an official or clearly reputable source. If none is reachable, skip to Step 4 and note it in the commit message.
-- [ ] **Step 2:** Convert to `data/bank-branches.csv` with header `bank_code,branch_name,routing_no`, mapping bank names to the app's bank codes (Task 7 list; copy that `code` set).
-- [ ] **Step 3:** `scripts/seed-bank-branches.ts`: idempotent insert (`organizationId` null) skipping existing `(bank_code, lower(name))`; same prod guard as the DDL script. Run on dev; print count.
-- [ ] **Step 4: Commit** — `feat(money): bank branch seed` (or `chore(money): branch seed skipped, no official source` with an empty script stub that explains).
+User decision (2026-12-26): no third-party data. The branch list fills up only from what officers type (`rememberBranch` in Task 4); `branches` suggests them per bank. Nothing to build here.
 
 ---
 
