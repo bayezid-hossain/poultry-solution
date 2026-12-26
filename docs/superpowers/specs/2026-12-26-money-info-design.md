@@ -9,8 +9,8 @@ Officers track money per farmer: chicken sales the farmer owes for (+) and secur
 
 ## 2. Navigation
 
-- New **Money** tab replaces the **Home** tab (`app/(drawer)/(tabs)/index.tsx` slot).
-- Old Home screen moves to the drawer as **Dashboard**.
+- **Home** tab is removed from the tab bar; the Home screen moves to the drawer as **Dashboard**.
+- New **Money** tab is added as the **last** tab.
 - Managers: Money tab uses the existing officer filter (`useGlobalFilter` / `OfficerSelector`). Managers with edit rights can add, edit and revert entries; view-only managers only view.
 
 ## 3. Balance rules
@@ -125,7 +125,7 @@ From farmer detail → **⬇ Statement** → pick date range → `.xlsx` shared 
 
 - `farmer.code text null` — farmer code; unique per org when not null.
 - `money_accounts` — one row per farmer once opened: `farmerId (unique)`, `openingBalance decimal`, `cutoffDate timestamptz`, `createdBy`, timestamps.
-- `money_entries`: `id`, `organizationId`, `officerId` (farmer's officer), `farmerId`, `purpose` (`broiler_sale` | `security_money`), `entryDate`, `amount decimal` (security money only; broiler sale computed), `bankCode`, `fromBankCode null`, `bankNote null` (NPSB/BFTN/EFTN/RTGS), `bankCharge decimal null`, `branchName null`, `orderNo null`, `note null`, `status` (`active` | `reverted`), `revertReason null`, `createdBy`, timestamps.
+- `money_entries`: `id`, `organizationId`, `officerId` (farmer's officer), `farmerId`, `purpose` (`broiler_sale` | `security_money`), `entryDate`, `amount decimal` (security money only; broiler sale computed), `bankCode`, `fromBankCode null`, `bankNote null` (NPSB/BFTN/EFTN/RTGS), `bankCharge decimal null`, `branchName null`, `orderNo null`, `note null`, `status` (`active` | `reverted`), `revertReason null`, `revertedAmount decimal null`, `createdBy`, timestamps.
 - `money_entry_sales`: `entryId`, `saleEventId`. Partial unique index on `saleEventId` for active entries (enforced by a `active boolean` column kept in sync with the entry status, since partial indexes can't join).
 - `money_entry_logs`: `entryId`, `kind`, `reason null`, `changedBy`, `changedAt`.
 - `bank_branches`: `bankCode`, `name`, `routingNo null`, `organizationId null` (null = seeded, set = typed by that org). Index on `(bankCode, name)`.
@@ -152,7 +152,7 @@ All amount maths server-side. Officer routes scope to `ctx.user.id`'s farmers; m
 - Duplicate farmer code in org → inline error.
 - No DOC price policy → Can ask hidden.
 - Farmer deleted/archived → hidden from list; entries kept.
-- Sale event deleted (cascade from history) → link row removed by FK cascade; entry recomputes; an entry left with zero sales shows a warning and can be reverted.
+- **Deleting a sale that is in an active Money info entry is blocked** — both deleting the sale itself and anything that would cascade-delete it (e.g. deleting its cycle history). Error: "This sale is in Money info (entry of <date>). Edit or revert that entry first." Sales linked only to reverted entries can be deleted; their link rows are removed first. Reverted entries store a frozen `revertedAmount` at revert time so their greyed-out row still shows an amount.
 - Revert/edit on a security-money entry keeps `farmer.securityMoney` in step inside the same transaction.
 
 ## 8. Testing
