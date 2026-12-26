@@ -152,7 +152,7 @@ All amount maths server-side. Officer routes scope to `ctx.user.id`'s farmers; m
 - Duplicate farmer code in org → inline error.
 - No DOC price policy → Can ask hidden.
 - Farmer deleted/archived → hidden from list; entries kept.
-- **Deleting a sale that is in an active Money info entry is blocked** — both deleting the sale itself and anything that would cascade-delete it (e.g. deleting its cycle history). Error: "This sale is in Money info (entry of <date>). Edit or revert that entry first." Sales linked only to reverted entries can be deleted; their link rows are removed first. Reverted entries store a frozen `revertedAmount` at revert time so their greyed-out row still shows an amount.
+- **Deleting a sale that is in an active Money info entry is blocked** — both deleting the sale itself and anything that would cascade-delete it (e.g. deleting its cycle history). Note: deleting one sale deletes all sales of that cycle (`officer.sales.delete`), so the check covers every sale of the cycle. **Manual cycle Reopen** (`officer.cycles.reopenCycle`) deletes all the cycle's sales, so it is blocked the same way: "N sales of this cycle are in Money info (entries of <dates>). Edit or revert those entries first." Auto-reopen after a sale adjustment keeps sale events (re-linked to the new cycle), so it is not blocked. Error: "This sale is in Money info (entry of <date>). Edit or revert that entry first." Sales linked only to reverted entries can be deleted; their link rows are removed first. Reverted entries store a frozen `revertedAmount` at revert time so their greyed-out row still shows an amount.
 - Revert/edit on a security-money entry keeps `farmer.securityMoney` in step inside the same transaction.
 
 ## 8. Testing
