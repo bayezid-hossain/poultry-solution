@@ -83,15 +83,15 @@ export function searchBanks(q: string) {
     return { popular, all };
 }
 
-/** Excel Receipt description: "Dutch" or "Dutch-Brac". */
+/** Statement bank text: "Dutch", or "Dutch-Brac" when money came from another bank. */
 export function statementDescription(bankCode: string, fromBankCode: string | null) {
     const s = (c: string) => bankByCode(c)?.short ?? c;
-    return fromBankCode ? `${s(bankCode)}-${s(fromBankCode)}` : s(bankCode);
+    return fromBankCode && fromBankCode !== bankCode ? `${s(bankCode)}-${s(fromBankCode)}` : s(bankCode);
 }
 
 /** Message "Bank Name" value: "DBBL" or "DBBL (NPSB from BRAC Bank)". */
 export function messageBankLine(bankCode: string, fromBankCode: string | null, bankNote: string | null) {
-    if (!fromBankCode) return bankCode;
+    if (!fromBankCode || fromBankCode === bankCode) return bankCode;
     const from = bankByCode(fromBankCode)?.name ?? fromBankCode;
     return `${bankCode} (${bankNote ? `${bankNote} from ` : "from "}${from})`;
 }

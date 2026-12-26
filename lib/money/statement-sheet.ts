@@ -29,7 +29,9 @@ export function buildStatementSheet(i: StatementSheetInput) {
         ["Date", "Type", "Order no", "Description", "Quantity (kg)", "Amount", "Balance"],
         [ddmmyyyy(i.from), "期初 Opening", null, "Opening balance", null, i.opening, i.opening],
         ...i.rows.map((r) => [
-            ddmmyyyy(r.date), r.type, r.orderNo, r.type === "Receipt" ? statementDescription(r.bankCode ?? "", r.fromBankCode) : r.description,
+            ddmmyyyy(r.date), r.type, r.orderNo, r.type === "Receipt"
+                ? statementDescription(r.bankCode ?? "", r.fromBankCode)
+                : r.bankCode ? `Broiler sale (${statementDescription(r.bankCode, r.fromBankCode)})` : "Broiler sale",
             r.kg, r.amount, r.balance,
         ]),
         [null, null, null, "Total", i.totalKg, i.closing - i.opening, i.closing],
