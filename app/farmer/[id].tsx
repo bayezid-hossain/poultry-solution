@@ -32,7 +32,7 @@ import { trpc } from "@/lib/trpc";
 import { useMoneyApi } from "@/lib/use-money-api";
 import { format } from "date-fns";
 import { router, useLocalSearchParams } from "expo-router";
-import { Activity, AlertCircle, Archive, ArrowLeft, ArrowRightLeft, Bird, CalendarIcon, ChevronDown, ChevronUp, History, Link, MoreVertical, Package, Pencil, Plus, Scale, ShoppingCart, Tag, Trash2, Wrench } from "lucide-react-native";
+import { Activity, AlertCircle, Archive, ArrowLeft, ArrowRightLeft, Bird, CalendarIcon, ChevronDown, ChevronUp, History, Link, MoreVertical, Package, Pencil, Plus, Scale, ShoppingCart, Tag, Trash2, Wallet, Wrench } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 
@@ -432,6 +432,15 @@ export default function FarmerDetailScreen() {
                         <Text className="text-primary font-bold text-[10px] uppercase tracking-wider">Cycle</Text>
                     </Pressable>
                 </View>
+
+                {/* MONEY INFO: opens this farmer's Money info page */}
+                <Pressable
+                    onPress={() => router.push(`/money/${farmer.id}` as any)}
+                    className="mb-4 h-12 rounded-xl flex-row items-center justify-center gap-2 bg-violet-500/10 border border-violet-500/20 active:bg-violet-500/20"
+                >
+                    <Icon as={Wallet} size={14} className="text-violet-500" />
+                    <Text className="text-violet-500 font-bold text-[10px] uppercase tracking-wider">Money info</Text>
+                </Pressable>
 
                 {/* SECURITY DEPOSIT Card */}
                 <Card className="mb-8 border-border/50 bg-card overflow-hidden">
