@@ -20,6 +20,7 @@ import { SecurityMoneyModal } from "@/components/farmers/security-money-modal";
 import { StockCorrectionModal } from "@/components/farmers/stock-correction-modal";
 import { StockDistributionChips } from "@/components/farmers/stock-distribution-chips";
 import { TransferStockModal } from "@/components/farmers/transfer-stock-modal";
+import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { ProAccessModal } from "@/components/pro-access-modal";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import { Icon } from "@/components/ui/icon";
 import { BirdyLoader } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
 import { trpc } from "@/lib/trpc";
+import { useMoneyApi } from "@/lib/use-money-api";
 import { format } from "date-fns";
 import { router, useLocalSearchParams } from "expo-router";
 import { Activity, AlertCircle, Archive, ArrowLeft, ArrowRightLeft, Bird, CalendarIcon, ChevronDown, ChevronUp, History, Link, MoreVertical, Package, Pencil, Plus, Scale, ShoppingCart, Tag, Trash2, Wrench } from "lucide-react-native";
@@ -44,6 +46,8 @@ export default function FarmerDetailScreen() {
     const [isSecurityOpen, setIsSecurityOpen] = useState(false);
     const [isProblematicOpen, setIsProblematicOpen] = useState(false);
     const [isEditOpen, setIsEditOpen] = useState(false);
+    const [isCodeOpen, setIsCodeOpen] = useState(false);
+    const { canEdit: canEditMoney } = useMoneyApi();
     const [isStartCycleOpen, setIsStartCycleOpen] = useState(false);
     const [isDeleteOpen, setIsDeleteOpen] = useState(false);
     const [isTransferOpen, setIsTransferOpen] = useState(false);
@@ -308,6 +312,18 @@ export default function FarmerDetailScreen() {
                             <View className="flex-row justify-between items-start">
                                 <View className="flex-1">
                                     <Text className="text-2xl font-black text-foreground uppercase tracking-tight">{farmer.name}</Text>
+                                    {farmer.code ? (
+                                        <Pressable disabled={!canEditMoney} onPress={() => setIsCodeOpen(true)} className="flex-row items-center gap-1.5 mt-0.5">
+                                            <Text className="text-sm font-bold text-primary">#{farmer.code}</Text>
+                                            {canEditMoney && <Icon as={Pencil} size={12} className="text-muted-foreground" />}
+                                        </Pressable>
+                                    ) : canEditMoney ? (
+                                        <Pressable onPress={() => setIsCodeOpen(true)} className="flex-row items-center gap-1.5 mt-0.5">
+                                            <Text className="text-sm font-bold text-amber-500">New farmer · Add code</Text>
+                                        </Pressable>
+                                    ) : (
+                                        <Text className="text-sm font-bold text-amber-500 mt-0.5">New farmer</Text>
+                                    )}
                                     <View className="flex-row items-center gap-1.5 mt-0.5">
                                         <View className="w-2 h-2 rounded-full bg-emerald-500" />
                                         <Text className="text-sm font-bold text-muted-foreground">{farmer.location || "No location"}</Text>
@@ -785,6 +801,7 @@ export default function FarmerDetailScreen() {
                     utils.management.cycles.listActive.invalidate();
                 }}
             />
+            <FarmerCodeSheet open={isCodeOpen} farmerId={farmer.id} code={farmer.code ?? null} onClose={() => setIsCodeOpen(false)} />
             <EditFarmerModal
                 open={isEditOpen}
                 onOpenChange={setIsEditOpen}
