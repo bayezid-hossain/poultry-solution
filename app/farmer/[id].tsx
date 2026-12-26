@@ -1,6 +1,7 @@
 import { AddMortalityModal } from "@/components/cycles/add-mortality-modal";
 import { BackdateCycleModal } from "@/components/cycles/backdate-cycle-modal";
 import { CorrectAgeModal } from "@/components/cycles/correct-age-modal";
+import { EditBirdTypeModal } from "@/components/cycles/edit-bird-type-modal";
 import { CorrectDocModal } from "@/components/cycles/correct-doc-modal";
 import { CorrectMortalityModal } from "@/components/cycles/correct-mortality-modal";
 import { CycleAction, CycleCard } from "@/components/cycles/cycle-card";
@@ -63,6 +64,7 @@ export default function FarmerDetailScreen() {
     const [isAddMortalityOpen, setIsAddMortalityOpen] = useState(false);
     const [isEditDocOpen, setIsEditDocOpen] = useState(false);
     const [isEditAgeOpen, setIsEditAgeOpen] = useState(false);
+    const [isEditBirdTypeOpen, setIsEditBirdTypeOpen] = useState(false);
     const [isCorrectMortalityOpen, setIsCorrectMortalityOpen] = useState(false);
     const [isEndCycleOpen, setIsEndCycleOpen] = useState(false);
     const [isReopenModalOpen, setIsReopenModalOpen] = useState(false);
@@ -177,6 +179,7 @@ export default function FarmerDetailScreen() {
             case 'add_mortality': setIsAddMortalityOpen(true); break;
             case 'edit_doc': setIsEditDocOpen(true); break;
             case 'edit_age': setIsEditAgeOpen(true); break;
+            case 'edit_bird_type': setIsEditBirdTypeOpen(true); break;
             case 'correct_mortality': setIsCorrectMortalityOpen(true); break;
             case 'end_cycle': setIsEndCycleOpen(true); break;
             case 'reopen': setIsReopenModalOpen(true); break;
@@ -883,6 +886,14 @@ export default function FarmerDetailScreen() {
                         currentAge={selectedCycle.age}
                         open={isEditAgeOpen}
                         onOpenChange={setIsEditAgeOpen}
+                        onSuccess={refetchAll}
+                    />
+
+                    <EditBirdTypeModal
+                        cycleId={selectedCycle.id}
+                        currentBirdType={selectedCycle.birdType}
+                        open={isEditBirdTypeOpen}
+                        onOpenChange={setIsEditBirdTypeOpen}
                         onSuccess={refetchAll}
                     />
 

@@ -7,7 +7,7 @@ import { Bird, CalendarDays, CircleDashed, ClipboardCheck, Hourglass, MoreHorizo
 import { useState } from "react";
 import { Pressable, TouchableOpacity, View } from "react-native";
 
-export type CycleAction = 'sell' | 'add_mortality' | 'edit_doc' | 'edit_age' | 'edit_official_date' | 'correct_mortality' | 'end_cycle' | 'reopen' | 'backdate' | 'delete';
+export type CycleAction = 'sell' | 'add_mortality' | 'edit_doc' | 'edit_age' | 'edit_bird_type' | 'edit_official_date' | 'correct_mortality' | 'end_cycle' | 'reopen' | 'backdate' | 'delete';
 
 interface CycleCardProps {
     cycle: {
@@ -253,6 +253,10 @@ export function CycleCard({ cycle, onPress, onAction, isGrouped }: CycleCardProp
                             <Pressable className={`flex-row items-center py-4 border-b border-border/30 active:bg-muted/50 ${birdsOutValue > 0 ? 'opacity-50' : ''}`} onPress={() => birdsOutValue === 0 && handleAction('edit_age')}>
                                 <View className="w-8 items-center justify-center mr-3"><Icon as={Hourglass} size={20} className="text-foreground" /></View>
                                 <Text className="text-base font-medium text-foreground">Edit Age</Text>
+                            </Pressable>
+                            <Pressable className="flex-row items-center py-4 border-b border-border/30 active:bg-muted/50" onPress={() => handleAction('edit_bird_type')}>
+                                <View className="w-8 items-center justify-center mr-3"><Icon as={Bird} size={20} className="text-foreground" /></View>
+                                <Text className="text-base font-medium text-foreground">Edit Bird Type</Text>
                             </Pressable>
                             <Pressable className={`flex-row items-center py-4 border-b border-border/30 active:bg-muted/50`} onPress={() => handleAction('edit_official_date')}>
                                 <View className="w-8 items-center justify-center mr-3"><Icon as={CalendarDays} size={20} className="text-foreground" /></View>

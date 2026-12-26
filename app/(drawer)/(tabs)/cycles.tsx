@@ -2,6 +2,7 @@ import { AddMortalityModal } from "@/components/cycles/add-mortality-modal";
 import { BackdateCycleModal } from "@/components/cycles/backdate-cycle-modal";
 import { BulkImportModal } from "@/components/cycles/bulk-import-modal";
 import { CorrectAgeModal } from "@/components/cycles/correct-age-modal";
+import { EditBirdTypeModal } from "@/components/cycles/edit-bird-type-modal";
 import { CorrectDocModal } from "@/components/cycles/correct-doc-modal";
 import { CorrectMortalityModal } from "@/components/cycles/correct-mortality-modal";
 import { CycleAction, CycleCard } from "@/components/cycles/cycle-card";
@@ -51,6 +52,7 @@ export default function CyclesScreen() {
     const [isAddMortalityOpen, setIsAddMortalityOpen] = useState(false);
     const [isEditDocOpen, setIsEditDocOpen] = useState(false);
     const [isEditAgeOpen, setIsEditAgeOpen] = useState(false);
+    const [isEditBirdTypeOpen, setIsEditBirdTypeOpen] = useState(false);
     const [isCorrectMortalityOpen, setIsCorrectMortalityOpen] = useState(false);
     const [isEndCycleOpen, setIsEndCycleOpen] = useState(false);
     const [isBackdateOpen, setIsBackdateOpen] = useState(false);
@@ -78,6 +80,7 @@ export default function CyclesScreen() {
             case 'add_mortality': setIsAddMortalityOpen(true); break;
             case 'edit_doc': setIsEditDocOpen(true); break;
             case 'edit_age': setIsEditAgeOpen(true); break;
+            case 'edit_bird_type': setIsEditBirdTypeOpen(true); break;
             case 'correct_mortality': setIsCorrectMortalityOpen(true); break;
             case 'edit_official_date': setIsEditOfficialDateOpen(true); break;
             case 'end_cycle': setIsEndCycleOpen(true); break;
@@ -466,6 +469,14 @@ export default function CyclesScreen() {
                             onSuccess={refetchAll}
                         />
 
+                        <EditBirdTypeModal
+                            cycleId={selectedCycle.id}
+                            currentBirdType={selectedCycle.birdType}
+                            open={isEditBirdTypeOpen}
+                            onOpenChange={setIsEditBirdTypeOpen}
+                            onSuccess={refetchAll}
+                        />
+
                         <EditOfficialDateModal
                             cycleId={selectedCycle.id}
                             currentDate={selectedCycle.officialInputDate || selectedCycle.createdAt}
@@ -586,6 +597,10 @@ export default function CyclesScreen() {
                                         <Pressable className={`flex-row items-center py-4 border-b border-border/30 active:bg-muted/50 ${((groupMenuCycle?.birdsOut ?? groupMenuCycle?.birdsSold) || 0) > 0 ? 'opacity-50' : ''}`} onPress={() => { if (((groupMenuCycle?.birdsOut ?? groupMenuCycle?.birdsSold) || 0) === 0) { setIsGroupMenuOpen(false); handleCycleAction('edit_age', groupMenuCycle); } }}>
                                             <View className="w-8 items-center justify-center mr-3"><Icon as={Activity} size={20} className="text-foreground" /></View>
                                             <Text className="text-base font-medium text-foreground">Edit Age</Text>
+                                        </Pressable>
+                                        <Pressable className="flex-row items-center py-4 border-b border-border/30 active:bg-muted/50" onPress={() => { setIsGroupMenuOpen(false); handleCycleAction('edit_bird_type', groupMenuCycle); }}>
+                                            <View className="w-8 items-center justify-center mr-3"><Icon as={Bird} size={20} className="text-foreground" /></View>
+                                            <Text className="text-base font-medium text-foreground">Edit Bird Type</Text>
                                         </Pressable>
                                         <Pressable className={`flex-row items-center py-4 border-b border-border/30 active:bg-muted/50`} onPress={() => { setIsGroupMenuOpen(false); handleCycleAction('edit_official_date', groupMenuCycle); }}>
                                             <View className="w-8 items-center justify-center mr-3"><Icon as={Activity} size={20} className="text-foreground" /></View>
