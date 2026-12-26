@@ -3,6 +3,7 @@ import { EntryFormSheet } from "@/components/money/entry-form-sheet";
 import { EntryMessageSheet } from "@/components/money/entry-message-sheet";
 import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { OpeningBalanceSheet } from "@/components/money/opening-balance-sheet";
+import { StatementRangeSheet } from "@/components/money/statement-range-sheet";
 import type { FarmerRow } from "@/components/money/types";
 import { ScreenHeader } from "@/components/screen-header";
 import { Icon } from "@/components/ui/icon";
@@ -68,6 +69,7 @@ export default function MoneyFarmerScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [openingOpen, setOpeningOpen] = useState(false);
     const [codeOpen, setCodeOpen] = useState(false);
+    const [statementOpen, setStatementOpen] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<FarmerRow | null>(null);
     const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -206,7 +208,7 @@ export default function MoneyFarmerScreen() {
                                 <Text className="font-bold text-white">+ New entry</Text>
                             </Pressable>
                         )}
-                        <Pressable onPress={() => {}} className="flex-1 py-3 rounded-xl border border-border bg-card items-center active:opacity-80">
+                        <Pressable onPress={() => setStatementOpen(true)} className="flex-1 py-3 rounded-xl border border-border bg-card items-center active:opacity-80">
                             <Text className="font-bold text-foreground">⬇ Statement</Text>
                         </Pressable>
                     </View>
@@ -237,6 +239,14 @@ export default function MoneyFarmerScreen() {
                 onClose={() => setOpeningOpen(false)}
             />
             <FarmerCodeSheet open={codeOpen} farmerId={farmer.id} code={farmer.code} onClose={() => setCodeOpen(false)} />
+            {account && (
+                <StatementRangeSheet
+                    open={statementOpen}
+                    farmer={farmerRef}
+                    defaultFrom={new Date(account.cutoffDate)}
+                    onClose={() => setStatementOpen(false)}
+                />
+            )}
             {account && (
                 <EntryFormSheet
                     open={formOpen}
