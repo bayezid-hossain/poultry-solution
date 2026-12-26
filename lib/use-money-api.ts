@@ -5,11 +5,12 @@ import { trpc } from "@/lib/trpc";
 export function useMoneyApi() {
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const isManagement = membership?.activeMode === "MANAGEMENT";
+    const allUtils = trpc.useUtils();
     return {
         orgId: membership?.orgId ?? "",
         isManagement,
         canEdit: !isManagement || membership?.accessLevel === "EDIT",
         api: isManagement ? trpc.management.money : trpc.officer.money,
-        utils: isManagement ? trpc.useUtils().management.money : trpc.useUtils().officer.money,
+        utils: isManagement ? allUtils.management.money : allUtils.officer.money,
     };
 }
