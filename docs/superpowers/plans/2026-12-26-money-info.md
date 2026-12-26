@@ -1305,6 +1305,26 @@ Match mockup `dashboard-excel.html` (left phone).
 
 ---
 
+### Task 20: Bold "delete ALL sales" warning + Adjust instead
+
+**Files:** Modify `components/cycles/sale-event-card.tsx` (ConfirmModal ~line 700), `components/cycles/cycle-row-accordion.tsx` (ConfirmModal ~line 55).
+
+Deleting any sale deletes every sale of that cycle (backend `officer.sales.delete`). Both dialogs must say so loudly, for running and closed cycles.
+
+- [ ] **Step 1:** Title: `⚠ Delete ALL sales of this cycle?`
+- [ ] **Step 2:** Description, first line bold + red (`text-destructive font-bold`): `Every sale of this cycle will be deleted (N sales), not just this one. This cannot be undone.` Use the cycle's sale count if the component has it (or can get it cheaply from data already loaded); otherwise drop the `(N sales)` part. Second line, normal: running cycle → `Birds out and mortality go back to before the sales.`; closed cycle → `The cycle's stats and status stay the same.`
+- [ ] **Step 3:** Confirm button: `Delete all N sales` (or `Delete all sales` without a count). Keep `destructive`.
+- [ ] **Step 3b: "Adjust instead" button** (secondary, amber, between Keep and Delete):
+  - `sale-event-card.tsx`: closes the delete dialog and opens the existing `AdjustSaleModal` for this sale (`setIsConfirmDeleteOpen(false); setIsAdjustModalOpen(true)`).
+  - `cycle-row-accordion.tsx` (no single sale there): closes the dialog and navigates to the cycle's page where each sale has its Adjust button (`router.push(`/cycle/${id}`)` — use the same route the accordion already links to).
+  - Hint line under the description: `Wrong numbers? Adjust the sale instead of deleting.`
+  - If `ConfirmModal` has no slot for a third button, add an optional `secondaryText?: string; onSecondary?: () => void` pair to it.
+- [ ] **Step 4:** If `ConfirmModal` only takes a string `description`, add an optional `descriptionNode?: React.ReactNode` prop to it (render it instead of the string when given) rather than changing every caller.
+- [ ] **Step 5:** tsc + eslint as in Task 10 Step 4.
+- [ ] **Step 6: Commit** — `fix(sales): bold warning that deleting a sale deletes all sales of the cycle`
+
+---
+
 ### Task 19: Final verification
 
 - [ ] **Step 1: Backend**
