@@ -1,3 +1,4 @@
+import { OfficerSelector } from "@/components/dashboard/officer-selector";
 import { DateField } from "@/components/farmer-visits/date-field";
 import { VisitCard, type VisitListItem } from "@/components/farmer-visits/visit-card";
 import { ScreenHeader } from "@/components/screen-header";
@@ -6,6 +7,7 @@ import { ProBlocker } from "@/components/pro-blocker";
 import { Input } from "@/components/ui/input";
 import { BirdyLoader } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
+import { useGlobalFilter } from "@/context/global-filter-context";
 import { trpc } from "@/lib/trpc";
 import { useFarmerVisitApi } from "@/lib/use-farmer-visit-api";
 import { useRouter } from "expo-router";
@@ -20,7 +22,8 @@ type SortKey = "date" | "farmer";
 export default function FarmerVisitsScreen() {
     const router = useRouter();
     const utils = trpc.useUtils();
-    const { orgId, api, isPro } = useFarmerVisitApi();
+    const { orgId, api, isPro, isManagement } = useFarmerVisitApi();
+    const { selectedOfficerId } = useGlobalFilter();
 
     const [searchText, setSearchText] = useState("");
     const [search, setSearch] = useState("");
@@ -43,6 +46,8 @@ export default function FarmerVisitsScreen() {
             dateTo: dateTo || undefined,
             sort,
             order,
+            // Manager mode only: narrows to one officer. Officers always get their own visits.
+            officerId: isManagement ? (selectedOfficerId || undefined) : undefined,
         },
         {
             enabled: !!orgId && isPro,
@@ -90,6 +95,7 @@ export default function FarmerVisitsScreen() {
             <ScreenHeader title="Farmer Visits" />
 
             <View className="px-4 pt-3 pb-2 gap-3 border-b border-border/50">
+                {isManagement && <OfficerSelector orgId={orgId} />}
                 <View className="flex-row items-center h-11 rounded-xl border border-border bg-card px-3 gap-2">
                     <Icon as={Search} size={16} className="text-muted-foreground" />
                     <Input
