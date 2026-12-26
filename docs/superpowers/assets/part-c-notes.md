@@ -12,7 +12,7 @@
   - Market Condition: "Coccidiosis, Indigestion, E.Coli & CRD due to fluctuating weather pattern"
   - DOC Plan: 20000
   - Remarks: "Farmers payment needs fast"
-  Later weeks: pre-fill from the officer's last saved report (to confirm).
+  Later weeks: pre-fill from that officer's last saved report (confirmed 2026-12-26).
 
 ## Farm visit "New farm visit" message
 See conversation summary format (Date / New farm visit / Location / Farmer name / Cap / Feed / Doc / Company / note).
