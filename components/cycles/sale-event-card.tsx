@@ -702,20 +702,20 @@ export function SaleEventCard({
                     title="⚠ Delete ALL sales of this cycle?"
                     description=""
                     descriptionNode={
-                    <View className="mt-3 gap-2">
-                        <Text className="text-sm text-destructive font-bold text-center leading-5">
-                            {`Every sale of this cycle will be deleted, not just this one. This cannot be undone.`}
-                        </Text>
-                        <Text className="text-sm text-muted-foreground text-center leading-5">
-                            {sale.cycleContext?.isEnded
-                                ? "The cycle's stats and status stay the same."
-                                : "Birds out and mortality go back to before the sales."}
-                        </Text>
-                        <Text className="text-xs text-muted-foreground text-center leading-5">
-                            Wrong numbers? Adjust the sale instead of deleting.
-                        </Text>
-                    </View>
-                }
+                        <View className="mt-3 gap-2">
+                            <Text className="text-sm text-destructive font-bold text-center leading-5">
+                                {`Every sale of this cycle will be deleted, not just this one. This cannot be undone.`}
+                            </Text>
+                            <Text className="text-sm text-muted-foreground text-center leading-5">
+                                {sale.cycleContext?.isEnded
+                                    ? "The cycle's stats and status stay the same."
+                                    : "Birds out and mortality go back to before the sales."}
+                            </Text>
+                            <Text className="text-xs text-muted-foreground text-center leading-5">
+                                Wrong numbers? Adjust the sale instead of deleting.
+                            </Text>
+                        </View>
+                    }
                     confirmText="Delete all sales"
                     cancelText="Keep"
                     secondaryText="Adjust instead"

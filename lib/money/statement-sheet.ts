@@ -16,6 +16,7 @@ const border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { styl
 const head = { font: { bold: true }, fill: { fgColor: { rgb: "D9E7D3" } }, border, alignment: { horizontal: "center" } };
 const body = { border };
 const num = { border, numFmt: "#,##0" };
+const kg = { border, numFmt: "#,##0.##" };
 
 export function buildStatementSheet(i: StatementSheetInput) {
     const customer = [i.farmer.code, i.farmer.name].filter(Boolean).join(" ") + (i.farmer.location ? `, ${i.farmer.location}` : "");
@@ -45,26 +46,26 @@ export function buildStatementSheet(i: StatementSheetInput) {
     const ws = XLSX.utils.aoa_to_sheet(aoa);
 
     // styles
-    const style = (addr: string, s: object) => { if (ws[addr]) ws[addr].s = s; else ws[addr] = { t: "z", s }; };
+    const style = (addr: string, s: object) => { if (ws[addr]) ws[addr].s = s; else ws[addr] = { t: "s", v: "", s }; };
     ws["A1"].s = { font: { bold: true, sz: 14 }, alignment: { horizontal: "center" } };
     for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r: 4, c }), head);
-    for (let r = 5; r < tableEnd; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), c >= 4 ? num : body);
-    for (let c = 0; c < 7; c++) { const a = XLSX.utils.encode_cell({ r: tableEnd - 1, c }); ws[a].s = { ...(c >= 4 ? num : body), font: { bold: true }, fill: head.fill }; }
+    for (let r = 5; r < tableEnd; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), c === 4 ? kg : c >= 5 ? num : body);
+    for (let c = 0; c < 7; c++) { const a = XLSX.utils.encode_cell({ r: tableEnd - 1, c }); ws[a].s = { ...(c === 4 ? kg : c >= 5 ? num : body), font: { bold: true }, fill: head.fill }; }
     const recStart = tableEnd + 1;          // 0-based index of "Record" row
     style(XLSX.utils.encode_cell({ r: recStart, c: 0 }), head);
-    for (let r = recStart + 1; r <= recStart + record.length; r++) for (let c = 0; c < 8; c++) style(XLSX.utils.encode_cell({ r, c }), body);
+    for (let r = recStart + 1; r <= recStart + record.length; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), body);
 
     ws["!merges"] = [
         { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
         { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } }, { s: { r: 1, c: 4 }, e: { r: 1, c: 6 } },
         { s: { r: 2, c: 0 }, e: { r: 2, c: 3 } }, { s: { r: 2, c: 4 }, e: { r: 2, c: 6 } },
         { s: { r: tableEnd - 1, c: 0 }, e: { r: tableEnd - 1, c: 2 } },
-        { s: { r: recStart, c: 0 }, e: { r: recStart, c: 7 } },
+        { s: { r: recStart, c: 0 }, e: { r: recStart, c: 6 } },
         ...record.flatMap((_, k) => [
             { s: { r: recStart + 1 + k, c: 0 }, e: { r: recStart + 1 + k, c: 2 } },
             { s: { r: recStart + 1 + k, c: 4 }, e: { r: recStart + 1 + k, c: 6 } },
         ]),
     ];
-    ws["!cols"] = [{ wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
+    ws["!cols"] = [{ wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
     return ws;
 }
