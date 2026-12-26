@@ -2,6 +2,7 @@ import { BankPickerSheet } from "@/components/money/bank-picker-sheet";
 import { BranchInput } from "@/components/money/branch-input";
 import { monoFont } from "@/components/money/entry-message-sheet";
 import { SalesPickerSheet } from "@/components/money/sales-picker-sheet";
+import { ConfirmModal } from "@/components/cycles/confirm-modal";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
 import { bankByCode } from "@/lib/money/banks";
 import { taka, takaBD } from "@/lib/money/format";
@@ -11,7 +12,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { format } from "date-fns";
 import { Calendar, ChevronDown, X } from "lucide-react-native";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { toast } from "sonner-native";
 import type { AvailableSale, FarmerRow, Purpose } from "./types";
 
@@ -61,6 +62,7 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
     const [salesOpen, setSalesOpen] = useState(false);
     const [bankPicker, setBankPicker] = useState<"bank" | "from" | null>(null);
     const [showDate, setShowDate] = useState(false);
+    const [confirmOlder, setConfirmOlder] = useState(false);
 
     // Fill the form each time it opens: from the entry being edited, or blank.
     useEffect(() => {
@@ -158,11 +160,7 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
         if (problem || saving) return;
         const older = isSale && sales.some((s) => s.olderThanCutoff && !s.inThisEntry);
         if (older) {
-            Alert.alert(
-                "Sale before opening date",
-                "This sale is before the opening balance date. It should already be inside the opening balance. Add it anyway?",
-                [{ text: "Cancel", style: "cancel" }, { text: "Add anyway", onPress: submit }],
-            );
+            setConfirmOlder(true);
             return;
         }
         submit();
@@ -439,6 +437,17 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                     setBankPicker(null);
                 }}
                 onClose={() => setBankPicker(null)}
+            />
+            <ConfirmModal
+                visible={confirmOlder}
+                title="Sale before opening date"
+                description="This sale is before the opening balance date. It should already be inside the opening balance. Add it anyway?"
+                confirmText="Add anyway"
+                onConfirm={() => {
+                    setConfirmOlder(false);
+                    submit();
+                }}
+                onCancel={() => setConfirmOlder(false)}
             />
         </BottomSheetModal>
     );

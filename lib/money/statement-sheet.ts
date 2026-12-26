@@ -16,7 +16,8 @@ const border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { styl
 const head = { font: { bold: true }, fill: { fgColor: { rgb: "D9E7D3" } }, border, alignment: { horizontal: "center" } };
 const body = { border };
 const num = { border, numFmt: "#,##0" };
-const kg = { border, numFmt: "#,##0.##" };
+// Whole kg -> "1,234" (a "#,##0.##" format would print "1,234."); fractional -> up to 2 decimals.
+const kgFmt = (v: unknown) => (typeof v === "number" && !Number.isInteger(v) ? "#,##0.0#" : "#,##0");
 
 export function buildStatementSheet(i: StatementSheetInput) {
     const customer = [i.farmer.code, i.farmer.name].filter(Boolean).join(" ") + (i.farmer.location ? `, ${i.farmer.location}` : "");
@@ -49,8 +50,12 @@ export function buildStatementSheet(i: StatementSheetInput) {
     const style = (addr: string, s: object) => { if (ws[addr]) ws[addr].s = s; else ws[addr] = { t: "s", v: "", s }; };
     ws["A1"].s = { font: { bold: true, sz: 14 }, alignment: { horizontal: "center" } };
     for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r: 4, c }), head);
-    for (let r = 5; r < tableEnd; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), c === 4 ? kg : c >= 5 ? num : body);
-    for (let c = 0; c < 7; c++) { const a = XLSX.utils.encode_cell({ r: tableEnd - 1, c }); ws[a].s = { ...(c === 4 ? kg : c >= 5 ? num : body), font: { bold: true }, fill: head.fill }; }
+    const cellStyle = (r: number, c: number) => {
+        if (c === 4) return { border, numFmt: kgFmt(ws[XLSX.utils.encode_cell({ r, c })]?.v) };
+        return c >= 5 ? num : body;
+    };
+    for (let r = 5; r < tableEnd; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), cellStyle(r, c));
+    for (let c = 0; c < 7; c++) { const a = XLSX.utils.encode_cell({ r: tableEnd - 1, c }); ws[a].s = { ...cellStyle(tableEnd - 1, c), font: { bold: true }, fill: head.fill }; }
     const recStart = tableEnd + 1;          // 0-based index of "Record" row
     style(XLSX.utils.encode_cell({ r: recStart, c: 0 }), head);
     for (let r = recStart + 1; r <= recStart + record.length; r++) for (let c = 0; c < 7; c++) style(XLSX.utils.encode_cell({ r, c }), body);

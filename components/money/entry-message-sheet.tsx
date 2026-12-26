@@ -1,3 +1,4 @@
+import { Icon } from "@/components/ui/icon";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
 import * as Clipboard from "expo-clipboard";
 import { CircleCheck, Copy, Share2, X } from "lucide-react-native";
@@ -61,7 +62,7 @@ export function EntryMessageSheet({ open, message, balanceText, onClose }: Entry
                         onPress={share}
                         className="flex-1 flex-row items-center justify-center gap-2 py-3.5 rounded-xl bg-primary active:opacity-80"
                     >
-                        <Share2 size={18} color="#fff" />
+                        <Icon as={Share2} size={18} className="text-primary-foreground" />
                         <Text className="text-base font-bold text-primary-foreground">Share</Text>
                     </Pressable>
                 </View>

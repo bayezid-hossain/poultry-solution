@@ -1,10 +1,11 @@
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { takaBD } from "@/lib/money/format";
 import { trpc } from "@/lib/trpc";
 import { useMoneyApi } from "@/lib/use-money-api";
 import { router } from "expo-router";
-import { AlertTriangle } from "lucide-react-native";
+import { ChevronRight, Wallet } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 
 interface MoneyAlertCardProps {
@@ -27,36 +28,55 @@ export function MoneyAlertCard({ officerId }: MoneyAlertCardProps) {
     const more = data.count - data.top.length;
 
     return (
-        <View className="mb-4 rounded-3xl border border-destructive/40 bg-destructive/10 p-3.5">
-            <View className="flex-row items-center gap-2">
-                <Icon as={AlertTriangle} size={14} className="text-destructive" />
-                <Text className="text-xs font-extrabold uppercase tracking-wider text-destructive">Money to collect</Text>
-            </View>
-            <Text className="mt-1 mb-2 text-[26px] font-extrabold text-foreground">{takaBD(data.total)}</Text>
-
-            {data.top.map((f: { farmerId: string; name: string; code: string | null; balance: number }) => (
-                <Pressable
-                    key={f.farmerId}
-                    onPress={() => router.push(`/money/${f.farmerId}` as any)}
-                    className="flex-row items-center justify-between gap-3 border-t border-destructive/20 py-2 active:opacity-70"
-                >
-                    <Text className="flex-1 text-xs text-foreground" numberOfLines={1}>
-                        {f.name} · {f.code ? `#${f.code}` : <Text className="text-xs font-bold text-amber-500">New farmer</Text>}
-                    </Text>
-                    <Text className="text-xs font-extrabold text-destructive">{takaBD(f.balance)}</Text>
-                </Pressable>
-            ))}
-
-            <View className="flex-row items-center justify-between border-t border-destructive/20 pt-2">
-                <Text className="text-xs text-muted-foreground">{more > 0 ? `+ ${more} more` : ""}</Text>
+        <Card className="mb-6 border-destructive/20 bg-card overflow-hidden">
+            <CardHeader className="pb-4 border-b border-border/10">
+                <View className="flex-row items-center justify-between">
+                    <View className="flex-row items-center gap-3 flex-1">
+                        <View className="p-2 rounded-xl bg-destructive/10">
+                            <Icon as={Wallet} size={20} className="text-destructive" />
+                        </View>
+                        <View className="flex-1">
+                            <Text className="text-sm font-black uppercase tracking-tight text-foreground">Money to collect</Text>
+                            <Text className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground opacity-60">
+                                {data.count} {data.count === 1 ? "farmer owes" : "farmers owe"}
+                            </Text>
+                        </View>
+                    </View>
+                    <Text className="text-lg font-black text-destructive">{takaBD(data.total)}</Text>
+                </View>
+            </CardHeader>
+            <CardContent className="pt-4">
+                <View className="gap-3">
+                    {data.top.map((f: { farmerId: string; name: string; code: string | null; balance: number }) => (
+                        <Pressable
+                            key={f.farmerId}
+                            onPress={() => router.push(`/money/${f.farmerId}` as any)}
+                            className="flex-row items-center justify-between p-4 bg-muted/30 rounded-2xl border border-border/50 active:bg-muted/50"
+                        >
+                            <View className="flex-1 mr-2">
+                                <Text className="font-black text-sm uppercase tracking-tight text-foreground" numberOfLines={1}>
+                                    {f.name}
+                                </Text>
+                                {f.code ? (
+                                    <Text className="text-[10px] font-bold text-muted-foreground mt-1">#{f.code}</Text>
+                                ) : (
+                                    <Text className="text-[10px] font-black uppercase text-amber-600 mt-1">New farmer</Text>
+                                )}
+                            </View>
+                            <Text className="text-sm font-black text-destructive">{takaBD(f.balance)}</Text>
+                        </Pressable>
+                    ))}
+                </View>
                 <Pressable
                     onPress={() => router.push("/(drawer)/(tabs)/money?filter=collect" as any)}
-                    hitSlop={8}
-                    className="active:opacity-70"
+                    className="mt-3 flex-row items-center justify-center gap-1 py-2 active:opacity-70"
                 >
-                    <Text className="text-xs font-extrabold text-primary">Open Money →</Text>
+                    <Text className="text-xs font-black uppercase tracking-widest text-primary">
+                        {more > 0 ? `View all · ${more} more` : "Open Money"}
+                    </Text>
+                    <Icon as={ChevronRight} size={14} className="text-primary" />
                 </Pressable>
-            </View>
-        </View>
+            </CardContent>
+        </Card>
     );
 }
