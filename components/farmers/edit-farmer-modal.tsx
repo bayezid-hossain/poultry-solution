@@ -123,26 +123,10 @@ export function EditFarmerModal({
                         onChangeText={setLocation}
                         className="h-12 bg-muted/30 border-border/50"
                         returnKeyType="next"
-                        onSubmitEditing={() => codeRef.current?.focus()}
-                    />
-                </View>
-
-                <View className="gap-2 mb-2">
-                    <View className="flex-row items-center gap-1 ml-1">
-                        <Icon as={Hash} size={14} className="text-muted-foreground" />
-                        <Text className="text-sm font-bold text-foreground">Farmer code</Text>
-                    </View>
-                    <Input
-                        ref={codeRef}
-                        placeholder="e.g. 3014 (leave empty if none)"
-                        value={code}
-                        onChangeText={setCode}
-                        autoCapitalize="characters"
-                        className="h-12 bg-muted/30 border-border/50"
-                        returnKeyType="next"
                         onSubmitEditing={() => mobileRef.current?.focus()}
                     />
                 </View>
+
 
                 <View className="gap-2">
                     <View className="flex-row items-center gap-1 ml-1">
@@ -157,11 +141,28 @@ export function EditFarmerModal({
                         onChangeText={setMobile}
                         className="h-12 bg-muted/30 border-border/50"
                         returnKeyType="next"
-                        onSubmitEditing={handleSubmit}
+                        onSubmitEditing={() => codeRef.current?.focus()}
                     />
                     <Text className="text-[10px] text-muted-foreground ml-1">
                         Format: 013XXXXXXXX to 019XXXXXXXX
                     </Text>
+                </View>
+
+                <View className="gap-2 mt-6">
+                    <View className="flex-row items-center gap-1 ml-1">
+                        <Icon as={Hash} size={14} className="text-muted-foreground" />
+                        <Text className="text-sm font-bold text-foreground">Farmer code</Text>
+                    </View>
+                    <Input
+                        ref={codeRef}
+                        placeholder="e.g. 3014 (leave empty if none)"
+                        value={code}
+                        onChangeText={setCode}
+                        autoCapitalize="characters"
+                        className="h-12 bg-muted/30 border-border/50"
+                        returnKeyType="done"
+                        onSubmitEditing={handleSubmit}
+                    />
                 </View>
 
 

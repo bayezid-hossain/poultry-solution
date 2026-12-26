@@ -50,6 +50,7 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
     const nameRef = useRef<TextInput>(null);
     const mobileRef = useRef<TextInput>(null);
     const locationRef = useRef<TextInput>(null);
+    const codeRef = useRef<TextInput>(null);
     const stockRef = useRef<TextInput>(null);
 
     const createMutation = trpc.officer.farmers.create.useMutation({
@@ -138,11 +139,31 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
                                     keyboardType="phone-pad"
                                     className={`bg-muted/30 h-12 px-4 rounded-xl ${errors.mobile ? 'border-destructive' : 'border-border/50'}`}
                                     returnKeyType="next"
-                                    onSubmitEditing={() => locationRef.current?.focus()}
+                                    onSubmitEditing={() => codeRef.current?.focus()}
                                 />
                             )}
                         />
                         {errors.mobile && <Text className="text-[10px] text-destructive mt-1 ml-1">{errors.mobile.message}</Text>}
+                    </View>
+
+                    <View>
+                        <Text className="text-sm font-bold text-foreground mb-1.5 ml-1">Farmer code (optional)</Text>
+                        <Controller
+                            control={control}
+                            name="code"
+                            render={({ field: { onChange, value } }) => (
+                                <Input
+                                    ref={codeRef}
+                                    placeholder="e.g. 3014"
+                                    value={value || ""}
+                                    onChangeText={onChange}
+                                    autoCapitalize="characters"
+                                    className="bg-muted/30 h-12 px-4 rounded-xl border border-border/50"
+                                    returnKeyType="next"
+                                    onSubmitEditing={() => locationRef.current?.focus()}
+                                />
+                            )}
+                        />
                     </View>
 
                     <View>
@@ -156,25 +177,6 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
                                     placeholder="e.g. Village, Union"
                                     value={value || ""}
                                     onChangeText={onChange}
-                                    className="bg-muted/30 h-12 px-4 rounded-xl border border-border/50"
-                                    returnKeyType="next"
-                                    onSubmitEditing={() => stockRef.current?.focus()}
-                                />
-                            )}
-                        />
-                    </View>
-
-                    <View>
-                        <Text className="text-sm font-bold text-foreground mb-1.5 ml-1">Farmer code (optional)</Text>
-                        <Controller
-                            control={control}
-                            name="code"
-                            render={({ field: { onChange, value } }) => (
-                                <Input
-                                    placeholder="e.g. 3014"
-                                    value={value || ""}
-                                    onChangeText={onChange}
-                                    autoCapitalize="characters"
                                     className="bg-muted/30 h-12 px-4 rounded-xl border border-border/50"
                                     returnKeyType="next"
                                     onSubmitEditing={() => stockRef.current?.focus()}
