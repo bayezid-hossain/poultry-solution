@@ -99,13 +99,13 @@ export function OpeningBalanceSheet({ open, farmerId, initial, onDone, onClose }
                         onPress={() => setAdvance(false)}
                         className={`flex-1 py-2.5 rounded-xl border items-center ${!advance ? "bg-destructive/10 border-destructive" : "border-border"}`}
                     >
-                        <Text className={`font-semibold ${!advance ? "text-destructive" : "text-muted-foreground"}`}>Farmer owes</Text>
+                        <Text className={`font-semibold ${!advance ? "text-destructive" : "text-muted-foreground"}`}>Farmer owes (+)</Text>
                     </Pressable>
                     <Pressable
                         onPress={() => setAdvance(true)}
                         className={`flex-1 py-2.5 rounded-xl border items-center ${advance ? "bg-primary/10 border-primary" : "border-border"}`}
                     >
-                        <Text className={`font-semibold ${advance ? "text-primary" : "text-muted-foreground"}`}>Farmer in advance</Text>
+                        <Text className={`font-semibold ${advance ? "text-primary" : "text-muted-foreground"}`}>Farmer in advance (−)</Text>
                     </Pressable>
                 </View>
 
