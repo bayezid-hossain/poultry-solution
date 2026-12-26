@@ -23,8 +23,7 @@ const f = (extra: object = {}) => ({ name: FONT, sz: 10, ...extra });
 const thin = { style: "thin", color: { rgb: "000000" } };
 const grid = { top: thin, bottom: thin, left: thin, right: thin };
 const center = { horizontal: "center", vertical: "center" };
-const right = { horizontal: "right", vertical: "center" };
-const left = { horizontal: "left", vertical: "center" };
+// User (2026-12-26): every cell in the statement is centered.
 
 const MONEY = "#,##0.00";
 // Whole kg -> "2030"; fractional -> up to 2 decimals. Never a trailing dot.
@@ -82,8 +81,8 @@ export function buildStatementSheet(i: StatementSheetInput) {
     // Title + header lines
     style(0, 0, { font: f({ sz: 16, bold: true }), alignment: center });
     for (let r = 1; r <= 3; r++) {
-        style(r, 0, { font: f({ bold: true }), alignment: right });
-        for (let c = 1; c <= 3; c++) style(r, c, { font: f({ bold: true }), alignment: left });
+        style(r, 0, { font: f({ bold: true }), alignment: center });
+        for (let c = 1; c <= 3; c++) style(r, c, { font: f({ bold: true }), alignment: center });
     }
 
     // Column heads
@@ -94,19 +93,19 @@ export function buildStatementSheet(i: StatementSheetInput) {
         for (let c = 0; c < 7; c++) {
             const v = ws[at(r, c)]?.v;
             const s: any = { font: f(), border: grid, alignment: center };
-            if (c === 0) s.alignment = right;
-            if (c === 4) { s.alignment = right; s.numFmt = kgFmt(v); }
-            if (c >= 5) { s.alignment = right; s.numFmt = MONEY; }
+            if (c === 0) s.alignment = center;
+            if (c === 4) { s.alignment = center; s.numFmt = kgFmt(v); }
+            if (c >= 5) { s.alignment = center; s.numFmt = MONEY; }
             style(r, c, s);
         }
     }
 
     // Record block
     for (let r = recStart; r <= recEnd; r++) {
-        style(r, 0, { font: f({ sz: 14, bold: true }), alignment: { horizontal: "left", vertical: "top" }, border: grid });
+        style(r, 0, { font: f({ sz: 14, bold: true }), alignment: center, border: grid });
         const k = r - recStart;
-        for (let c = 1; c <= 2; c++) style(r, c, { font: f({ sz: 12, bold: true }), alignment: left, border: grid });
-        for (let c = 3; c <= 6; c++) style(r, c, { font: f({ sz: 12, bold: true }), alignment: k === 1 ? center : left, border: grid });
+        for (let c = 1; c <= 2; c++) style(r, c, { font: f({ sz: 12, bold: true }), alignment: center, border: grid });
+        for (let c = 3; c <= 6; c++) style(r, c, { font: f({ sz: 12, bold: true }), alignment: center, border: grid });
     }
 
     ws["!merges"] = [
