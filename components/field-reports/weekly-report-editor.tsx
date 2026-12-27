@@ -61,6 +61,8 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
     const [texts, setTexts] = useState<Texts>(WEEKLY_DEFAULTS);
     const [savedId, setSavedId] = useState<string | null>(null);
     const [justSaved, setJustSaved] = useState(false);
+    // Unsaved edits since the last load/save. Excel is only made from a saved, unchanged report.
+    const [dirty, setDirty] = useState(false);
     const [loading, setLoading] = useState(false);
     const [showPicker, setShowPicker] = useState(false);
     const [exporting, setExporting] = useState(false);
@@ -73,6 +75,7 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
         setRows(toRows(r.days));
         setTexts(textsOf(r));
         setSavedId(r.id);
+        setDirty(false);
     };
 
     /** Officer: load counts + text defaults for a week; a saved report for that week wins. */
@@ -82,6 +85,7 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
         setRows(blankRows(ws));
         setSavedId(null);
         setJustSaved(false);
+        setDirty(false);
         setLoading(true);
         try {
             const p = (await utils.officer.weeklyReports.prefill.fetch({ orgId, weekStart: ws }, { staleTime: 0 })) as unknown as WeeklyPrefill;
@@ -118,6 +122,7 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
             const r = data as unknown as WeeklyReport;
             setSavedId(r.id);
             setJustSaved(true);
+            setDirty(false);
             utils.officer.weeklyReports.list.invalidate();
             utils.officer.weeklyReports.prefill.invalidate();
             toast.success("Weekly report saved");
@@ -145,7 +150,7 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
     const saveProblem = emptyField ? `${FIELD_NAMES[emptyField[0]]} can't be empty` : null;
     const canSave = !readOnly && !loading && !saveProblem && !save.isPending;
 
-    const edit = () => setJustSaved(false);
+    const edit = () => { setJustSaved(false); setDirty(true); };
     const setCount = (i: number, key: "newFarm" | "oldFarm", v: string) => {
         edit();
         const clean = v.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
@@ -167,7 +172,14 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
         });
     };
 
+    // User (2026-12-27): the Excel must come from a saved report.
+    const exportBlock = readOnly ? null : !savedId ? "Save the report first" : dirty ? "Save your changes first" : null;
+
     const onExport = async () => {
+        if (exportBlock) {
+            toast.error(exportBlock);
+            return;
+        }
         if (exporting) return;
         setExporting(true);
         try {
@@ -210,7 +222,7 @@ export function WeeklyReportEditor({ open, orgId, weekStart: initialWeek, report
                     <Pressable
                         onPress={onExport}
                         disabled={exporting || loading}
-                        className="h-9 px-3 flex-row items-center gap-1.5 rounded-xl border border-border active:opacity-70"
+                        className={`h-9 px-3 flex-row items-center gap-1.5 rounded-xl border border-border active:opacity-70 ${exportBlock ? "opacity-40" : ""}`}
                     >
                         {exporting ? <ActivityIndicator size="small" /> : <Download size={16} color="#16a34a" />}
                         <Text className="text-xs font-bold text-foreground">Excel</Text>
