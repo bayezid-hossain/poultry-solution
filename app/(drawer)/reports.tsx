@@ -124,6 +124,9 @@ function unwrapVisits(res: unknown): FarmerVisitExportItem[] {
     return r?.items ?? [];
 }
 
+type RangeKey = "doc" | "production" | "yearly" | "money" | "newFarm" | "farmerVisits";
+type MonthRange = { startMonth: number; startYear: number; endMonth: number; endYear: number };
+
 export default function ReportsScreen() {
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const { data: sessionData } = trpc.auth.getSession.useQuery();
@@ -131,10 +134,15 @@ export default function ReportsScreen() {
     const { selectedOfficerId, selectedOfficerName, branchName: selectedBranch, mobile: selectedMobile } = useGlobalFilter();
 
     // Range states
-    const [startMonth, setStartMonth] = useState(new Date().getMonth());
-    const [startYear, setStartYear] = useState(new Date().getFullYear());
-    const [endMonth, setEndMonth] = useState(new Date().getMonth());
-    const [endYear, setEndYear] = useState(new Date().getFullYear());
+    // Each card keeps its own range; the picker modals edit the card that opened them.
+    const [ranges, setRanges] = useState<Record<RangeKey, MonthRange>>(() => {
+        const now = new Date();
+        const r: MonthRange = { startMonth: now.getMonth(), startYear: now.getFullYear(), endMonth: now.getMonth(), endYear: now.getFullYear() };
+        return { doc: r, production: r, yearly: r, money: r, newFarm: r, farmerVisits: r };
+    });
+    const [pickerKey, setPickerKey] = useState<RangeKey>("doc");
+    const setRangeField = (field: keyof MonthRange, v: number) =>
+        setRanges((all) => ({ ...all, [pickerKey]: { ...all[pickerKey], [field]: v } }));
 
     const [startMonthPickerOpen, setStartMonthPickerOpen] = useState(false);
     const [startYearPickerOpen, setStartYearPickerOpen] = useState(false);
@@ -361,6 +369,7 @@ export default function ReportsScreen() {
     };
 
     const fetchDocPlacement = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+        const { startMonth, startYear, endMonth, endYear } = ranges.doc;
         if (isManagement) {
             const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
             if (officerId) {
@@ -406,6 +415,7 @@ export default function ReportsScreen() {
     };
 
     const fetchProduction = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+        const { startMonth, startYear, endMonth, endYear } = ranges.production;
         if (isManagement) {
             const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
             if (officerId) {
@@ -443,6 +453,7 @@ export default function ReportsScreen() {
     };
 
     const fetchYearlyPerformance = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+        const { startMonth, startYear, endMonth, endYear } = ranges.yearly;
         if (isManagement) {
             const orgId = membership?.orgId ?? "";
             const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
@@ -478,7 +489,8 @@ export default function ReportsScreen() {
     // ---- Money summary / New farm visits: use the month range above ----
     const pad2 = (n: number) => String(n).padStart(2, "0");
     const ymdLocal = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    const rangeDates = () => {
+    const rangeDates = (key: RangeKey) => {
+        const { startMonth, startYear, endMonth, endYear } = ranges[key];
         let from = new Date(startYear, startMonth, 1);
         let to = new Date(endYear, endMonth + 1, 0); // last day of the end month
         if (from > to) [from, to] = [new Date(endYear, endMonth, 1), new Date(startYear, startMonth + 1, 0)];
@@ -489,7 +501,7 @@ export default function ReportsScreen() {
     // Money info: Index sheet + one company-layout statement per farmer (Excel only).
     const fetchMoneyStatements = async (lockedSelection?: LockedOfficer) => {
         const orgId = membership?.orgId ?? "";
-        const { from, to } = rangeDates();
+        const { from, to } = rangeDates("money");
         let officerId: string | null = null;
         let data: MoneyStatements;
         if (isManagement) {
@@ -510,7 +522,7 @@ export default function ReportsScreen() {
     // Farmer (running farm) visits, grouped by farmer; one sheet/section per officer.
     const fetchFarmerVisits = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
         const orgId = membership?.orgId ?? "";
-        const { from, to, period } = rangeDates();
+        const { from, to, period } = rangeDates("farmerVisits");
         const range = { dateFrom: ymdLocal(from), dateTo: ymdLocal(to) };
         const title = "Farmer Visits";
         let visits: FarmerVisitExportItem[];
@@ -567,7 +579,7 @@ export default function ReportsScreen() {
 
     const fetchNewFarmVisits = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
         const orgId = membership?.orgId ?? "";
-        const { from, to, period } = rangeDates();
+        const { from, to, period } = rangeDates("newFarm");
         const range = { from: ymdLocal(from), to: ymdLocal(to) };
         const title = "New Farm Visits";
         const line = (n: number) => `${period} | Visits: ${n}`;
@@ -815,7 +827,9 @@ export default function ReportsScreen() {
         </Card>
     );
 
-    const renderRangePicker = (isAnnual = false) => (
+    const renderRangePicker = (key: RangeKey, isAnnual = false) => {
+        const { startMonth, startYear, endMonth, endYear } = ranges[key];
+        return (
         <View className="mb-4 p-4 bg-muted/30 rounded-2xl border border-border/50">
             <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-3">{isAnnual ? 'Select Year' : 'Time Range'}</Text>
 
@@ -824,11 +838,11 @@ export default function ReportsScreen() {
                     <Text className="text-[10px] font-bold text-muted-foreground uppercase mb-1">{isAnnual ? 'Annual Report' : 'From'}</Text>
                     <View className="flex-row gap-2">
                         {!isAnnual && (
-                            <Pressable onPress={() => setStartMonthPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                            <Pressable onPress={() => { setPickerKey(key); setStartMonthPickerOpen(true); }} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
                                 <Text className="text-xs font-bold text-foreground text-center" numberOfLines={1}>{MONTHS[startMonth]}</Text>
                             </Pressable>
                         )}
-                        <Pressable onPress={() => setStartYearPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                        <Pressable onPress={() => { setPickerKey(key); setStartYearPickerOpen(true); }} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
                             <Text className="text-xs font-bold text-foreground text-center">{startYear}</Text>
                         </Pressable>
                     </View>
@@ -837,10 +851,10 @@ export default function ReportsScreen() {
                     <View className="flex-1">
                         <Text className="text-[10px] font-bold text-muted-foreground uppercase mb-1">To</Text>
                         <View className="flex-row gap-2">
-                            <Pressable onPress={() => setEndMonthPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                            <Pressable onPress={() => { setPickerKey(key); setEndMonthPickerOpen(true); }} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
                                 <Text className="text-xs font-bold text-foreground text-center" numberOfLines={1}>{MONTHS[endMonth]}</Text>
                             </Pressable>
-                            <Pressable onPress={() => setEndYearPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                            <Pressable onPress={() => { setPickerKey(key); setEndYearPickerOpen(true); }} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
                                 <Text className="text-xs font-bold text-foreground text-center">{endYear}</Text>
                             </Pressable>
                         </View>
@@ -848,7 +862,8 @@ export default function ReportsScreen() {
                 )}
             </View>
         </View>
-    );
+        );
+    };
 
     const renderWeekPicker = () => {
         const missing = weeklyMissing && weeklyMissing.week === weeklyWeek && weeklyMissing.officerId === (isManagement ? selectedOfficerId : null)
@@ -1002,7 +1017,7 @@ export default function ReportsScreen() {
                     TrendingUp,
                     () => handleDocPlacement('excel'),
                     () => handleDocPlacement('pdf'),
-                    renderRangePicker()
+                    renderRangePicker("doc")
                 )}
 
                 {renderReportCard(
@@ -1011,7 +1026,7 @@ export default function ReportsScreen() {
                     BarChart3,
                     () => handleProduction('excel'),
                     () => handleProduction('pdf'),
-                    renderRangePicker()
+                    renderRangePicker("production")
                 )}
 
                 {renderReportCard(
@@ -1020,7 +1035,7 @@ export default function ReportsScreen() {
                     BarChart3,
                     () => handleYearlyPerformance('excel'),
                     () => handleYearlyPerformance('pdf'),
-                    renderRangePicker(true)
+                    renderRangePicker("yearly", true)
                 )}
 
                 <Text className="text-[10px] font-black text-primary uppercase tracking-[0.2em] mt-4 mb-4">🧾 Money & Field Reports</Text>
@@ -1031,7 +1046,7 @@ export default function ReportsScreen() {
                     Wallet,
                     handleMoneyStatements,
                     undefined,
-                    renderRangePicker()
+                    renderRangePicker("money")
                 )}
 
                 {renderReportCard(
@@ -1051,7 +1066,7 @@ export default function ReportsScreen() {
                     MapPin,
                     () => handleNewFarmVisits('excel'),
                     () => handleNewFarmVisits('pdf'),
-                    renderRangePicker()
+                    renderRangePicker("newFarm")
                 )}
 
                 {renderReportCard(
@@ -1060,7 +1075,7 @@ export default function ReportsScreen() {
                     Stethoscope,
                     () => handleFarmerVisits('excel'),
                     () => handleFarmerVisits('pdf'),
-                    renderRangePicker()
+                    renderRangePicker("farmerVisits")
                 )}
 
                 <View className="h-10" />
@@ -1096,10 +1111,10 @@ export default function ReportsScreen() {
 
 
 
-            {renderPickerModal(startMonthPickerOpen, () => setStartMonthPickerOpen(false), "Select Start Month", MONTHS, (v) => { setStartMonth(v); setStartMonthPickerOpen(false); }, startMonth)}
-            {renderPickerModal(startYearPickerOpen, () => setStartYearPickerOpen(false), "Select Start Year", YEARS, (v) => { setStartYear(v); setStartYearPickerOpen(false); }, startYear)}
-            {renderPickerModal(endMonthPickerOpen, () => setEndMonthPickerOpen(false), "Select End Month", MONTHS, (v) => { setEndMonth(v); setEndMonthPickerOpen(false); }, endMonth)}
-            {renderPickerModal(endYearPickerOpen, () => setEndYearPickerOpen(false), "Select End Year", YEARS, (v) => { setEndYear(v); setEndYearPickerOpen(false); }, endYear)}
+            {renderPickerModal(startMonthPickerOpen, () => setStartMonthPickerOpen(false), "Select Start Month", MONTHS, (v) => { setRangeField("startMonth", v); setStartMonthPickerOpen(false); }, ranges[pickerKey].startMonth)}
+            {renderPickerModal(startYearPickerOpen, () => setStartYearPickerOpen(false), "Select Start Year", YEARS, (v) => { setRangeField("startYear", v); setStartYearPickerOpen(false); }, ranges[pickerKey].startYear)}
+            {renderPickerModal(endMonthPickerOpen, () => setEndMonthPickerOpen(false), "Select End Month", MONTHS, (v) => { setRangeField("endMonth", v); setEndMonthPickerOpen(false); }, ranges[pickerKey].endMonth)}
+            {renderPickerModal(endYearPickerOpen, () => setEndYearPickerOpen(false), "Select End Year", YEARS, (v) => { setRangeField("endYear", v); setEndYearPickerOpen(false); }, ranges[pickerKey].endYear)}
         </View>
     );
 }
