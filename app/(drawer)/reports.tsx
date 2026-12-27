@@ -35,14 +35,15 @@ import { ymdOf, type WeeklyReport } from "@/components/field-reports/weekly-type
 import type { NewFarmVisit } from "@/components/field-reports/types";
 import { durationTitle, weekDays, weeklyFileName, weekStartFor } from "@/lib/field-reports/weekly";
 import { ddmmyyyy } from "@/lib/money/format";
-import { exportMoneyOverviewExcel, exportMoneyOverviewPDF, exportMoneySummaryExcel, exportMoneySummaryPDF } from "@/lib/reports/money-summary";
+import { buildFarmerVisitsWorkbook, exportFarmerVisitsPDF, groupByFarmer, type OfficerVisits } from "@/lib/reports/farmer-visits";
+import { buildMoneyStatementsWorkbook } from "@/lib/reports/money-statements";
 import { exportNewFarmVisitsExcel, exportNewFarmVisitsPDF } from "@/lib/reports/new-farm-visits";
-import type { MoneySummary, MoneySummaryByOfficer, OrgOfficer } from "@/lib/reports/types";
+import type { FarmerVisitExportItem, MoneyStatements, OrgOfficer } from "@/lib/reports/types";
 import { buildAllWeeklyWorkbook, buildSingleWeeklyWorkbook, saveWeeklyWorkbook, uniqueSheetName, weeklySafeName, type SubmittedRow } from "@/lib/reports/weekly-bundle";
 import { trpc } from "@/lib/trpc";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { router } from "expo-router";
-import { AlertTriangle, BarChart3, Bird, CalendarRange, ClipboardList, FileText, MapPin, ShoppingBag, Table, TrendingUp, Wallet } from "lucide-react-native";
+import { AlertTriangle, BarChart3, Bird, CalendarRange, ClipboardList, FileText, MapPin, Stethoscope, ShoppingBag, Table, TrendingUp, Wallet } from "lucide-react-native";
 import React, { useRef, useState } from "react";
 import { Animated, Easing, Modal, Pressable, ScrollView, View } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
@@ -477,45 +478,81 @@ export default function ReportsScreen() {
     };
     const withLine = (subtitle: string | undefined, line: string) => (subtitle ? `${subtitle}\n${line}` : line);
 
-    const fetchMoneySummary = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+    // Money info: Index sheet + one company-layout statement per farmer (Excel only).
+    const fetchMoneyStatements = async (lockedSelection?: LockedOfficer) => {
+        const orgId = membership?.orgId ?? "";
+        const { from, to } = rangeDates();
+        let officerId: string | null = null;
+        let data: MoneyStatements;
+        if (isManagement) {
+            officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
+            data = await utils.management.money.statements.fetch(officerId ? { orgId, from, to, officerId } : { orgId, from, to }) as unknown as MoneyStatements;
+        } else {
+            data = await utils.officer.money.statements.fetch({ orgId, from, to }) as unknown as MoneyStatements;
+        }
+        const farmers = data?.farmers ?? [];
+        const withOfficer = isManagement && !officerId;
+        const who = isManagement
+            ? (officerId ? (lockedSelection?.name || selectedOfficerName || farmers[0]?.officerName || "Officer") : "All officers")
+            : (sessionData?.user?.name || farmers[0]?.officerName || "My");
+        const title = weeklySafeName(`Money info ${who} ${ddmmyyyy(from).replace(/\//g, "-")} to ${ddmmyyyy(to).replace(/\//g, "-")}`);
+        return saveWeeklyWorkbook(buildMoneyStatementsWorkbook(farmers, from, to, withOfficer), title);
+    };
+
+    // Farmer (running farm) visits, grouped by farmer; one sheet/section per officer.
+    const fetchFarmerVisits = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
         const orgId = membership?.orgId ?? "";
         const { from, to, period } = rangeDates();
-        const title = "Money Summary";
-        const single = (data: MoneySummary, subtitle?: string) =>
-            type === 'pdf' ? exportMoneySummaryPDF(data, title, false, subtitle) : exportMoneySummaryExcel(data, title, false, subtitle);
+        const range = { dateFrom: ymdLocal(from), dateTo: ymdLocal(to) };
+        const title = "Farmer Visits";
+        let visits: FarmerVisitExportItem[];
+        let officers: OrgOfficer[] = [];
+        let officerId: string | null = null;
         if (isManagement) {
-            const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
+            officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
             if (officerId) {
-                const data = await utils.management.money.summaryReport.fetch({ orgId, from, to, officerId }) as unknown as MoneySummary;
-                return single(data, withLine(getReportSubtitle(undefined, lockedSelection), period));
+                visits = await utils.management.farmerVisits.exportList.fetch({ orgId, officerId, ...range }) as unknown as FarmerVisitExportItem[];
+            } else {
+                [visits, officers] = await Promise.all([
+                    utils.management.farmerVisits.exportList.fetch({ orgId, ...range }) as unknown as Promise<FarmerVisitExportItem[]>,
+                    utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
+                ]);
             }
-            const [data, officers] = await Promise.all([
-                utils.management.money.summaryReport.fetch({ orgId, from, to }) as unknown as Promise<MoneySummaryByOfficer>,
-                utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
-            ]);
-            const blocks = (data?.officers ?? []).filter((o) => o.rows.length > 0);
-            if (blocks.length === 0) return single({ rows: [], totals: { sales: 0, security: 0, balance: 0, toCollect: 0, advance: 0, farmersOwing: 0 } }, withLine("All officers", period));
-            const byId = new Map(officers.map((o) => [o.id, o]));
-            const used = new Set<string>();
-            const sheets: { sheetName: string, options: any }[] = [{
-                sheetName: uniqueSheetName("Overview", used),
-                options: type === 'pdf'
-                    ? await exportMoneyOverviewPDF(blocks, "Money Summary Overview", true, withLine("All officers", period))
-                    : await exportMoneyOverviewExcel(blocks, "Money Summary Overview", true, withLine("All officers", period)),
-            }];
-            for (const b of blocks) {
-                const subtitle = withLine(getReportSubtitle(byId.get(b.officerId) ?? { name: b.officerName }), period);
-                sheets.push({
-                    sheetName: uniqueSheetName(b.officerName, used),
-                    options: type === 'pdf'
-                        ? await exportMoneySummaryPDF(b, title, true, subtitle)
-                        : await exportMoneySummaryExcel(b, title, true, subtitle),
-                });
-            }
-            return type === 'pdf' ? generateMultiSheetPDF(sheets, "Money Summary Report") : generateMultiSheetExcel(sheets, "Money Summary Report");
+        } else {
+            visits = await utils.officer.farmerVisits.exportList.fetch({ orgId, ...range }) as unknown as FarmerVisitExportItem[];
         }
-        const data = await utils.officer.money.summaryReport.fetch({ orgId, from, to }) as unknown as MoneySummary;
-        return single(data, withLine(getReportSubtitle(), period));
+        visits = visits ?? [];
+        const singleName = isManagement
+            ? (lockedSelection?.name || selectedOfficerName || visits[0]?.officerName || "Officer")
+            : (sessionData?.user?.name || visits[0]?.officerName || "Officer");
+        const byOfficer = new Map<string, FarmerVisitExportItem[]>();
+        for (const v of visits) {
+            const id = isManagement && !officerId ? v.officerId : "_";
+            byOfficer.set(id, [...(byOfficer.get(id) ?? []), v]);
+        }
+        let blocks: OfficerVisits[];
+        if (isManagement && !officerId) {
+            // Officers in org order first, then anyone else who has visits.
+            const order = officers.map((o) => ({ id: o.id, officer: o as OrgOfficer }));
+            for (const [id, list] of byOfficer) {
+                if (!order.some((o) => o.id === id)) order.push({ id, officer: { id, name: list[0]?.officerName || "Unknown officer" } });
+            }
+            blocks = order
+                .filter(({ id }) => byOfficer.get(id)?.length)
+                .map(({ id, officer }) => ({ officerId: id, officerName: officer.name, farmers: groupByFarmer(byOfficer.get(id)!) }));
+        } else {
+            blocks = [{ officerId: officerId ?? "", officerName: singleName, farmers: groupByFarmer(byOfficer.get("_") ?? []) }];
+        }
+        const byId = new Map(officers.map((o) => [o.id, o]));
+        if (type === 'excel') {
+            const who = isManagement && !officerId ? "All officers" : singleName;
+            return saveWeeklyWorkbook(buildFarmerVisitsWorkbook(blocks, period), weeklySafeName(`Farmer visits ${who} ${ymdLocal(from)} to ${ymdLocal(to)}`));
+        }
+        const visitsLine = (o: OfficerVisits) => `${period} | Visits: ${o.farmers.reduce((a, g) => a + g.visits.length, 0)}`;
+        return exportFarmerVisitsPDF(blocks, title, (o) =>
+            isManagement && !officerId
+                ? withLine(getReportSubtitle(byId.get(o.officerId) ?? { name: o.officerName }), visitsLine(o))
+                : withLine(getReportSubtitle(undefined, lockedSelection), visitsLine(o)));
     };
 
     const fetchNewFarmVisits = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
@@ -627,7 +664,8 @@ export default function ReportsScreen() {
     const handleDocPlacement = (type: 'pdf' | 'excel') => handleExport(`DOC Placement Report`, type, () => fetchDocPlacement(type));
     const handleProduction = (type: 'pdf' | 'excel') => handleExport(`Monthly Production Report`, type, () => fetchProduction(type));
     const handleYearlyPerformance = (type: 'pdf' | 'excel') => handleExport(`Yearly Performance Report`, type, () => fetchYearlyPerformance(type));
-    const handleMoneySummary = (type: 'pdf' | 'excel') => handleExport(`Money Summary Report`, type, () => fetchMoneySummary(type));
+    const handleMoneyStatements = () => handleExport(`Money Info (All Farmers)`, 'excel', () => fetchMoneyStatements());
+    const handleFarmerVisits = (type: 'pdf' | 'excel') => handleExport(`Farmer Visits Report`, type, () => fetchFarmerVisits(type));
     const handleNewFarmVisits = (type: 'pdf' | 'excel') => handleExport(`New Farm Visits Report`, type, () => fetchNewFarmVisits(type));
 
     const handleDownloadAll = async () => {
@@ -978,11 +1016,11 @@ export default function ReportsScreen() {
                 <Text className="text-[10px] font-black text-primary uppercase tracking-[0.2em] mt-4 mb-4">🧾 Money & Field Reports</Text>
 
                 {renderReportCard(
-                    "Money Summary",
-                    "Per farmer: opening, broiler sales, security money and balance for the selected months.",
+                    "Money info (all farmers)",
+                    "An Index of every farmer's closing balance, then each farmer's full statement (company layout) for the selected months.",
                     Wallet,
-                    () => handleMoneySummary('excel'),
-                    () => handleMoneySummary('pdf'),
+                    handleMoneyStatements,
+                    undefined,
                     renderRangePicker()
                 )}
 
@@ -1003,6 +1041,15 @@ export default function ReportsScreen() {
                     MapPin,
                     () => handleNewFarmVisits('excel'),
                     () => handleNewFarmVisits('pdf'),
+                    renderRangePicker()
+                )}
+
+                {renderReportCard(
+                    "Farmer Visits",
+                    "Running-farm visits in the selected months, grouped by farmer: age, mortality, weight, FCR, feed and health.",
+                    Stethoscope,
+                    () => handleFarmerVisits('excel'),
+                    () => handleFarmerVisits('pdf'),
                     renderRangePicker()
                 )}
 
