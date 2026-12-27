@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { saleOrderMessage } from "@/lib/sale-order-message";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { BirdyLoader } from "@/components/ui/loading-state";
@@ -129,48 +130,15 @@ export function CreateSaleOrderModal({ open, onOpenChange, orgId, onSuccess, ini
 
     const isSubmitting = createMutation.isPending || updateMutation.isPending;
 
-    const generateCopyText = () => {
-        const dateStr = format(orderDate, "dd MMM yyyy");
-        let text = `Date:  ${dateStr}\n`;
-        text += `Broiler Sale Plan for ${branchName || "___"} Branch\n\n`;
-
-        let farmCounter = 1;
-        let grandTotalWeight = 0;
-        let grandTotalDoc = 0;
-
-        items.forEach(item => {
-            item.batches.forEach(batch => {
-                const weight = Number(batch.totalWeight) || 0;
-                const doc = Number(batch.totalDoc) || 0;
-                if (doc <= 0 && weight <= 0) return;
-
-                text += `${farmCounter}. ${item.farmerName} \n`;
-                if (item.location) text += `Location: ${item.location} \n`;
-                text += `Total: ${weight} kg.\n`;
-                text += `Total: ${doc} PCs \n`;
-                if (batch.avgWeight) text += `Avg: ${batch.avgWeight} (+-) kg \n`;
-                if (Number(batch.age) > 0) text += `Age: ${batch.age} days\n`;
-                if (item.mobile) {
-                    let formattedMobile = item.mobile;
-                    if (formattedMobile.startsWith("0")) {
-                        formattedMobile = "+880 " + formattedMobile.substring(1);
-                    }
-                    text += `Mobile:  ${formattedMobile}\n`;
-                }
-                text += `\n`;
-
-                grandTotalWeight += weight;
-                grandTotalDoc += doc;
-                farmCounter++;
-            });
-        });
-
-        text += `\nTotal Weight: ${grandTotalWeight} kg  \n`;
-        text += `Total Birds : ${grandTotalDoc} PCs \n`;
-        text += `\nThanks`;
-
-        return text;
-    };
+    // Same text as the saved order's Copy (lib/sale-order-message.ts): one entry per batch.
+    const generateCopyText = () => saleOrderMessage({
+        dateStr: format(orderDate, "dd MMM yyyy"),
+        branchName,
+        items: items.flatMap((item) => item.batches.map((batch) => ({
+            farmer: { name: item.farmerName, location: item.location, mobile: item.mobile },
+            totalWeight: batch.totalWeight, totalDoc: batch.totalDoc, avgWeight: batch.avgWeight, age: batch.age,
+        }))),
+    });
 
     const handleToggleFarmer = (farmer: any) => {
         if (items.some(i => i.farmerId === farmer.id)) {

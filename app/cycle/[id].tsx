@@ -2,6 +2,7 @@ import { AddMortalityModal } from "@/components/cycles/add-mortality-modal";
 import { AnalysisContent } from "@/components/cycles/analysis-content";
 import { BackdateCycleModal } from "@/components/cycles/backdate-cycle-modal";
 import { CorrectAgeModal } from "@/components/cycles/correct-age-modal";
+import { EditBirdTypeModal } from "@/components/cycles/edit-bird-type-modal";
 import { CorrectDocModal } from "@/components/cycles/correct-doc-modal";
 import { CorrectMortalityModal } from "@/components/cycles/correct-mortality-modal";
 import { CycleAction, CycleCard } from "@/components/cycles/cycle-card";
@@ -34,6 +35,7 @@ export default function CycleDetailsScreen() {
     const [isEndCycleOpen, setIsEndCycleOpen] = useState(false);
     const [isDocModalOpen, setIsDocModalOpen] = useState(false);
     const [isAgeModalOpen, setIsAgeModalOpen] = useState(false);
+    const [isBirdTypeModalOpen, setIsBirdTypeModalOpen] = useState(false);
     const [isMortalityCorrectionOpen, setIsMortalityCorrectionOpen] = useState(false);
     const [isSellModalOpen, setIsSellModalOpen] = useState(false);
     const [isReopenModalOpen, setIsReopenModalOpen] = useState(false);
@@ -415,6 +417,7 @@ export default function CycleDetailsScreen() {
                                                                     name: item.cycleName || item.name,
                                                                     doc: item.doc,
                                                                     age: item.age,
+                                                                    birdType: item.birdType,
                                                                     mortality: item.mortality,
                                                                     intake: Number(item.finalIntake || item.intake || 0),
                                                                     birdsSold: item.birdsSold,
@@ -435,6 +438,8 @@ export default function CycleDetailsScreen() {
                                                                 } else if (action === 'edit_age') {
                                                                     if (!membership?.isPro) { setProModal({ open: true, feature: "Edit Age" }); return; }
                                                                     setIsAgeModalOpen(true);
+                                                                } else if (action === 'edit_bird_type') {
+                                                                    setIsBirdTypeModalOpen(true);
                                                                 } else if (action === 'correct_mortality') {
                                                                     if (!membership?.isPro) { setProModal({ open: true, feature: "Correct Total Mortality" }); return; }
                                                                     setIsMortalityCorrectionOpen(true);
@@ -570,6 +575,12 @@ export default function CycleDetailsScreen() {
                                     </View>
                                     <Text className={`font-medium text-base flex-1 ${birdsOutValue > 0 ? 'text-muted-foreground' : 'text-foreground'}`}>Edit Age</Text>
                                 </Pressable>
+                                <Pressable className="flex-row items-center py-4 border-b border-border/30 active:bg-muted/50" onPress={() => { setIsMenuOpen(false); setIsBirdTypeModalOpen(true); }}>
+                                    <View className="w-8 items-center justify-center mr-3">
+                                        <Icon as={Bird} size={20} className="text-foreground" />
+                                    </View>
+                                    <Text className="font-medium text-foreground text-base flex-1">Edit Bird Type</Text>
+                                </Pressable>
                                 <Pressable
                                     className={`flex-row items-center py-4 border-b border-border/30 active:bg-muted/50 ${birdsOutValue > 0 ? 'opacity-50' : ''}`}
                                     onPress={() => {
@@ -687,6 +698,17 @@ export default function CycleDetailsScreen() {
                         }}
                         cycleId={selectedActionCycle?.id || cycle.id}
                         currentAge={selectedActionCycle?.age || cycle.age}
+                        onSuccess={refetch}
+                    />
+
+                    <EditBirdTypeModal
+                        open={isBirdTypeModalOpen}
+                        onOpenChange={(open) => {
+                            setIsBirdTypeModalOpen(open);
+                            if (!open) setSelectedActionCycle(null);
+                        }}
+                        cycleId={selectedActionCycle?.id || cycle.id}
+                        currentBirdType={selectedActionCycle ? selectedActionCycle.birdType : cycle.birdType}
                         onSuccess={refetch}
                     />
 

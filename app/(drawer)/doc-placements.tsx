@@ -76,7 +76,7 @@ export default function DocPlacementsScreen() {
 
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="p-4 pb-20" className="flex-1">
                 <View className="flex-row items-center justify-between mb-6">
-                    <View>
+                    <View className="flex-1 min-w-0">
                         <Text className="text-3xl font-black text-foreground mb-1">DOC Placement Report</Text>
                         <Text className="text-sm text-muted-foreground opacity-70">
                             Month-wise breakdown of Day Old Chick placements.
@@ -200,31 +200,33 @@ export default function DocPlacementsScreen() {
                                                 onPress={() => toggleExpand(farmerKey)}
                                                 className="flex-row items-center justify-between p-4 bg-card border border-border/50 rounded-[1.5rem] active:opacity-70"
                                             >
-                                                <View className="flex-row items-center gap-4">
-                                                    <View className="w-8 h-8 rounded-full bg-muted items-center justify-center">
+                                                {/* flex-1 + min-w-0: without them this side keeps its full text width
+                                                    (RN children don't shrink by default) and pushes the DOC badge off screen. */}
+                                                <View className="flex-1 min-w-0 flex-row items-center gap-4 mr-3">
+                                                    <View className="w-8 h-8 rounded-full bg-muted items-center justify-center shrink-0">
                                                         <Icon
                                                             as={isExpanded ? ChevronDown : ChevronRight}
                                                             size={16}
                                                             className="text-muted-foreground"
                                                         />
                                                     </View>
-                                                    <View>
+                                                    <View className="flex-1 min-w-0">
                                                         <Pressable
                                                             className="active:opacity-70"
 
                                                         >
                                                             <Text onPress={() => {
                                                                 router.push(`/farmer/${f.farmerId}`)
-                                                            }} className="font-black text-sm uppercase tracking-tight text-foreground active:text-primary" numberOfLines={1}>{f.farmerName}</Text>
+                                                            }} className="font-black text-sm uppercase tracking-tight text-foreground active:text-primary" numberOfLines={1} ellipsizeMode="tail">{f.farmerName}</Text>
                                                         </Pressable>
-                                                        <View className="flex-row items-center gap-1.5 mt-0.5">
+                                                        <View className="flex-row flex-wrap items-center gap-x-1.5 mt-0.5">
                                                             <Text className="text-[10px] font-bold text-muted-foreground opacity-60 uppercase">
                                                                 {f.cycles?.length ?? 0} {f.cycles?.length === 1 ? 'Batch' : 'Batches'}
                                                             </Text>
                                                             {f.cycles?.length > 1 && (
                                                                 <>
                                                                     <View className="w-1 h-1 rounded-full bg-muted-foreground/30" />
-                                                                    <Text className="text-[10px] font-medium text-muted-foreground opacity-50">
+                                                                    <Text className="shrink text-[10px] font-medium text-muted-foreground opacity-50">
                                                                         {f.cycles.map((c: any, i: number) => `B${i + 1}: ${c.doc}`).join(', ')}
                                                                     </Text>
                                                                 </>
@@ -232,7 +234,7 @@ export default function DocPlacementsScreen() {
                                                         </View>
                                                     </View>
                                                 </View>
-                                                <Badge variant="outline" className="h-8 px-3 rounded-full bg-primary/10 border-primary/20">
+                                                <Badge variant="outline" className="shrink-0 h-8 px-3 rounded-full bg-primary/10 border-primary/20">
                                                     <Text className="text-[11px] font-black text-primary">{f.totalDoc.toLocaleString()} DOC</Text>
                                                 </Badge>
                                             </Pressable>
@@ -243,7 +245,7 @@ export default function DocPlacementsScreen() {
                                                         const isArchived = c.status === 'archived' || c.status === 'completed';
                                                         return (
                                                             <View key={ci} className="flex-row items-center justify-between px-4 py-3 border-b border-border/20">
-                                                                <View>
+                                                                <View className="flex-1 min-w-0 mr-3">
                                                                     <Text className="text-xs font-bold text-foreground">
                                                                         {formatDate(c.date)}
                                                                     </Text>
