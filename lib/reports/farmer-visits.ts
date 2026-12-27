@@ -59,8 +59,10 @@ const totalsOf = (farmers: FarmerGroup[]) => ({ farmers: farmers.length, visits:
 const thin = { style: "thin", color: { rgb: "000000" } };
 const grid = { top: thin, bottom: thin, left: thin, right: thin };
 const font = (extra: object = {}) => ({ name: "Arial", sz: 10, color: { rgb: "000000" }, ...extra });
-const center = { horizontal: "center", vertical: "center", wrapText: true };
-const leftAl = { horizontal: "left", vertical: "center", wrapText: true };
+// No wrapText: phone viewers keep the default row height, so a wrapped second line gets hidden.
+// Columns are sized to their longest value instead (autoWidths).
+const center = { horizontal: "center", vertical: "center" };
+const leftAl = { horizontal: "left", vertical: "center" };
 const LEFT_COLS = new Set([1, 9, 10, 11]);
 
 /** One officer's sheet: title, officer + period lines, header, then per farmer a bold group row and its visits; totals at the end. */
@@ -99,7 +101,14 @@ export function buildFarmerVisitsSheet(o: OfficerVisits, period: string) {
     }
     const full = (r: number) => ({ s: { r, c: 0 }, e: { r, c: N - 1 } });
     ws["!merges"] = [full(0), full(1), full(2), ...groupRows.map(full), full(totalsStart), full(totalsStart + 1)];
-    ws["!cols"] = [12, 14, 6, 8, 12, 14, 13, 10, 10, 10, 18, 22].map((wch) => ({ wch }));
+    // Fit each column to its longest header/visit value (merged title, group and totals rows don't count).
+    const skip = new Set([0, 1, 2, ...groupRows, totalsStart, totalsStart + 1]);
+    const widths = new Array(N).fill(6);
+    aoa.forEach((r, i) => {
+        if (skip.has(i)) return;
+        r.forEach((v, c) => { widths[c] = Math.max(widths[c], String(v ?? "").length + 2); });
+    });
+    ws["!cols"] = widths.map((w) => ({ wch: Math.min(w, 60) }));
     ws["!rows"] = [{ hpt: 22 }, {}, {}, { hpt: 30 }];
     return ws;
 }
