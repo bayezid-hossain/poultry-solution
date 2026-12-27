@@ -79,7 +79,8 @@ export function OfficerSelector({ orgId, onOfficerChange, disableGlobal = false,
 
             {/* Selection Modal */}
             <BottomSheetModal open={isOpen} onOpenChange={setIsOpen}>
-                <View className="px-6 py-4 pb-10">
+                {/* shrink: lets the sheet's max height bound this wrapper so the list below can scroll */}
+                <View className="px-6 py-4 pb-10 shrink">
                     <View className="flex-row items-center justify-between mb-2">
                         <View>
                             <Text className="text-2xl font-black text-foreground tracking-tight">Select Officer</Text>
