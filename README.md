@@ -1,3 +1,5 @@
+> 🎬 **[Watch the promo video (66s)](https://github.com/bayezid-hossain/poultry-solution/blob/main/docs/promo/poultry-solution-promo.mp4)** · [direct mp4](https://raw.githubusercontent.com/bayezid-hossain/poultry-solution/main/docs/promo/poultry-solution-promo.mp4)
+
 # Poultry Solution — Mobile App Implementation Plan
 
 **Goal**: Build a React Native mobile app ("Poultry Solution") that shares the same Neon Postgres database as the existing Next.js web app, replicating all core features for mobile-first use.
