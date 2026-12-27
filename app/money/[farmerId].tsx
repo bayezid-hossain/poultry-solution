@@ -5,6 +5,7 @@ import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { OpeningBalanceSheet } from "@/components/money/opening-balance-sheet";
 import { StatementRangeSheet } from "@/components/money/statement-range-sheet";
 import type { FarmerRow } from "@/components/money/types";
+import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Icon } from "@/components/ui/icon";
 import { BirdyLoader } from "@/components/ui/loading-state";
@@ -60,10 +61,10 @@ function StatementRow({ row, onPress }: { row: FarmerRow; onPress: () => void })
 
 export default function MoneyFarmerScreen() {
     const { farmerId, new: newParam } = useLocalSearchParams<{ farmerId: string; new?: string }>();
-    const { orgId, canEdit, api } = useMoneyApi();
+    const { orgId, canEdit, api, isPro } = useMoneyApi();
     const money = api as typeof trpc.officer.money;
 
-    const query = money.farmer.useQuery({ orgId, farmerId }, { enabled: !!orgId && !!farmerId });
+    const query = money.farmer.useQuery({ orgId, farmerId }, { enabled: !!orgId && !!farmerId && isPro });
     const { data, isLoading, refetch } = query;
 
     const [refreshing, setRefreshing] = useState(false);
@@ -101,6 +102,15 @@ export default function MoneyFarmerScreen() {
             <Icon as={ArrowLeft} size={24} className="text-foreground" />
         </Pressable>
     );
+
+    if (orgId && !isPro) {
+        return (
+            <View className="flex-1 bg-background">
+                <ScreenHeader title="Money" leftElement={back} />
+                <ProBlocker feature="Money info" description="Track every farmer's payments, balances and statements." />
+            </View>
+        );
+    }
 
     if (isLoading || !orgId) {
         return (

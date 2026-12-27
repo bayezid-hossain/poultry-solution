@@ -9,6 +9,7 @@ export function useMoneyApi() {
     return {
         orgId: membership?.orgId ?? "",
         isManagement,
+        isPro: !!membership?.isPro,
         canEdit: !isManagement || membership?.accessLevel === "EDIT",
         api: isManagement ? trpc.management.money : trpc.officer.money,
         utils: isManagement ? allUtils.management.money : allUtils.officer.money,

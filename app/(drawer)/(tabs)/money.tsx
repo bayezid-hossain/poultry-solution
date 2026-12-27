@@ -3,6 +3,7 @@ import { DateField } from "@/components/farmer-visits/date-field";
 import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { MoneyFarmerCard, type MoneyListItem } from "@/components/money/money-farmer-card";
 import { MoneyTiles, type MoneyFilter } from "@/components/money/money-tiles";
+import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -39,7 +40,7 @@ function Chip({ label, on, onPress, icon }: { label: string; on: boolean; onPres
 }
 
 export default function MoneyScreen() {
-    const { orgId, isManagement, canEdit, api } = useMoneyApi();
+    const { orgId, isManagement, canEdit, api, isPro } = useMoneyApi();
     const { selectedOfficerId } = useGlobalFilter();
     const params = useLocalSearchParams<{ filter?: string }>();
 
@@ -76,7 +77,7 @@ export default function MoneyScreen() {
             from: from ? parseISO(from) : undefined,
             to: to ? parseISO(to) : undefined,
         },
-        { enabled: !!orgId, placeholderData: keepPreviousData }
+        { enabled: !!orgId && isPro, placeholderData: keepPreviousData }
     );
 
     const items: MoneyListItem[] = query.data?.items ?? [];
@@ -84,6 +85,15 @@ export default function MoneyScreen() {
     const rangeLabel = hasRange
         ? `${from ? format(parseISO(from), "d MMM") : "…"} – ${to ? format(parseISO(to), "d MMM") : "…"}`
         : "Date range";
+
+    if (!isPro) {
+        return (
+            <View className="flex-1 bg-background">
+                <ScreenHeader title="Money" />
+                <ProBlocker feature="Money info" description="Track every farmer's payments, balances and statements." />
+            </View>
+        );
+    }
 
     return (
         <View className="flex-1 bg-background">
