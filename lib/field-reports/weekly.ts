@@ -59,7 +59,9 @@ export function weeklyFileName(officerName: string, weekStart: string) {
 
 const thin = { style: "thin", color: { rgb: "000000" } };
 const grid = { top: thin, bottom: thin, left: thin, right: thin };
-const font = (sz = 11) => ({ name: "Arial", sz });
+// Measured from docs/superpowers/assets/weekly-report-sample.jpg: one style everywhere —
+// Arial 11, regular (nothing bold, title included), black, centered, thin borders.
+const font = () => ({ name: "Arial", sz: 11, bold: false, color: { rgb: "000000" } });
 const cell = { font: font(), border: grid, alignment: { horizontal: "center", vertical: "center" } };
 const wrapCell = { ...cell, alignment: { horizontal: "center", vertical: "center", wrapText: true } };
 
@@ -87,8 +89,7 @@ export function buildWeeklySheet(i: WeeklySheetInput) {
 
     for (let r = 0; r <= TOTAL; r++) {
         for (let c = 0; c < 7; c++) {
-            if (r === 0) style(r, c, { ...cell, font: font(12) });
-            else if (r >= FIRST && r <= LAST && c >= 3) style(r, c, wrapCell);
+            if (r >= FIRST && r <= LAST && c >= 3) style(r, c, wrapCell);
             else style(r, c, cell);
         }
     }
@@ -99,7 +100,8 @@ export function buildWeeklySheet(i: WeeklySheetInput) {
         ...[3, 4, 5, 6].map((c) => ({ s: { r: FIRST, c }, e: { r: LAST, c } })),
         { s: { r: TOTAL, c: 4 }, e: { r: TOTAL, c: 6 } },
     ];
-    ws["!cols"] = [12, 11, 11, 28, 24, 11, 22].map((wch) => ({ wch }));
-    ws["!rows"] = [{ hpt: 20 }, { hpt: 18 }, ...days.map(() => ({ hpt: 18 })), { hpt: 20 }];
+    // Pixel sizes measured from the sample (screenshot zoom ≈1.67 removed).
+    ws["!cols"] = [100, 119, 104, 198, 168, 81, 168].map((wpx) => ({ wpx }));
+    ws["!rows"] = [{ hpx: 23 }, { hpx: 22 }, ...days.map(() => ({ hpx: 21 })), { hpx: 26 }];
     return ws;
 }
