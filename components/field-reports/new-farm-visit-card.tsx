@@ -42,8 +42,11 @@ export function NewFarmVisitCard({ item, canEdit, showOfficer, onEdit, onDelete,
                     </View>
                     <Text className="text-base font-black text-foreground" numberOfLines={1}>{item.farmerName}</Text>
                     <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-                        {item.location}{showOfficer && item.officerName ? ` · by ${item.officerName}` : ""}
+                        {item.location}
                     </Text>
+                    {showOfficer && item.officerName ? (
+                        <Text className="text-xs font-bold text-blue-500 mt-0.5" numberOfLines={1}>Officer: {item.officerName}</Text>
+                    ) : null}
                 </View>
                 <View className="bg-primary/10 px-2.5 py-1 rounded-full">
                     <Text className="text-xs font-bold text-primary">{`${d}/${m}/${y}`}</Text>

@@ -212,6 +212,7 @@ export default function FarmerVisitsScreen() {
                                 item={row.item}
                                 onPress={() => router.push(`/cycle/${row.item.cycleId}/farmer-visit?date=${row.item.visitDate}` as any)}
                                 onDelete={() => remove.mutate({ orgId, id: row.item.id })}
+                                showOfficer={isManagement}
                             />
                         )
                     }
