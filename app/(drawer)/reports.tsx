@@ -31,8 +31,18 @@ import {
     openFile,
     shareFile
 } from "@/lib/export";
+import { ymdOf, type WeeklyReport } from "@/components/field-reports/weekly-types";
+import type { NewFarmVisit } from "@/components/field-reports/types";
+import { durationTitle, weekDays, weeklyFileName, weekStartFor } from "@/lib/field-reports/weekly";
+import { ddmmyyyy } from "@/lib/money/format";
+import { exportMoneyOverviewExcel, exportMoneyOverviewPDF, exportMoneySummaryExcel, exportMoneySummaryPDF } from "@/lib/reports/money-summary";
+import { exportNewFarmVisitsExcel, exportNewFarmVisitsPDF } from "@/lib/reports/new-farm-visits";
+import type { MoneySummary, MoneySummaryByOfficer, OrgOfficer } from "@/lib/reports/types";
+import { buildAllWeeklyWorkbook, buildSingleWeeklyWorkbook, saveWeeklyWorkbook, uniqueSheetName, weeklySafeName, type SubmittedRow } from "@/lib/reports/weekly-bundle";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, BarChart3, Bird, ClipboardList, FileText, ShoppingBag, Table, TrendingUp } from "lucide-react-native";
+import DateTimePicker from "@react-native-community/datetimepicker";
+import { router } from "expo-router";
+import { AlertTriangle, BarChart3, Bird, CalendarRange, ClipboardList, FileText, MapPin, ShoppingBag, Table, TrendingUp, Wallet } from "lucide-react-native";
 import React, { useRef, useState } from "react";
 import { Animated, Easing, Modal, Pressable, ScrollView, View } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
@@ -132,6 +142,11 @@ export default function ReportsScreen() {
 
     const [previewVisible, setPreviewVisible] = useState(false);
     const [previewData, setPreviewData] = useState<{ uri: string, type: 'pdf' | 'excel', title: string } | null>(null);
+
+    // Weekly reports card: its own week (Sat–Thu), not the month range.
+    const [weeklyWeek, setWeeklyWeek] = useState(() => weekStartFor(new Date()));
+    const [weekPickerOpen, setWeekPickerOpen] = useState(false);
+    const [weeklyMissing, setWeeklyMissing] = useState<{ message: string, week: string, officerId: string | null } | null>(null);
 
     // TRPC Utils
     const utils = trpc.useUtils();
@@ -451,6 +466,160 @@ export default function ReportsScreen() {
         return type === 'pdf' ? exportYearlyPerformancePDF(data, getReportTitle(`Annual Performance ${startYear}`), false, subtitle) : exportYearlyPerformanceExcel(data, getReportTitle(`Annual Performance ${startYear}`), false, subtitle);
     };
 
+    // ---- Money summary / New farm visits: use the month range above ----
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    const ymdLocal = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const rangeDates = () => {
+        let from = new Date(startYear, startMonth, 1);
+        let to = new Date(endYear, endMonth + 1, 0); // last day of the end month
+        if (from > to) [from, to] = [new Date(endYear, endMonth, 1), new Date(startYear, startMonth + 1, 0)];
+        return { from, to, period: `Period: ${ddmmyyyy(from)} - ${ddmmyyyy(to)}` };
+    };
+    const withLine = (subtitle: string | undefined, line: string) => (subtitle ? `${subtitle}\n${line}` : line);
+
+    const fetchMoneySummary = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+        const orgId = membership?.orgId ?? "";
+        const { from, to, period } = rangeDates();
+        const title = "Money Summary";
+        const single = (data: MoneySummary, subtitle?: string) =>
+            type === 'pdf' ? exportMoneySummaryPDF(data, title, false, subtitle) : exportMoneySummaryExcel(data, title, false, subtitle);
+        if (isManagement) {
+            const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
+            if (officerId) {
+                const data = await utils.management.money.summaryReport.fetch({ orgId, from, to, officerId }) as unknown as MoneySummary;
+                return single(data, withLine(getReportSubtitle(undefined, lockedSelection), period));
+            }
+            const [data, officers] = await Promise.all([
+                utils.management.money.summaryReport.fetch({ orgId, from, to }) as unknown as Promise<MoneySummaryByOfficer>,
+                utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
+            ]);
+            const blocks = (data?.officers ?? []).filter((o) => o.rows.length > 0);
+            if (blocks.length === 0) return single({ rows: [], totals: { sales: 0, security: 0, balance: 0, toCollect: 0, advance: 0, farmersOwing: 0 } }, withLine("All officers", period));
+            const byId = new Map(officers.map((o) => [o.id, o]));
+            const used = new Set<string>();
+            const sheets: { sheetName: string, options: any }[] = [{
+                sheetName: uniqueSheetName("Overview", used),
+                options: type === 'pdf'
+                    ? await exportMoneyOverviewPDF(blocks, "Money Summary Overview", true, withLine("All officers", period))
+                    : await exportMoneyOverviewExcel(blocks, "Money Summary Overview", true, withLine("All officers", period)),
+            }];
+            for (const b of blocks) {
+                const subtitle = withLine(getReportSubtitle(byId.get(b.officerId) ?? { name: b.officerName }), period);
+                sheets.push({
+                    sheetName: uniqueSheetName(b.officerName, used),
+                    options: type === 'pdf'
+                        ? await exportMoneySummaryPDF(b, title, true, subtitle)
+                        : await exportMoneySummaryExcel(b, title, true, subtitle),
+                });
+            }
+            return type === 'pdf' ? generateMultiSheetPDF(sheets, "Money Summary Report") : generateMultiSheetExcel(sheets, "Money Summary Report");
+        }
+        const data = await utils.officer.money.summaryReport.fetch({ orgId, from, to }) as unknown as MoneySummary;
+        return single(data, withLine(getReportSubtitle(), period));
+    };
+
+    const fetchNewFarmVisits = async (type: 'pdf' | 'excel', lockedSelection?: LockedOfficer) => {
+        const orgId = membership?.orgId ?? "";
+        const { from, to, period } = rangeDates();
+        const range = { from: ymdLocal(from), to: ymdLocal(to) };
+        const title = "New Farm Visits";
+        const line = (n: number) => `${period} | Visits: ${n}`;
+        const single = (visits: NewFarmVisit[], subtitle?: string) =>
+            type === 'pdf' ? exportNewFarmVisitsPDF(visits, title, false, subtitle) : exportNewFarmVisitsExcel(visits, title, false, subtitle);
+        if (isManagement) {
+            const officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
+            if (officerId) {
+                const visits = await utils.management.newFarmVisits.list.fetch({ orgId, officerId, ...range }) as unknown as NewFarmVisit[];
+                return single(visits, withLine(getReportSubtitle(undefined, lockedSelection), line(visits.length)));
+            }
+            const [visits, officers] = await Promise.all([
+                utils.management.newFarmVisits.list.fetch({ orgId, ...range }) as unknown as Promise<NewFarmVisit[]>,
+                utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
+            ]);
+            const byOfficer = new Map<string, NewFarmVisit[]>();
+            for (const v of visits) byOfficer.set(v.officerId, [...(byOfficer.get(v.officerId) ?? []), v]);
+            // Officers in org order first, then anyone else who has visits.
+            const order: { id: string, officer: OrgOfficer }[] = officers.map((o) => ({ id: o.id, officer: o }));
+            for (const [id, list] of byOfficer) {
+                if (!order.some((o) => o.id === id)) order.push({ id, officer: { id, name: list[0]?.officerName || "Unknown officer" } });
+            }
+            const used = new Set<string>();
+            const sheets: { sheetName: string, options: any }[] = [];
+            for (const { id, officer } of order) {
+                const list = byOfficer.get(id);
+                if (!list?.length) continue;
+                const subtitle = withLine(getReportSubtitle(officer), line(list.length));
+                sheets.push({
+                    sheetName: uniqueSheetName(officer.name, used),
+                    options: type === 'pdf'
+                        ? await exportNewFarmVisitsPDF(list, title, true, subtitle)
+                        : await exportNewFarmVisitsExcel(list, title, true, subtitle),
+                });
+            }
+            if (sheets.length === 0) return single([], withLine("All officers", line(0)));
+            return type === 'pdf' ? generateMultiSheetPDF(sheets, "New Farm Visits Report") : generateMultiSheetExcel(sheets, "New Farm Visits Report");
+        }
+        const visits = await utils.officer.newFarmVisits.list.fetch({ orgId, ...range }) as unknown as NewFarmVisit[];
+        return single(visits, withLine(getReportSubtitle(), line(visits.length)));
+    };
+
+    // ---- Weekly reports: Excel only, from saved reports, in the sample layout ----
+    type WeeklyResult = { uri: string, title: string } | { missing: string };
+    const fetchWeeklyReports = async (): Promise<WeeklyResult> => {
+        const orgId = membership?.orgId ?? "";
+        const week = weeklyWeek;
+        const forWeek = (list: WeeklyReport[]) => list.filter((r) => ymdOf(r.weekStart) === week);
+        if (isManagement) {
+            if (selectedOfficerId) {
+                const list = await utils.management.weeklyReports.list.fetch({ orgId, officerId: selectedOfficerId, weekStart: week }) as unknown as WeeklyReport[];
+                const report = forWeek(list).find((r) => r.officerId === selectedOfficerId);
+                const name = selectedOfficerName || report?.officerName || "This officer";
+                if (!report) return { missing: `${name} has not saved this week's report yet.` };
+                const title = weeklySafeName(weeklyFileName(name, week));
+                return { uri: await saveWeeklyWorkbook(buildSingleWeeklyWorkbook(report), title), title };
+            }
+            const [list, officers] = await Promise.all([
+                utils.management.weeklyReports.list.fetch({ orgId, weekStart: week }) as unknown as Promise<WeeklyReport[]>,
+                utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
+            ]);
+            const byOfficer = new Map<string, WeeklyReport>();
+            for (const r of forWeek(list)) if (!byOfficer.has(r.officerId)) byOfficer.set(r.officerId, r);
+            const rows: SubmittedRow[] = officers.map((o) => ({ officerName: o.name, report: byOfficer.get(o.id) ?? null }));
+            for (const [id, r] of byOfficer) {
+                if (!officers.some((o) => o.id === id)) rows.push({ officerName: r.officerName || "Unknown officer", report: r });
+            }
+            const [y, m, d] = week.split("-");
+            const title = `Weekly reports ${d}-${m}-${y}`;
+            return { uri: await saveWeeklyWorkbook(buildAllWeeklyWorkbook(week, rows), title), title };
+        }
+        const list = await utils.officer.weeklyReports.list.fetch({ orgId, weekStart: week }) as unknown as WeeklyReport[];
+        const report = forWeek(list)[0];
+        if (!report) return { missing: "Save this week's report first" };
+        const name = sessionData?.user?.name || report.officerName || "Officer";
+        const title = weeklySafeName(weeklyFileName(name, week));
+        return { uri: await saveWeeklyWorkbook(buildSingleWeeklyWorkbook(report), title), title };
+    };
+
+    const handleWeeklyReports = async () => {
+        setWeeklyMissing(null);
+        setIsExporting(true);
+        try {
+            const r = await fetchWeeklyReports();
+            if ('missing' in r) {
+                setWeeklyMissing({ message: r.missing, week: weeklyWeek, officerId: isManagement ? selectedOfficerId : null });
+                toast.error(r.missing);
+                return;
+            }
+            setPreviewData({ uri: r.uri, type: 'excel', title: r.title });
+            setPreviewVisible(true);
+        } catch (e) {
+            console.error(e);
+            toast.error("Failed to generate report.");
+        } finally {
+            setIsExporting(false);
+        }
+    };
+
     const handleActiveStock = (type: 'pdf' | 'excel') => handleExport(`Active Stock Report`, type, () => fetchActiveStock(type));
     const handleAllFarmerStock = (type: 'pdf' | 'excel') => handleExport(`All Farmer Stock Report`, type, () => fetchAllFarmerStock(type));
     const handleProblematicFeeds = (type: 'pdf' | 'excel') => handleExport(`Problematic Feeds Report`, type, () => fetchProblematicFeeds(type));
@@ -458,6 +627,8 @@ export default function ReportsScreen() {
     const handleDocPlacement = (type: 'pdf' | 'excel') => handleExport(`DOC Placement Report`, type, () => fetchDocPlacement(type));
     const handleProduction = (type: 'pdf' | 'excel') => handleExport(`Monthly Production Report`, type, () => fetchProduction(type));
     const handleYearlyPerformance = (type: 'pdf' | 'excel') => handleExport(`Yearly Performance Report`, type, () => fetchYearlyPerformance(type));
+    const handleMoneySummary = (type: 'pdf' | 'excel') => handleExport(`Money Summary Report`, type, () => fetchMoneySummary(type));
+    const handleNewFarmVisits = (type: 'pdf' | 'excel') => handleExport(`New Farm Visits Report`, type, () => fetchNewFarmVisits(type));
 
     const handleDownloadAll = async () => {
         setIsBulkExporting(true);
@@ -631,6 +802,41 @@ export default function ReportsScreen() {
         </View>
     );
 
+    const renderWeekPicker = () => {
+        const missing = weeklyMissing && weeklyMissing.week === weeklyWeek && weeklyMissing.officerId === (isManagement ? selectedOfficerId : null)
+            ? weeklyMissing.message : null;
+        return (
+            <View className="mb-4 p-4 bg-muted/30 rounded-2xl border border-border/50">
+                <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-3">Week (Sat – Thu)</Text>
+                <Pressable onPress={() => setWeekPickerOpen(true)} className="bg-background border border-border/50 rounded-xl px-3 py-2 h-10 flex-row items-center justify-center gap-2">
+                    <Icon as={CalendarRange} size={14} className="text-muted-foreground" />
+                    <Text className="text-xs font-bold text-foreground" numberOfLines={1}>{durationTitle(weeklyWeek, weekDays(weeklyWeek)[5])}</Text>
+                </Pressable>
+                {weekPickerOpen && (
+                    <DateTimePicker
+                        value={(() => { const [y, m, d] = weeklyWeek.split("-").map(Number); return new Date(y, m - 1, d); })()}
+                        mode="date"
+                        display="default"
+                        onChange={(_e: unknown, d?: Date) => {
+                            setWeekPickerOpen(false);
+                            if (d) setWeeklyWeek(weekStartFor(d));
+                        }}
+                    />
+                )}
+                {missing && (
+                    <View className="mt-3 p-3 rounded-xl border border-amber-500/30 bg-amber-500/10">
+                        <Text className="text-xs font-bold text-amber-700 dark:text-amber-400">{missing}</Text>
+                        {!isManagement && (
+                            <Button variant="outline" className="mt-2 h-9 rounded-xl" onPress={() => router.push("/(drawer)/weekly-report" as any)}>
+                                <Text className="text-xs font-bold uppercase tracking-wider">Open weekly report</Text>
+                            </Button>
+                        )}
+                    </View>
+                )}
+            </View>
+        );
+    };
+
     const renderPickerModal = (visible: boolean, onClose: () => void, title: string, items: any[], onSelect: (val: any) => void, currentVal: any) => (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
             <Pressable onPress={onClose} className="flex-1 bg-black/60 items-center justify-center p-6">
@@ -767,6 +973,37 @@ export default function ReportsScreen() {
                     () => handleYearlyPerformance('excel'),
                     () => handleYearlyPerformance('pdf'),
                     renderRangePicker(true)
+                )}
+
+                <Text className="text-[10px] font-black text-primary uppercase tracking-[0.2em] mt-4 mb-4">🧾 Money & Field Reports</Text>
+
+                {renderReportCard(
+                    "Money Summary",
+                    "Per farmer: opening, broiler sales, security money and balance for the selected months.",
+                    Wallet,
+                    () => handleMoneySummary('excel'),
+                    () => handleMoneySummary('pdf'),
+                    renderRangePicker()
+                )}
+
+                {renderReportCard(
+                    "Weekly Reports",
+                    isManagement
+                        ? "Saved weekly reports in the company layout. All officers adds a Submitted sheet."
+                        : "Your saved weekly report in the company layout.",
+                    CalendarRange,
+                    handleWeeklyReports,
+                    undefined,
+                    renderWeekPicker()
+                )}
+
+                {renderReportCard(
+                    "New Farm Visits",
+                    "Visits to prospective farms in the selected months: capacity, feed, DOC and company.",
+                    MapPin,
+                    () => handleNewFarmVisits('excel'),
+                    () => handleNewFarmVisits('pdf'),
+                    renderRangePicker()
                 )}
 
                 <View className="h-10" />
