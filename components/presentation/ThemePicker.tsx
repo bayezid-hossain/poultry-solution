@@ -50,11 +50,12 @@ export function ThemeSheet({ open, current, width, onPick, onClose }: { open: bo
     const tileW = Math.floor((width - 48 - 12) / 2);
     return (
         <Sheet open={open} onClose={onClose} title="Theme" subtitle="Restyles every slide. Colours you picked yourself stay. You can undo this.">
-            <View className="flex-row flex-wrap px-6 pb-8" style={{ gap: 12 }}>
+            {/* Scrolls when the tiles outgrow the sheet (landscape: wide tiles, short screen). */}
+            <ScrollView className="grow-0" contentContainerClassName="flex-row flex-wrap px-6 pb-8" contentContainerStyle={{ gap: 12 }}>
                 {open && listThemes().map((t) => (
                     <Tile key={t.id} theme={t} selected={t.id === current} width={tileW} onPick={(id) => { onClose(); if (id !== current) onPick(id); }} />
                 ))}
-            </View>
+            </ScrollView>
         </Sheet>
     );
 }

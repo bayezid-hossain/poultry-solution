@@ -580,7 +580,7 @@ export function CreateDocOrderModal({ open, onOpenChange, orgId, onSuccess, init
             </BottomSheetModal>
 
             <BottomSheetModal open={!!birdTypePickerItemId} onOpenChange={() => setBirdTypePickerItemId(null)}>
-                <View className="px-6 pb-6">
+                <View className="px-6 pb-6 shrink">
                     <Text className="text-lg font-black text-foreground mb-4">Select Bird Type</Text>
                     <FlatList
                         data={birdTypes || []}

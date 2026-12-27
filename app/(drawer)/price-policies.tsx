@@ -70,7 +70,7 @@ export default function PricePoliciesScreen() {
             <PricePoliciesContent scope={{ kind: "officer", officerId }} />
 
             <BottomSheetModal open={pickerOpen} onOpenChange={setPickerOpen}>
-                <View className="px-6 py-4 pb-10">
+                <View className="px-6 py-4 pb-10 shrink">
                     <View className="flex-row items-center justify-between mb-4">
                         <View>
                             <Text className="text-2xl font-black text-foreground tracking-tight">Applies to</Text>
