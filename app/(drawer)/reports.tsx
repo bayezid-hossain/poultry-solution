@@ -116,6 +116,14 @@ function AnimatedCircularProgress({ progress = 0, stopRequested = false }: { pro
     );
 }
 
+/** exportList returns { items, truncated } (capped at 5000 rows). */
+function unwrapVisits(res: unknown): FarmerVisitExportItem[] {
+    const r = res as { items?: FarmerVisitExportItem[]; truncated?: boolean } | FarmerVisitExportItem[] | null | undefined;
+    if (Array.isArray(r)) return r;
+    if (r?.truncated) toast.warning("Only the first 5000 visits are included. Pick a shorter range for the rest.");
+    return r?.items ?? [];
+}
+
 export default function ReportsScreen() {
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const { data: sessionData } = trpc.auth.getSession.useQuery();
@@ -511,15 +519,17 @@ export default function ReportsScreen() {
         if (isManagement) {
             officerId = lockedSelection ? lockedSelection.id : selectedOfficerId;
             if (officerId) {
-                visits = await utils.management.farmerVisits.exportList.fetch({ orgId, officerId, ...range }) as unknown as FarmerVisitExportItem[];
+                visits = unwrapVisits(await utils.management.farmerVisits.exportList.fetch({ orgId, officerId, ...range }));
             } else {
-                [visits, officers] = await Promise.all([
-                    utils.management.farmerVisits.exportList.fetch({ orgId, ...range }) as unknown as Promise<FarmerVisitExportItem[]>,
+                let raw: unknown;
+                [raw, officers] = await Promise.all([
+                    utils.management.farmerVisits.exportList.fetch({ orgId, ...range }),
                     utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
                 ]);
+                visits = unwrapVisits(raw);
             }
         } else {
-            visits = await utils.officer.farmerVisits.exportList.fetch({ orgId, ...range }) as unknown as FarmerVisitExportItem[];
+            visits = unwrapVisits(await utils.officer.farmerVisits.exportList.fetch({ orgId, ...range }));
         }
         visits = visits ?? [];
         const singleName = isManagement
