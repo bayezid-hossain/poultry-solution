@@ -694,7 +694,8 @@ export default function ReportsScreen() {
             mobile: selectedMobile
         };
 
-        const reports = [
+        type BulkReport = { name: string, formats?: ('pdf' | 'excel')[], fetcher: (t: 'pdf' | 'excel') => Promise<string | null> };
+        const reports: BulkReport[] = [
             { name: "Active Stock", fetcher: (t: any) => fetchActiveStock(t, lockedSelection) },
             { name: "All Farmer Stock", fetcher: (t: any) => fetchAllFarmerStock(t, lockedSelection) },
             { name: "Problematic Feeds", fetcher: (t: any) => fetchProblematicFeeds(t, lockedSelection) },
@@ -702,45 +703,40 @@ export default function ReportsScreen() {
             { name: "DOC Placements", fetcher: (t: any) => fetchDocPlacement(t, lockedSelection) },
             { name: "Monthly Production", fetcher: (t: any) => fetchProduction(t, lockedSelection) },
             { name: "Yearly Performance", fetcher: (t: any) => fetchYearlyPerformance(t, lockedSelection) },
+            { name: "Money Info", formats: ['excel'], fetcher: () => fetchMoneyStatements(lockedSelection) },
+            // A month with nothing saved is skipped, not a failure.
+            { name: "Weekly Reports", formats: ['excel'], fetcher: async () => { const r = await fetchWeeklyReports(); return 'missing' in r ? null : r.uri; } },
+            { name: "New Farm Visits", fetcher: (t) => fetchNewFarmVisits(t, lockedSelection) },
+            { name: "Farmer Visits", fetcher: (t) => fetchFarmerVisits(t, lockedSelection) },
         ];
 
         const officerPrefix = isManagement ? (lockedSelection.id ? lockedSelection.name?.split(' ')[0] : "All_Officers") : (sessionData?.user?.name?.split(' ')[0] || "My");
         const prefix = `${sanitizeFileName(officerPrefix || "")}_`;
 
-        const totalTasks = reports.length * 2;
+        const totalTasks = reports.reduce((n, r) => n + (r.formats?.length ?? 2), 0);
         let completed = 0;
 
         try {
             let activeDir = directoryUri;
 
             for (const report of reports) {
+                for (const type of report.formats ?? (['pdf', 'excel'] as const)) {
+                    if (stopRequestedRef.current) break;
+                    const label = type === 'pdf' ? 'PDF' : 'Excel';
+                    setCurrentBulkTask(`${report.name} (${label})`);
+                    const uri = await report.fetcher(type);
+                    if (uri) {
+                        createdFiles.push({
+                            uri,
+                            name: `${prefix}${sanitizeFileName(report.name)}.${type === 'pdf' ? 'pdf' : 'xlsx'}`,
+                            type: type === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                        });
+                        setSessionFiles(createdFiles.map(f => f.uri));
+                    }
+                    completed++;
+                    setBulkProgress(Math.floor((completed / totalTasks) * 100));
+                }
                 if (stopRequestedRef.current) break;
-
-                // PDF
-                setCurrentBulkTask(`${report.name} (PDF)`);
-                const pdfUri = await report.fetcher('pdf');
-                createdFiles.push({
-                    uri: pdfUri,
-                    name: `${prefix}${sanitizeFileName(report.name)}.pdf`,
-                    type: 'application/pdf'
-                });
-                setSessionFiles(createdFiles.map(f => f.uri));
-                completed++;
-                setBulkProgress(Math.floor((completed / totalTasks) * 100));
-
-                if (stopRequestedRef.current) break;
-
-                // Excel
-                setCurrentBulkTask(`${report.name} (Excel)`);
-                const excelUri = await report.fetcher('excel');
-                createdFiles.push({
-                    uri: excelUri,
-                    name: `${prefix}${sanitizeFileName(report.name)}.xlsx`,
-                    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-                });
-                setSessionFiles(createdFiles.map(f => f.uri));
-                completed++;
-                setBulkProgress(Math.floor((completed / totalTasks) * 100));
             }
 
             if (stopRequestedRef.current) {
