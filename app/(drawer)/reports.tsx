@@ -31,18 +31,16 @@ import {
     openFile,
     shareFile
 } from "@/lib/export";
-import { ymdOf, type WeeklyReport } from "@/components/field-reports/weekly-types";
+import type { WeeklyReport } from "@/components/field-reports/weekly-types";
 import type { NewFarmVisit } from "@/components/field-reports/types";
-import { durationTitle, weekDays, weeklyFileName, weekStartFor } from "@/lib/field-reports/weekly";
 import { ddmmyyyy } from "@/lib/money/format";
 import { buildFarmerVisitsWorkbook, exportFarmerVisitsPDF, groupByFarmer, type OfficerVisits } from "@/lib/reports/farmer-visits";
 import { buildMoneyStatementsWorkbook } from "@/lib/reports/money-statements";
 import { exportNewFarmVisitsExcel, exportNewFarmVisitsPDF } from "@/lib/reports/new-farm-visits";
 import type { FarmerVisitExportItem, MoneyStatements, OrgOfficer } from "@/lib/reports/types";
-import { buildAllWeeklyWorkbook, buildSingleWeeklyWorkbook, saveWeeklyWorkbook, uniqueSheetName, weeklySafeName, type SubmittedRow } from "@/lib/reports/weekly-bundle";
+import { saveWeeklyWorkbook, uniqueSheetName, weeklySafeName } from "@/lib/reports/weekly-bundle";
+import { buildAllOfficersMonthWorkbook, buildOfficerMonthWorkbook, monthTitle, monthWeekStarts, type OfficerMonthRow } from "@/lib/reports/weekly-month";
 import { trpc } from "@/lib/trpc";
-import DateTimePicker from "@react-native-community/datetimepicker";
-import { router } from "expo-router";
 import { AlertTriangle, BarChart3, Bird, CalendarRange, ClipboardList, FileText, MapPin, Stethoscope, ShoppingBag, Table, TrendingUp, Wallet } from "lucide-react-native";
 import React, { useRef, useState } from "react";
 import { Animated, Easing, Modal, Pressable, ScrollView, View } from "react-native";
@@ -160,10 +158,10 @@ export default function ReportsScreen() {
     const [previewVisible, setPreviewVisible] = useState(false);
     const [previewData, setPreviewData] = useState<{ uri: string, type: 'pdf' | 'excel', title: string } | null>(null);
 
-    // Weekly reports card: its own week (Sat–Thu), not the month range.
-    const [weeklyWeek, setWeeklyWeek] = useState(() => weekStartFor(new Date()));
-    const [weekPickerOpen, setWeekPickerOpen] = useState(false);
-    const [weeklyMissing, setWeeklyMissing] = useState<{ message: string, week: string, officerId: string | null } | null>(null);
+    // Weekly reports card: a whole month (weeks whose Saturday falls in it).
+    const [weeklyMonth, setWeeklyMonth] = useState(() => ({ month: new Date().getMonth(), year: new Date().getFullYear() }));
+    const [weeklyMonthPickerOpen, setWeeklyMonthPickerOpen] = useState(false);
+    const [weeklyYearPickerOpen, setWeeklyYearPickerOpen] = useState(false);
 
     // TRPC Utils
     const utils = trpc.useUtils();
@@ -626,49 +624,40 @@ export default function ReportsScreen() {
     type WeeklyResult = { uri: string, title: string } | { missing: string };
     const fetchWeeklyReports = async (): Promise<WeeklyResult> => {
         const orgId = membership?.orgId ?? "";
-        const week = weeklyWeek;
-        const forWeek = (list: WeeklyReport[]) => list.filter((r) => ymdOf(r.weekStart) === week);
-        if (isManagement) {
-            if (selectedOfficerId) {
-                const list = await utils.management.weeklyReports.list.fetch({ orgId, officerId: selectedOfficerId, weekStart: week }) as unknown as WeeklyReport[];
-                const report = forWeek(list).find((r) => r.officerId === selectedOfficerId);
-                const name = selectedOfficerName || report?.officerName || "This officer";
-                if (!report) return { missing: `${name} has not saved this week's report yet.` };
-                const title = weeklySafeName(weeklyFileName(name, week));
-                return { uri: await saveWeeklyWorkbook(buildSingleWeeklyWorkbook(report), title), title };
-            }
+        const { month, year } = weeklyMonth;
+        const weeks = monthWeekStarts(year, month);
+        const range = { weekFrom: weeks[0], weekTo: weeks[weeks.length - 1] };
+        const label = monthTitle(year, month);
+        if (isManagement && !selectedOfficerId) {
             const [list, officers] = await Promise.all([
-                utils.management.weeklyReports.list.fetch({ orgId, weekStart: week }) as unknown as Promise<WeeklyReport[]>,
+                utils.management.weeklyReports.list.fetch({ orgId, ...range }) as unknown as Promise<WeeklyReport[]>,
                 utils.management.performanceReports.getOfficersInOrg.fetch({ orgId }) as unknown as Promise<OrgOfficer[]>,
             ]);
-            const byOfficer = new Map<string, WeeklyReport>();
-            for (const r of forWeek(list)) if (!byOfficer.has(r.officerId)) byOfficer.set(r.officerId, r);
-            const rows: SubmittedRow[] = officers.map((o) => ({ officerName: o.name, report: byOfficer.get(o.id) ?? null }));
-            for (const [id, r] of byOfficer) {
-                if (!officers.some((o) => o.id === id)) rows.push({ officerName: r.officerName || "Unknown officer", report: r });
+            const byOfficer = new Map<string, WeeklyReport[]>();
+            for (const r of list) byOfficer.set(r.officerId, [...(byOfficer.get(r.officerId) ?? []), r]);
+            const rows: OfficerMonthRow[] = officers.map((o) => ({ officerName: o.name, reports: byOfficer.get(o.id) ?? [] }));
+            for (const [id, reports] of byOfficer) {
+                if (!officers.some((o) => o.id === id)) rows.push({ officerName: reports[0].officerName || "Unknown officer", reports });
             }
-            const [y, m, d] = week.split("-");
-            const title = `Weekly reports ${d}-${m}-${y}`;
-            return { uri: await saveWeeklyWorkbook(buildAllWeeklyWorkbook(week, rows), title), title };
+            const title = weeklySafeName(`Weekly reports All officers ${label}`);
+            return { uri: await saveWeeklyWorkbook(buildAllOfficersMonthWorkbook(year, month, rows), title), title };
         }
-        const list = await utils.officer.weeklyReports.list.fetch({ orgId, weekStart: week }) as unknown as WeeklyReport[];
-        const report = forWeek(list)[0];
-        if (!report) return { missing: "Save this week's report first" };
-        const name = sessionData?.user?.name || report.officerName || "Officer";
-        const title = weeklySafeName(weeklyFileName(name, week));
-        return { uri: await saveWeeklyWorkbook(buildSingleWeeklyWorkbook(report), title), title };
+        const list = isManagement
+            ? await utils.management.weeklyReports.list.fetch({ orgId, officerId: selectedOfficerId, ...range }) as unknown as WeeklyReport[]
+            : await utils.officer.weeklyReports.list.fetch({ orgId, ...range }) as unknown as WeeklyReport[];
+        if (list.length === 0) return { missing: `No weekly reports saved for ${label}` };
+        const name = isManagement
+            ? (selectedOfficerName || list[0].officerName || "Officer")
+            : (sessionData?.user?.name || list[0].officerName || "Officer");
+        const title = weeklySafeName(`Weekly reports ${name} ${label}`);
+        return { uri: await saveWeeklyWorkbook(buildOfficerMonthWorkbook(name, year, month, list), title), title };
     };
 
     const handleWeeklyReports = async () => {
-        setWeeklyMissing(null);
         setIsExporting(true);
         try {
             const r = await fetchWeeklyReports();
-            if ('missing' in r) {
-                setWeeklyMissing({ message: r.missing, week: weeklyWeek, officerId: isManagement ? selectedOfficerId : null });
-                toast.error(r.missing);
-                return;
-            }
+            if ('missing' in r) { toast.error(r.missing); return; }
             setPreviewData({ uri: r.uri, type: 'excel', title: r.title });
             setPreviewVisible(true);
         } catch (e) {
@@ -865,40 +854,19 @@ export default function ReportsScreen() {
         );
     };
 
-    const renderWeekPicker = () => {
-        const missing = weeklyMissing && weeklyMissing.week === weeklyWeek && weeklyMissing.officerId === (isManagement ? selectedOfficerId : null)
-            ? weeklyMissing.message : null;
-        return (
-            <View className="mb-4 p-4 bg-muted/30 rounded-2xl border border-border/50">
-                <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-3">Week (Sat – Thu)</Text>
-                <Pressable onPress={() => setWeekPickerOpen(true)} className="bg-background border border-border/50 rounded-xl px-3 py-2 h-10 flex-row items-center justify-center gap-2">
-                    <Icon as={CalendarRange} size={14} className="text-muted-foreground" />
-                    <Text className="text-xs font-bold text-foreground" numberOfLines={1}>{durationTitle(weeklyWeek, weekDays(weeklyWeek)[5])}</Text>
+    const renderWeeklyMonthPicker = () => (
+        <View className="mb-4 p-4 bg-muted/30 rounded-2xl border border-border/50">
+            <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-3">Month (all Sat – Thu weeks)</Text>
+            <View className="flex-row gap-2">
+                <Pressable onPress={() => setWeeklyMonthPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                    <Text className="text-xs font-bold text-foreground text-center" numberOfLines={1}>{MONTHS[weeklyMonth.month]}</Text>
                 </Pressable>
-                {weekPickerOpen && (
-                    <DateTimePicker
-                        value={(() => { const [y, m, d] = weeklyWeek.split("-").map(Number); return new Date(y, m - 1, d); })()}
-                        mode="date"
-                        display="default"
-                        onChange={(_e: unknown, d?: Date) => {
-                            setWeekPickerOpen(false);
-                            if (d) setWeeklyWeek(weekStartFor(d));
-                        }}
-                    />
-                )}
-                {missing && (
-                    <View className="mt-3 p-3 rounded-xl border border-amber-500/30 bg-amber-500/10">
-                        <Text className="text-xs font-bold text-amber-700 dark:text-amber-400">{missing}</Text>
-                        {!isManagement && (
-                            <Button variant="outline" className="mt-2 h-9 rounded-xl" onPress={() => router.push("/(drawer)/weekly-report" as any)}>
-                                <Text className="text-xs font-bold uppercase tracking-wider">Open weekly report</Text>
-                            </Button>
-                        )}
-                    </View>
-                )}
+                <Pressable onPress={() => setWeeklyYearPickerOpen(true)} className="flex-1 bg-background border border-border/50 rounded-xl px-3 py-2 h-10 justify-center">
+                    <Text className="text-xs font-bold text-foreground text-center">{weeklyMonth.year}</Text>
+                </Pressable>
             </View>
-        );
-    };
+        </View>
+    );
 
     const renderPickerModal = (visible: boolean, onClose: () => void, title: string, items: any[], onSelect: (val: any) => void, currentVal: any) => (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -1052,12 +1020,12 @@ export default function ReportsScreen() {
                 {renderReportCard(
                     "Weekly Reports",
                     isManagement
-                        ? "Saved weekly reports in the company layout. All officers adds a Submitted sheet."
-                        : "Your saved weekly report in the company layout.",
+                        ? "A month of saved weekly reports in the company layout. All officers adds a week-by-week grid."
+                        : "Your saved weekly reports for the month: a summary plus each week in the company layout.",
                     CalendarRange,
                     handleWeeklyReports,
                     undefined,
-                    renderWeekPicker()
+                    renderWeeklyMonthPicker()
                 )}
 
                 {renderReportCard(
@@ -1115,6 +1083,8 @@ export default function ReportsScreen() {
             {renderPickerModal(startYearPickerOpen, () => setStartYearPickerOpen(false), "Select Start Year", YEARS, (v) => { setRangeField("startYear", v); setStartYearPickerOpen(false); }, ranges[pickerKey].startYear)}
             {renderPickerModal(endMonthPickerOpen, () => setEndMonthPickerOpen(false), "Select End Month", MONTHS, (v) => { setRangeField("endMonth", v); setEndMonthPickerOpen(false); }, ranges[pickerKey].endMonth)}
             {renderPickerModal(endYearPickerOpen, () => setEndYearPickerOpen(false), "Select End Year", YEARS, (v) => { setRangeField("endYear", v); setEndYearPickerOpen(false); }, ranges[pickerKey].endYear)}
+            {renderPickerModal(weeklyMonthPickerOpen, () => setWeeklyMonthPickerOpen(false), "Select Month", MONTHS, (v) => { setWeeklyMonth((w) => ({ ...w, month: v })); setWeeklyMonthPickerOpen(false); }, weeklyMonth.month)}
+            {renderPickerModal(weeklyYearPickerOpen, () => setWeeklyYearPickerOpen(false), "Select Year", YEARS, (v) => { setWeeklyMonth((w) => ({ ...w, year: v })); setWeeklyYearPickerOpen(false); }, weeklyMonth.year)}
         </View>
     );
 }
