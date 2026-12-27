@@ -5,11 +5,13 @@ import { OfficerKpiCards } from '@/components/dashboard/officer-kpi-cards';
 import { PerformanceInsights } from '@/components/dashboard/performance-insights';
 import { RecentActivity } from '@/components/dashboard/recent-activity';
 import { SmartWatchdog } from '@/components/dashboard/smart-watchdog';
+import { MoneyAlertCard } from '@/components/money/money-alert-card';
 import { ProBlocker } from '@/components/pro-blocker';
 import { ScreenHeader } from '@/components/screen-header';
 import { Icon } from '@/components/ui/icon';
 import { LoadingState } from '@/components/ui/loading-state';
 import { Text } from '@/components/ui/text';
+import { useGlobalFilter } from '@/context/global-filter-context';
 import { trpc } from '@/lib/trpc';
 import { useFocusEffect } from 'expo-router';
 import { Activity } from 'lucide-react-native';
@@ -24,6 +26,7 @@ export default function HomeScreen() {
   const { data: session } = trpc.auth.getSession.useQuery();
   const { data: membership } = trpc.auth.getMyMembership.useQuery();
   const orgId = membership?.orgId || "";
+  const { selectedOfficerId } = useGlobalFilter();
   const currentCount = useRef(0);
 
   useFocusEffect(
@@ -181,6 +184,8 @@ export default function HomeScreen() {
           <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor="transparent" colors={["transparent"]} />
         }
       >
+        <MoneyAlertCard officerId={selectedOfficerId} />
+
         {/* Premium Welcome Header */}
         <View className="flex-row items-center gap-3 mb-6">
           <View className="h-12 w-12 rounded-2xl bg-primary/10 flex items-center justify-center border border-primary/20">

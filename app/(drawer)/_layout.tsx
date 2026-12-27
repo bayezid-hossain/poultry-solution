@@ -116,6 +116,13 @@ export default function TabsDrawerLayout() {
           }}
         />
         <Drawer.Screen
+          name="weekly-report"
+          options={{
+            drawerItemStyle: { display: "none" },
+            headerShown: false
+          }}
+        />
+        <Drawer.Screen
           name="presentations/index"
           options={{
             drawerItemStyle: { display: "none" },

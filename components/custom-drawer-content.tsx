@@ -4,7 +4,7 @@ import { Text } from "@/components/ui/text";
 import { trpc } from "@/lib/trpc";
 import { DrawerContentScrollView } from "@react-navigation/drawer";
 import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
-import { BarChart3, Bird, BookOpen, ClipboardCheck, ClipboardList, Crown, Download, LayoutDashboard, Package, Presentation, Settings, ShoppingBag, Tag, TrendingUp, Users, Wheat } from "lucide-react-native";
+import { BarChart3, Bird, BookOpen, CalendarRange, ClipboardCheck, ClipboardList, Crown, Download, LayoutDashboard, Package, Presentation, Settings, ShoppingBag, Tag, TrendingUp, Users, Wallet, Wheat } from "lucide-react-native";
 import { Image, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SubscriptionStatus } from "./subscription-status";
@@ -21,10 +21,12 @@ const officerCoreItems: NavItem[] = [
     { label: "Cycles", icon: Users, route: "/(drawer)/(tabs)/cycles" },
     { label: "Farmers", icon: Wheat, route: "/(drawer)/(tabs)/farmers" },
     { label: "Farmer Visits", icon: ClipboardCheck, route: "/(drawer)/farmer-visits", isPro: true },
+    { label: "Weekly report", icon: CalendarRange, route: "/(drawer)/weekly-report", isPro: true },
 ];
 
 const officerActivityItems: NavItem[] = [
     { label: "Sales", icon: ShoppingBag, route: "/(drawer)/sales", isPro: true },
+    { label: "Money info", icon: Wallet, route: "/(drawer)/(tabs)/money", isPro: true },
     { label: "Stock & Import", icon: ClipboardList, route: "/(drawer)/stock-ledger", isPro: true },
     { label: "My Prices", icon: Tag, route: "/(drawer)/my-prices" },
 ];
@@ -50,11 +52,13 @@ const managementCoreItems: NavItem[] = [
     { label: "Price Policies", icon: Tag, route: "/(drawer)/price-policies" },
     { label: "Farmers", icon: Wheat, route: "/(drawer)/(tabs)/farmers" },
     { label: "Farmer Visits", icon: ClipboardCheck, route: "/(drawer)/farmer-visits", isPro: true },
+    { label: "Weekly report", icon: CalendarRange, route: "/(drawer)/weekly-report", isPro: true },
     { label: "Cycles", icon: Users, route: "/(drawer)/(tabs)/cycles" },
 ];
 
 const managementActivityItems: NavItem[] = [
     { label: "Sales", icon: ShoppingBag, route: "/(drawer)/sales", isPro: true },
+    { label: "Money info", icon: Wallet, route: "/(drawer)/(tabs)/money", isPro: true },
     { label: "Stock & Import", icon: ClipboardList, route: "/(drawer)/stock-ledger", isPro: true },
 ];
 

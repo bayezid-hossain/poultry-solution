@@ -340,7 +340,7 @@ export function CycleModal({
                                     open={isBirdTypeOpen}
                                     onOpenChange={(v) => !v && setIsBirdTypeOpen(false)}
                                 >
-                                    <View className="p-4 flex-col">
+                                    <View className="p-4 flex-col shrink">
                                         <View className="flex-row justify-between items-center mb-4 pb-4 border-b border-border/50">
                                             <Text className="text-xl font-bold">Select Bird Type</Text>
                                             <Button variant="ghost" size="icon" onPress={() => setIsBirdTypeOpen(false)}>

@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.0.68] - 2026-12-27
+
+### Added
+- Money info (Pro): a Money tab and sidebar entry with every farmer's balance (to collect / in advance), search, filters and date range
+- Money info: new entries with bank, branch, from-bank, transfer type and charges, linked to the farmer's sales; a ready-to-send deposit message; edit, revert and history for each entry
+- Money info: opening balance (Farmer owes (+) / Farmer in advance (−)) and a per-farmer statement Excel in the company 客户对账单 layout
+- Money info: dashboard alert for money to collect; Money info button on the farmer page
+- Farmer code: set it in Edit Profile or when registering (optional, after Mobile number); unique in the organization
+- New farm visits: record visits to prospective farms (location, farmer, capacity, feed, DOC, company) with a ready-to-send message
+- Weekly report: a Sat–Thu report filled from your visits, editable before saving, with Excel in the company sample layout (only after saving)
+- Download Reports: Money info (all farmers: Index + each farmer's statement), Weekly Reports (a whole month: summary + each week; managers get an officers × weeks grid), New Farm Visits and Farmer Visits (grouped by farmer, latest 5000)
+- Download All Reports includes the new reports
+- Manager mode: officer filter on Farmer Visits and the officer's name on every visit row
+- Running cycles: Edit bird type
+
+### Fixed
+- Download Reports: each card keeps its own date range
+- Long lists inside sheets (officer list, price policies, bird types and more) scroll
+- Sale order message marks each farm's average weight (+-); create-order Copy uses the same message
+- Monthly DOC placements row stays inside its card
+- Deleting a sale warns in bold that all sales of the cycle are deleted
+- Presentation editor: no full-screen keyboard in landscape
+
 ## [v1.0.67] - 2026-12-15
 
 ### Added

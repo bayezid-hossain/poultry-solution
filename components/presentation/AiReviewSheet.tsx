@@ -54,7 +54,7 @@ function RowsPreview({ rows, merges, onEdit }: { rows: string[][]; merges?: Merg
                         if (onEdit && cell?.r === i && cell.c === j) {
                             return (
                                 <View key={`${i}-${j}`} style={pos} className={`${box} border-primary`}>
-                                    <TextInput value={c} autoFocus onChangeText={(t) => onEdit(i, j, t)} onBlur={() => setCell(null)} onSubmitEditing={() => setCell(null)}
+                                    <TextInput disableFullscreenUI value={c} autoFocus onChangeText={(t) => onEdit(i, j, t)} onBlur={() => setCell(null)} onSubmitEditing={() => setCell(null)}
                                         accessibilityLabel={`Row ${i + 1}, column ${j + 1}`} className={`${label} p-0`} />
                                 </View>
                             );
@@ -117,7 +117,7 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                     {transcript != null && (
                         <View className="rounded-2xl border border-border/50 bg-muted/30 p-3 gap-2">
                             <Text className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">What you said</Text>
-                            <TextInput value={heard} onChangeText={setHeard} multiline textAlignVertical="top" accessibilityLabel="What you said"
+                            <TextInput disableFullscreenUI value={heard} onChangeText={setHeard} multiline textAlignVertical="top" accessibilityLabel="What you said"
                                 className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" />
                             {onRestructure ? (
                                 <Pressable accessibilityRole="button" disabled={!heard.trim() || heard.trim() === transcript.trim()} onPress={() => onRestructure(heard)}
@@ -138,7 +138,7 @@ export const AiReviewSheet = memo(function AiReviewSheet({ open, loading, loadin
                                     <Text className="text-sm font-bold text-foreground flex-1" numberOfLines={1}>{it.title}</Text>
                                 </Pressable>
                                 {it.text != null && (
-                                    <TextInput
+                                    <TextInput disableFullscreenUI
                                         value={it.text}
                                         onChangeText={(t) => setText(it.id, t)}
                                         multiline

@@ -1,6 +1,7 @@
 import { AddMortalityModal } from "@/components/cycles/add-mortality-modal";
 import { BackdateCycleModal } from "@/components/cycles/backdate-cycle-modal";
 import { CorrectAgeModal } from "@/components/cycles/correct-age-modal";
+import { EditBirdTypeModal } from "@/components/cycles/edit-bird-type-modal";
 import { CorrectDocModal } from "@/components/cycles/correct-doc-modal";
 import { CorrectMortalityModal } from "@/components/cycles/correct-mortality-modal";
 import { CycleAction, CycleCard } from "@/components/cycles/cycle-card";
@@ -20,6 +21,7 @@ import { SecurityMoneyModal } from "@/components/farmers/security-money-modal";
 import { StockCorrectionModal } from "@/components/farmers/stock-correction-modal";
 import { StockDistributionChips } from "@/components/farmers/stock-distribution-chips";
 import { TransferStockModal } from "@/components/farmers/transfer-stock-modal";
+import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { ProAccessModal } from "@/components/pro-access-modal";
 import { ScreenHeader } from "@/components/screen-header";
 import { Button } from "@/components/ui/button";
@@ -28,9 +30,10 @@ import { Icon } from "@/components/ui/icon";
 import { BirdyLoader } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
 import { trpc } from "@/lib/trpc";
+import { useMoneyApi } from "@/lib/use-money-api";
 import { format } from "date-fns";
 import { router, useLocalSearchParams } from "expo-router";
-import { Activity, AlertCircle, Archive, ArrowLeft, ArrowRightLeft, Bird, CalendarIcon, ChevronDown, ChevronUp, History, Link, MoreVertical, Package, Pencil, Plus, Scale, ShoppingCart, Tag, Trash2, Wrench } from "lucide-react-native";
+import { Activity, AlertCircle, Archive, ArrowLeft, ArrowRightLeft, Bird, CalendarIcon, ChevronDown, ChevronUp, History, Link, MoreVertical, Package, Pencil, Plus, Scale, ShoppingCart, Tag, Trash2, Wallet, Wrench } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 
@@ -44,6 +47,8 @@ export default function FarmerDetailScreen() {
     const [isSecurityOpen, setIsSecurityOpen] = useState(false);
     const [isProblematicOpen, setIsProblematicOpen] = useState(false);
     const [isEditOpen, setIsEditOpen] = useState(false);
+    const [isCodeOpen, setIsCodeOpen] = useState(false);
+    const { canEdit: canEditMoney } = useMoneyApi();
     const [isStartCycleOpen, setIsStartCycleOpen] = useState(false);
     const [isDeleteOpen, setIsDeleteOpen] = useState(false);
     const [isTransferOpen, setIsTransferOpen] = useState(false);
@@ -63,6 +68,7 @@ export default function FarmerDetailScreen() {
     const [isAddMortalityOpen, setIsAddMortalityOpen] = useState(false);
     const [isEditDocOpen, setIsEditDocOpen] = useState(false);
     const [isEditAgeOpen, setIsEditAgeOpen] = useState(false);
+    const [isEditBirdTypeOpen, setIsEditBirdTypeOpen] = useState(false);
     const [isCorrectMortalityOpen, setIsCorrectMortalityOpen] = useState(false);
     const [isEndCycleOpen, setIsEndCycleOpen] = useState(false);
     const [isReopenModalOpen, setIsReopenModalOpen] = useState(false);
@@ -177,6 +183,7 @@ export default function FarmerDetailScreen() {
             case 'add_mortality': setIsAddMortalityOpen(true); break;
             case 'edit_doc': setIsEditDocOpen(true); break;
             case 'edit_age': setIsEditAgeOpen(true); break;
+            case 'edit_bird_type': setIsEditBirdTypeOpen(true); break;
             case 'correct_mortality': setIsCorrectMortalityOpen(true); break;
             case 'end_cycle': setIsEndCycleOpen(true); break;
             case 'reopen': setIsReopenModalOpen(true); break;
@@ -308,6 +315,18 @@ export default function FarmerDetailScreen() {
                             <View className="flex-row justify-between items-start">
                                 <View className="flex-1">
                                     <Text className="text-2xl font-black text-foreground uppercase tracking-tight">{farmer.name}</Text>
+                                    {farmer.code ? (
+                                        <Pressable disabled={!canEditMoney} onPress={() => setIsCodeOpen(true)} className="flex-row items-center gap-1.5 mt-0.5">
+                                            <Text className="text-sm font-bold text-primary">#{farmer.code}</Text>
+                                            {canEditMoney && <Icon as={Pencil} size={12} className="text-muted-foreground" />}
+                                        </Pressable>
+                                    ) : canEditMoney ? (
+                                        <Pressable onPress={() => setIsCodeOpen(true)} className="flex-row items-center gap-1.5 mt-0.5">
+                                            <Text className="text-sm font-bold text-amber-500">New farmer · Add code</Text>
+                                        </Pressable>
+                                    ) : (
+                                        <Text className="text-sm font-bold text-amber-500 mt-0.5">New farmer</Text>
+                                    )}
                                     <View className="flex-row items-center gap-1.5 mt-0.5">
                                         <View className="w-2 h-2 rounded-full bg-emerald-500" />
                                         <Text className="text-sm font-bold text-muted-foreground">{farmer.location || "No location"}</Text>
@@ -416,6 +435,15 @@ export default function FarmerDetailScreen() {
                         <Text className="text-primary font-bold text-[10px] uppercase tracking-wider">Cycle</Text>
                     </Pressable>
                 </View>
+
+                {/* MONEY INFO: opens this farmer's Money info page */}
+                <Pressable
+                    onPress={() => router.push(`/money/${farmer.id}` as any)}
+                    className="mb-4 h-12 rounded-xl flex-row items-center justify-center gap-2 bg-violet-500/10 border border-violet-500/20 active:bg-violet-500/20"
+                >
+                    <Icon as={Wallet} size={14} className="text-violet-500" />
+                    <Text className="text-violet-500 font-bold text-[10px] uppercase tracking-wider">Money info</Text>
+                </Pressable>
 
                 {/* SECURITY DEPOSIT Card */}
                 <Card className="mb-8 border-border/50 bg-card overflow-hidden">
@@ -785,6 +813,7 @@ export default function FarmerDetailScreen() {
                     utils.management.cycles.listActive.invalidate();
                 }}
             />
+            <FarmerCodeSheet open={isCodeOpen} farmerId={farmer.id} code={farmer.code ?? null} onClose={() => setIsCodeOpen(false)} />
             <EditFarmerModal
                 open={isEditOpen}
                 onOpenChange={setIsEditOpen}
@@ -883,6 +912,14 @@ export default function FarmerDetailScreen() {
                         currentAge={selectedCycle.age}
                         open={isEditAgeOpen}
                         onOpenChange={setIsEditAgeOpen}
+                        onSuccess={refetchAll}
+                    />
+
+                    <EditBirdTypeModal
+                        cycleId={selectedCycle.id}
+                        currentBirdType={selectedCycle.birdType}
+                        open={isEditBirdTypeOpen}
+                        onOpenChange={setIsEditBirdTypeOpen}
                         onSuccess={refetchAll}
                     />
 

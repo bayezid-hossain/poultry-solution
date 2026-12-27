@@ -2,6 +2,7 @@ import { Icon } from "@/components/ui/icon";
 import { BirdyLoader } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
 import { trpc } from "@/lib/trpc";
+import { router } from "expo-router";
 import { CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Trash2 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, TouchableOpacity, View } from "react-native";
@@ -53,12 +54,30 @@ export function CycleRowAccordion({ cycle, isLast, onRefresh }: CycleRowAccordio
         <View className={`${!isLast ? 'border-b border-border/10' : ''}`}>
             <ConfirmModal
                 visible={isConfirmOpen}
-                title="Delete Sales History?"
-                description={cycle.isEnded
-                    ? "This will delete the sale records for this batch. Batch stats and status will NOT be changed."
-                    : "This will delete ALL sales records for this cycle and revert stats (mortality/population). This cannot be undone."}
-                confirmText="Delete"
+                title="⚠ Delete ALL sales of this cycle?"
+                description=""
+                descriptionNode={
+                    <View className="mt-3 gap-2">
+                        <Text className="text-sm text-destructive font-bold text-center leading-5">
+                            {`Every sale of this cycle will be deleted (${cycle.sales.length} ${cycle.sales.length === 1 ? "sale" : "sales"}), not just this one. This cannot be undone.`}
+                        </Text>
+                        <Text className="text-sm text-muted-foreground text-center leading-5">
+                            {cycle.isEnded
+                                ? "The cycle's stats and status stay the same."
+                                : "Birds out and mortality go back to before the sales."}
+                        </Text>
+                        <Text className="text-xs text-muted-foreground text-center leading-5">
+                            Wrong numbers? Adjust the sale instead of deleting.
+                        </Text>
+                    </View>
+                }
+                confirmText={`Delete all ${cycle.sales.length} ${cycle.sales.length === 1 ? "sale" : "sales"}`}
                 cancelText="Keep"
+                secondaryText="Adjust instead"
+                onSecondary={() => {
+                    setIsConfirmOpen(false);
+                    router.push(`/cycle/${cycle.id}` as any);
+                }}
                 destructive
                 isLoading={deleteMutation.isPending}
                 onConfirm={onConfirmDelete}

@@ -4,7 +4,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { trpc } from "@/lib/trpc";
-import { MapPin, Phone, User, X } from "lucide-react-native";
+import { Hash, MapPin, Phone, User, X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, TextInput, View } from "react-native";
 import { toast } from "sonner-native";
@@ -15,6 +15,7 @@ interface EditFarmerModalProps {
         name: string;
         location?: string | null;
         mobile?: string | null;
+        code?: string | null;
         organizationId: string;
     };
     open: boolean;
@@ -31,21 +32,26 @@ export function EditFarmerModal({
     const [name, setName] = useState(farmer.name);
     const [location, setLocation] = useState(farmer.location || "");
     const [mobile, setMobile] = useState(farmer.mobile || "");
+    const [code, setCode] = useState(farmer.code || "");
+    const utils = trpc.useUtils();
 
     const nameRef = useRef<TextInput>(null);
     const locationRef = useRef<TextInput>(null);
     const mobileRef = useRef<TextInput>(null);
+    const codeRef = useRef<TextInput>(null);
 
     useEffect(() => {
         if (open) {
             setName(farmer.name);
             setLocation(farmer.location || "");
             setMobile(farmer.mobile || "");
+            setCode(farmer.code || "");
         }
     }, [open, farmer]);
 
     const mutation = trpc.officer.farmers.updateProfile.useMutation({
         onSuccess: () => {
+            utils.officer.money.invalidate();
             onOpenChange(false);
             onSuccess?.();
         },
@@ -65,6 +71,8 @@ export function EditFarmerModal({
             orgId: farmer.organizationId,
             location: location || null,
             mobile: mobile || null,
+            // Only send code when edited, so screens that don't load it never clear it.
+            ...(code.trim() !== (farmer.code ?? "") ? { code: code.trim() || null } : {}),
         });
     };
 
@@ -119,6 +127,7 @@ export function EditFarmerModal({
                     />
                 </View>
 
+
                 <View className="gap-2">
                     <View className="flex-row items-center gap-1 ml-1">
                         <Icon as={Phone} size={14} className="text-muted-foreground" />
@@ -132,11 +141,28 @@ export function EditFarmerModal({
                         onChangeText={setMobile}
                         className="h-12 bg-muted/30 border-border/50"
                         returnKeyType="next"
-                        onSubmitEditing={handleSubmit}
+                        onSubmitEditing={() => codeRef.current?.focus()}
                     />
                     <Text className="text-[10px] text-muted-foreground ml-1">
                         Format: 013XXXXXXXX to 019XXXXXXXX
                     </Text>
+                </View>
+
+                <View className="gap-2 mt-6">
+                    <View className="flex-row items-center gap-1 ml-1">
+                        <Icon as={Hash} size={14} className="text-muted-foreground" />
+                        <Text className="text-sm font-bold text-foreground">Farmer code</Text>
+                    </View>
+                    <Input
+                        ref={codeRef}
+                        placeholder="e.g. 3014 (leave empty if none)"
+                        value={code}
+                        onChangeText={setCode}
+                        autoCapitalize="characters"
+                        className="h-12 bg-muted/30 border-border/50"
+                        returnKeyType="done"
+                        onSubmitEditing={handleSubmit}
+                    />
                 </View>
 
 

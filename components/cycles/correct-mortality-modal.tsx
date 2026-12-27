@@ -115,7 +115,7 @@ export function CorrectMortalityModal({
                 </Button>
             </View>
 
-            <View className="p-6 pt-2">
+            <View className="p-6 pt-2 shrink">
                 {isLoading ? (
                     <View className="py-12 items-center justify-center">
                         <BirdyLoader size={48} color={"#10b981"} />

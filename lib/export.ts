@@ -858,14 +858,20 @@ export function buildExcelWorksheet({ title, subtitle, summaryData, rawDataTable
  * Generates an Excel file and returns its URI
  */
 export async function generateExcel(options: ExcelExportOptions): Promise<string> {
-    try {
-        const worksheet = buildExcelWorksheet(options);
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
+    const worksheet = buildExcelWorksheet(options);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
+    return saveWorkbook(workbook, options.title);
+}
 
+/**
+ * Writes a workbook to the dated documents folder as .xlsx and returns its URI
+ */
+export async function saveWorkbook(workbook: XLSX.WorkBook, title: string): Promise<string> {
+    try {
         const wbout = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
         const uint8Array = new Uint8Array(wbout);
-        const safeBaseName = sanitizeFileName(options.title);
+        const safeBaseName = sanitizeFileName(title);
         const datePath = getDatePath();
         const parentDir = await ensureInternalDirectory(Paths.document, datePath);
         const fileName = await getVersionedFileName(parentDir, safeBaseName, 'xlsx');

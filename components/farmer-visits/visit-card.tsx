@@ -12,6 +12,8 @@ export type VisitListItem = {
     visitDate: string;
     farmerName: string;
     farmerLocation: string | null;
+    /** Officer who owns the farm. Shown to managers only. */
+    officerName?: string | null;
     cycleName: string;
     age: number;
     docCount: number;
@@ -33,9 +35,11 @@ interface VisitCardProps {
     item: VisitListItem;
     onPress: () => void;
     onDelete: () => void;
+    /** Manager mode: show which officer the visit belongs to. */
+    showOfficer?: boolean;
 }
 
-export function VisitCard({ item, onPress, onDelete }: VisitCardProps) {
+export function VisitCard({ item, onPress, onDelete, showOfficer }: VisitCardProps) {
     const [y, m, d] = item.visitDate.split("-");
 
     const copy = async () => {
@@ -81,6 +85,9 @@ export function VisitCard({ item, onPress, onDelete }: VisitCardProps) {
                     <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                         {item.cycleName}{item.farmerLocation ? `, ${item.farmerLocation}` : ""}
                     </Text>
+                    {showOfficer && item.officerName ? (
+                        <Text className="text-xs font-bold text-blue-500 mt-0.5" numberOfLines={1}>Officer: {item.officerName}</Text>
+                    ) : null}
                 </View>
                 <View className="bg-primary/10 px-2.5 py-1 rounded-full">
                     <Text className="text-xs font-bold text-primary">{`${d}/${m}/${y}`}</Text>

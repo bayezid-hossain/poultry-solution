@@ -1,4 +1,5 @@
 /// <reference types="nativewind/types" />
+import { MoneyAlertCard } from "@/components/money/money-alert-card";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { BirdyLoader, LoadingState } from "@/components/ui/loading-state";
 import { Text } from "@/components/ui/text";
+import { useGlobalFilter } from "@/context/global-filter-context";
 import { trpc } from "@/lib/trpc";
 import { router } from "expo-router";
 import { Activity, Bird, Building2, ChevronDown, ChevronRight, ChevronUp, Users, Wheat } from "lucide-react-native";
@@ -16,6 +18,7 @@ import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 export default function OverviewScreen() {
     const { data: membership } = trpc.auth.getMyMembership.useQuery();
     const orgId = membership?.orgId ?? "";
+    const { selectedOfficerId } = useGlobalFilter();
 
     const { data: stats, isLoading: statsLoading, refetch: refetchStats } = trpc.management.analytics.getDashboardStats.useQuery(
         { orgId },
@@ -80,6 +83,8 @@ export default function OverviewScreen() {
                 className="flex-1"
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
             >
+                <MoneyAlertCard officerId={selectedOfficerId} />
+
                 {/* Header */}
                 <View className="flex-row items-center gap-3 mb-6">
                     <View className="w-12 h-12 rounded-2xl bg-primary/10 items-center justify-center">

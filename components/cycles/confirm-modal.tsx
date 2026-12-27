@@ -10,24 +10,30 @@ interface ConfirmModalProps {
     visible: boolean;
     title: string;
     description: string;
+    descriptionNode?: React.ReactNode;
     confirmText?: string;
     cancelText?: string;
     onConfirm: () => void;
     onCancel: () => void;
     destructive?: boolean;
     isLoading?: boolean;
+    secondaryText?: string;
+    onSecondary?: () => void;
 }
 
 export function ConfirmModal({
     visible,
     title,
     description,
+    descriptionNode,
     confirmText = "Confirm",
     cancelText = "Cancel",
     onConfirm,
     onCancel,
     destructive = false,
     isLoading = false,
+    secondaryText,
+    onSecondary,
 }: ConfirmModalProps) {
     return (
         <BottomSheetModal open={visible} onOpenChange={(v) => !v && onCancel()}>
@@ -47,9 +53,11 @@ export function ConfirmModal({
                 </Text>
 
                 {/* Description */}
-                <Text className="text-sm text-muted-foreground text-center mt-3 leading-5">
-                    {description}
-                </Text>
+                {descriptionNode ?? (
+                    <Text className="text-sm text-muted-foreground text-center mt-3 leading-5">
+                        {description}
+                    </Text>
+                )}
 
                 {/* Buttons */}
                 <View className="flex-row gap-3 mt-6">
@@ -61,6 +69,18 @@ export function ConfirmModal({
                             {cancelText}
                         </Text>
                     </Pressable>
+
+                    {secondaryText && onSecondary ? (
+                        <Pressable
+                            onPress={onSecondary}
+                            disabled={isLoading}
+                            className="flex-1 py-3 rounded-2xl bg-amber-500/15 items-center justify-center"
+                        >
+                            <Text className="font-bold text-amber-600 uppercase tracking-wider text-xs">
+                                {secondaryText}
+                            </Text>
+                        </Pressable>
+                    ) : null}
 
                     <Button
                         onPress={onConfirm}

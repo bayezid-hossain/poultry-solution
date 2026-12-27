@@ -1,7 +1,7 @@
 import { useTheme } from "@/context/theme-context";
 import { trpc } from "@/lib/trpc";
 import { Tabs } from "expo-router";
-import { ClipboardList, Home, LayoutDashboard, Repeat, ShoppingCart, Users } from "lucide-react-native";
+import { ClipboardList, Home, LayoutDashboard, Repeat, ShoppingCart, Users, Wallet } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 
@@ -37,7 +37,8 @@ export default function TabsLayout() {
                 name="index"
                 options={{
                     title: "Home",
-                    href: isManagement ? null : "/",
+                    // Home lives in the drawer as "Dashboard"; the route stays, only the tab is hidden.
+                    href: null,
                     tabBarIcon: ({ color, size }) => <Home color={color} size={size} />,
                 }}
             />
@@ -75,6 +76,13 @@ export default function TabsLayout() {
                 options={{
                     title: "Sales",
                     tabBarIcon: ({ color, size }) => <ShoppingCart color={color} size={size} />,
+                }}
+            />
+            <Tabs.Screen
+                name="money"
+                options={{
+                    title: "Money",
+                    tabBarIcon: ({ color, size }) => <Wallet color={color} size={size} />,
                 }}
             />
         </Tabs>

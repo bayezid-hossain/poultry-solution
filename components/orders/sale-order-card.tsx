@@ -1,6 +1,7 @@
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { saleOrderMessage } from "@/lib/sale-order-message";
 import { format } from "date-fns";
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from "expo-router";
@@ -31,43 +32,7 @@ export function SaleOrderCard({
 
     const generateCopyText = () => {
         const orderDateStr = format(new Date(order.orderDate), "dd MMM yyyy");
-        let text = `Date:  ${orderDateStr}\n`;
-        text += `Broiler Sale Plan for ${order.branchName || "___"} Branch\n\n`;
-
-        let farmCounter = 1;
-        let grandTotalWeight = 0;
-        let grandTotalDoc = 0;
-
-        order.items?.forEach((item: any) => {
-            const weight = Number(item.totalWeight) || 0;
-            const doc = Number(item.totalDoc) || 0;
-            if (doc <= 0 && weight <= 0) return;
-
-            text += `${farmCounter}. ${item.farmer.name} \n`;
-            if (item.farmer.location) text += `Location: ${item.farmer.location} \n`;
-            text += `Total: ${weight} kg.\n`;
-            text += `Total: ${doc} PCs \n`;
-            if (item.avgWeight) text += `Avg: ${item.avgWeight}kg \n`;
-            if (Number(item.age) > 0) text += `Age: ${item.age} days\n`;
-            if (item.farmer.mobile) {
-                let formattedMobile = item.farmer.mobile;
-                if (formattedMobile.startsWith("0")) {
-                    formattedMobile = "+880 " + formattedMobile.substring(1);
-                }
-                text += `Mobile:  ${formattedMobile}\n`;
-            }
-            text += `\n`;
-
-            grandTotalWeight += weight;
-            grandTotalDoc += doc;
-            farmCounter++;
-        });
-
-        text += `\nTotal Weight: ${grandTotalWeight} kg  \n`;
-        text += `Total Birds : ${grandTotalDoc} PCs \n`;
-        text += `\nThanks`;
-
-        return text;
+        return saleOrderMessage({ dateStr: orderDateStr, branchName: order.branchName, items: order.items ?? [] });
     };
 
     const handleCopy = () => {

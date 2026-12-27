@@ -19,6 +19,7 @@ const createFarmerSchema = z.object({
     initialStock: z.string().regex(/^\d*\.?\d*$/, { message: "Must be a valid number" }),
     initialStockFeedType: z.string().optional(),
     location: z.string().max(200).optional().or(z.literal("")),
+    code: z.string().max(40).optional().or(z.literal("")),
     mobile: z.string().regex(/^(?:\+?88)?01[3-9]\d{8}$/, "Invalid mobile number").optional().or(z.literal(""))
 });
 
@@ -41,6 +42,7 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
             initialStock: "0",
             initialStockFeedType: "",
             location: "",
+            code: "",
             mobile: ""
         },
     });
@@ -48,12 +50,14 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
     const nameRef = useRef<TextInput>(null);
     const mobileRef = useRef<TextInput>(null);
     const locationRef = useRef<TextInput>(null);
+    const codeRef = useRef<TextInput>(null);
     const stockRef = useRef<TextInput>(null);
 
     const createMutation = trpc.officer.farmers.create.useMutation({
         onSuccess: () => {
             toast.success("Farmer registered successfully");
             utils.officer.farmers.listWithStock.invalidate();
+            utils.officer.money.list.invalidate();
             onOpenChange(false);
             reset();
             onSuccess?.();
@@ -78,6 +82,7 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
             orgId: membership.orgId,
             location,
             mobile,
+            code: values.code?.trim() || null,
         });
     };
 
@@ -134,11 +139,31 @@ export function RegisterFarmerModal({ open, onOpenChange, onSuccess }: RegisterF
                                     keyboardType="phone-pad"
                                     className={`bg-muted/30 h-12 px-4 rounded-xl ${errors.mobile ? 'border-destructive' : 'border-border/50'}`}
                                     returnKeyType="next"
-                                    onSubmitEditing={() => locationRef.current?.focus()}
+                                    onSubmitEditing={() => codeRef.current?.focus()}
                                 />
                             )}
                         />
                         {errors.mobile && <Text className="text-[10px] text-destructive mt-1 ml-1">{errors.mobile.message}</Text>}
+                    </View>
+
+                    <View>
+                        <Text className="text-sm font-bold text-foreground mb-1.5 ml-1">Farmer code (optional)</Text>
+                        <Controller
+                            control={control}
+                            name="code"
+                            render={({ field: { onChange, value } }) => (
+                                <Input
+                                    ref={codeRef}
+                                    placeholder="e.g. 3014"
+                                    value={value || ""}
+                                    onChangeText={onChange}
+                                    autoCapitalize="characters"
+                                    className="bg-muted/30 h-12 px-4 rounded-xl border border-border/50"
+                                    returnKeyType="next"
+                                    onSubmitEditing={() => locationRef.current?.focus()}
+                                />
+                            )}
+                        />
                     </View>
 
                     <View>
