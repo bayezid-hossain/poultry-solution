@@ -25,7 +25,7 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
 - Same fields and checks as Security money: amount, date, bank (required), from bank + bank note, branch, bank charge, note.
 - The message is the same as Security money's, except the last line is `Purpose : Broiler Sale.`
 - Saving it does **not** change `farmer.securityMoney`.
-- Ledger effect is −, the same as Security money. In the statement and Excel it is a **Receipt** row.
+- Ledger effect is −, the same as Security money. In the statement and Excel it is a plain **Receipt** row, exactly like a security money receipt (no "Broiler sale" text; that wording is only in the message).
 
 ### Security money (`security_money`, −)
 - Unchanged, including the `farmer.securityMoney` update and the message.
@@ -34,7 +34,7 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
 
 - **`Purpose` type:** `"broiler_sale" | "security_money" | "deposit"`. It lives in `modules/money/lib/ledger.ts` and in the type on the `db/schema.ts` column. The column is text, so the type change needs no DDL.
 - **`signedAmount` / `entryAmount`:** `deposit` behaves like `security_money`, using the typed amount with a − sign.
-- **`buildStatement`:** a `deposit` entry is a Receipt. Its description follows the existing receipt style, with "Broiler sale" as the purpose text.
+- **`buildStatement`:** a `deposit` entry is a Receipt with the same fields as a security receipt (description stays empty). No code change is needed beyond the type, because every non-sale entry already becomes a Receipt.
 - **`entryInput`** (`modules/money/server/schemas.ts`):
   - `broiler_sale`: drops the bank fields and keeps `saleEventIds` (min 1), `orderNo`, `entryDate` and `note`. The array stays so old multi-sale entries can still be edited. The app sends one id for new entries.
   - `deposit`: new, the same shape as `security_money`.
@@ -44,8 +44,11 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
   - On update of an old broiler sale, bank columns are left untouched.
   - The `farmer.securityMoney` adjustment code path stays limited to `security_money`.
   - Revert and history: a deposit is treated like security money, minus the security-deposit update.
-- **DDL:** `ALTER TABLE money_entries ALTER COLUMN bank_code DROP NOT NULL;`, plus `bankCode` without `.notNull()` in `db/schema.ts`. This is a new script in `scripts/` with the usual `ep-dark-shape` / `ALLOW_PROD` guard. In prod it runs only at release time, after a backup.
-- **Can ask:** remove `canAsk` from the server's list and farmer output, along with `docPriceCache` / `docPriceFor` use there, if nothing else uses them. Keep `canAskDoc` in `ledger.ts` as a pure helper the app imports.
+- **DDL:**
+  - `ALTER TABLE money_entries ALTER COLUMN bank_code DROP NOT NULL;`, plus `bankCode` without `.notNull()` in `db/schema.ts`. The column is required today; a broiler sale entry no longer has a bank, so it must be allowed to be empty.
+  - `ALTER TABLE member ADD COLUMN can_ask_price numeric NOT NULL DEFAULT 50;` (see section 4).
+  - Both statements go in one script in `scripts/` with the usual `ep-dark-shape` / `ALLOW_PROD` guard. In prod it runs only at release time, after a backup.
+- **Can ask:** the server keeps computing `canAsk`, but with the officer's `member.can_ask_price` instead of the price policy (`docPriceCache` / `docPriceFor` are replaced by a lookup of that column). The farmer output returns the price used, as today's `docPrice`.
 
 ## 3. Money tab: chip totals (option C)
 
@@ -61,12 +64,12 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
 
 ## 4. Can ask price
 
-- A chip `Can ask @ ৳50` on the Money tab, next to Date range. Tapping it opens a small sheet with a numeric input, Save, and a "Reset to 50" link.
-- Stored on the device with AsyncStorage under the key `money.canAskPrice`. Values must be > 0; the default is 50.
-- Exposed through a small hook, `useCanAskPrice()`, that returns `[price, setPrice]`.
-- The app computes Can ask with `canAskDoc(balance, price)`. Two places use it:
-  - the farmer cards in the list;
-  - the farmer page line: "In advance: can still ask for N DOC at ৳P".
+- Stored in the database: new column `member.can_ask_price` (numeric, default 50). It belongs to the officer who owns the farmer.
+- Officers: a chip `Can ask @ ৳50` on the Money tab, next to Date range. Tapping it opens a small sheet with a numeric input (must be > 0), Save, and "Reset to 50".
+- New procedure `officer.money.setCanAskPrice({ orgId, price })` updates the caller's own member row. Afterwards the list and farmer queries are invalidated.
+- Managers see each farmer's Can ask computed with that farmer's officer's price. The chip is read-only for managers and is shown only when one officer is filtered.
+- `money.list` returns the caller's (or the filtered officer's) price so the chip can show it.
+- The farmer page line is unchanged in format: "In advance: can still ask for N DOC at ৳P", with P = officer's price.
 
 ## 5. Not changing
 
@@ -81,9 +84,9 @@ Security money flow, opening balance, statements' date range, Excel layout (othe
 - **App check script:**
   - `entryMessage` with purpose `deposit` ends in `Purpose : Broiler Sale.`;
   - `takaShort` cases;
-  - `canAskDoc` at 50.
+  - (Can ask is server-side: the backend check script asserts `canAskDoc(-100000, 50) === 2000`.)
 - **Typecheck** both repos. Ignore the known pre-existing errors.
 - **Emulator run-through on the demo backend.** Run the DDL on the dev DB first. Then:
   - add a broiler sale (one sale), a deposit and a security entry;
   - check the balance, the statement, and that the farmer's security deposit changes only for the security entry;
-  - change the Can ask price and see the cards update.
+  - change the Can ask price and see the cards update, and see it persist after an app restart.
