@@ -25,6 +25,14 @@ export function SalePickList({ farmerId, entryId, selected, onChange }: SalePick
     );
     const sales = useMemo(() => (query.data ?? []) as AvailableSale[], [query.data]);
 
+    // One sale per entry. An old entry holding several can drop them one by one, or switch to another.
+    const pick = (s: AvailableSale) =>
+        onChange(
+            selected.length > 1 && selected.includes(s.saleEventId)
+                ? sales.filter((x) => x.saleEventId !== s.saleEventId && selected.includes(x.saleEventId))
+                : [s],
+        );
+
     // Keep the parent's picked rows in step with fresh data (amounts can change after a sale edit).
     useEffect(() => {
         if (!query.data || selected.length === 0) return;
@@ -49,7 +57,7 @@ export function SalePickList({ farmerId, entryId, selected, onChange }: SalePick
                 return (
                     <Pressable
                         key={s.saleEventId}
-                        onPress={() => onChange([s])}
+                        onPress={() => pick(s)}
                         className={`flex-row items-center gap-3 px-3 py-3 mb-2 rounded-2xl border ${on ? "border-destructive/50 bg-destructive/5" : "border-border bg-card"}`}
                     >
                         <View className={`w-5 h-5 rounded-full border-2 items-center justify-center ${on ? "border-destructive" : "border-muted-foreground"}`}>
