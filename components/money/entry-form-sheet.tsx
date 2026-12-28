@@ -1,11 +1,11 @@
 import { BankPickerSheet } from "@/components/money/bank-picker-sheet";
 import { BranchInput } from "@/components/money/branch-input";
 import { monoFont } from "@/components/money/entry-message-sheet";
-import { SalesPickerSheet } from "@/components/money/sales-picker-sheet";
+import { SalePickList } from "./sale-pick-list";
 import { ConfirmModal } from "@/components/cycles/confirm-modal";
 import { BottomSheetModal } from "@/components/ui/bottom-sheet-modal";
 import { bankByCode } from "@/lib/money/banks";
-import { taka, takaBD } from "@/lib/money/format";
+import { takaBD } from "@/lib/money/format";
 import { entryMessage } from "@/lib/money/message";
 import { useMoneyApi } from "@/lib/use-money-api";
 import DateTimePicker from "@react-native-community/datetimepicker";
@@ -21,12 +21,19 @@ interface EntryFormSheetProps {
     farmer: { id: string; name: string; code: string | null };
     /** A statement row to edit; omit (or null) for a new entry. */
     editing?: FarmerRow | null;
-    onSaved: (message: string) => void;
+    /** `null` means a broiler sale: there is no message to show. */
+    onSaved: (message: string | null) => void;
     onClose: () => void;
 }
 
 const BANK_NOTES = ["NPSB", "BFTN", "EFTN", "RTGS"] as const;
 type BankNote = (typeof BANK_NOTES)[number];
+
+const TABS: { key: Purpose; label: string }[] = [
+    { key: "broiler_sale", label: "Broiler sale" },
+    { key: "deposit", label: "Deposit" },
+    { key: "security_money", label: "Security" },
+];
 
 /** "1,00,000" / "100000" / "1250.5" → number, or null when empty or not a number. */
 const parseAmount = (s: string): number | null => {
@@ -42,7 +49,7 @@ const Label = ({ children }: { children: React.ReactNode }) => (
 
 const fieldBox = "h-12 flex-row items-center justify-between px-3 rounded-xl border border-border bg-card";
 
-/** One form for both purposes: Broiler sale (+, picks sales) and Security money (−, typed amount). */
+/** One form, three tabs: Broiler sale (+, picks a sale), Deposit and Security money (−, typed amount and bank). */
 export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: EntryFormSheetProps) {
     const { orgId, api, utils } = useMoneyApi();
     const editEntry = editing?.entry ?? null;
@@ -59,7 +66,6 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
     const [orderNo, setOrderNo] = useState("");
     const [note, setNote] = useState("");
 
-    const [salesOpen, setSalesOpen] = useState(false);
     const [bankPicker, setBankPicker] = useState<"bank" | "from" | null>(null);
     const [showDate, setShowDate] = useState(false);
     const [confirmOlder, setConfirmOlder] = useState(false);
@@ -75,7 +81,7 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                 cycleName: null, doc: null, olderThanCutoff: false, inThisEntry: true,
             })),
         );
-        setAmountText(e?.purpose === "security_money" && e.amount != null ? String(e.amount) : "");
+        setAmountText(e && e.purpose !== "broiler_sale" && e.amount != null ? String(e.amount) : "");
         setDate(e ? new Date(e.entryDate) : new Date());
         setBankCode(e?.bankCode ?? null);
         setFromBankCode(e?.fromBankCode ?? null);
@@ -84,7 +90,6 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
         setBranchName(e?.branchName ?? "");
         setOrderNo(e?.orderNo ?? "");
         setNote(e?.note ?? "");
-        setSalesOpen(false);
         setBankPicker(null);
         setShowDate(false);
         // Only when opening (or switching the entry being edited).
@@ -93,21 +98,22 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
 
     const isSale = purpose === "broiler_sale";
     const salesTotal = sales.reduce((sum, s) => sum + s.amount, 0);
-    const salesKg = sales.reduce((sum, s) => sum + s.kg, 0);
     const typedAmount = parseAmount(amountText);
     const amount = isSale ? salesTotal : typedAmount ?? 0;
     const bankCharge = parseAmount(bankChargeText);
+    // A broiler sale is dated by its sale; the newest one when an old entry holds several.
+    const saleDate = sales.length ? new Date(Math.max(...sales.map((s) => new Date(s.saleDate).getTime()))) : null;
 
     const problem = useMemo(() => {
-        if (isSale && sales.length === 0) return "Pick at least one sale";
-        if (!isSale && !(typedAmount != null && typedAmount > 0)) return "Enter the amount";
+        if (isSale) return sales.length === 0 ? "Pick a sale" : null;
+        if (!(typedAmount != null && typedAmount > 0)) return "Enter the amount";
         if (!bankCode) return "Pick the bank";
         if (fromBankCode && !bankNote) return "Pick NPSB, BFTN, EFTN or RTGS";
         if (bankChargeText.trim() && (bankCharge == null || bankCharge < 0)) return "Bank charge must be a number";
         return null;
     }, [isSale, sales.length, typedAmount, bankCode, fromBankCode, bankNote, bankChargeText, bankCharge]);
 
-    const message = entryMessage({
+    const message = isSale ? null : entryMessage({
         date, farmerCode: farmer.code, accountName: farmer.name, amount,
         bankCharge: bankCharge && bankCharge > 0 ? bankCharge : null,
         bankCode: bankCode ?? "", fromBankCode, bankNote: fromBankCode ? bankNote : null,
@@ -128,7 +134,6 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
         if (err.data?.code === "CONFLICT") {
             // A picked sale was just added elsewhere: reload the list and let the officer pick again.
             utils.availableSales.invalidate();
-            setSalesOpen(true);
         }
     };
     const submitting = useRef(false);
@@ -140,18 +145,14 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
     const submit = () => {
         if (submitting.current) return;
         submitting.current = true;
-        const common = {
-            entryDate: date,
-            bankCode: bankCode!,
-            fromBankCode,
-            bankNote: fromBankCode ? bankNote : null,
-            bankCharge: bankCharge && bankCharge > 0 ? bankCharge : null,
-            branchName: branchName.trim() || null,
-            note: note.trim() || null,
-        };
         const entry = isSale
-            ? { purpose: "broiler_sale" as const, saleEventIds: sales.map((s) => s.saleEventId), orderNo: orderNo.trim() || null, ...common }
-            : { purpose: "security_money" as const, amount: typedAmount!, ...common };
+            ? { purpose: "broiler_sale" as const, entryDate: saleDate!, saleEventIds: sales.map((s) => s.saleEventId), orderNo: orderNo.trim() || null, note: note.trim() || null }
+            : {
+                purpose: purpose as "deposit" | "security_money", entryDate: date, amount: typedAmount!,
+                bankCode: bankCode!, fromBankCode, bankNote: fromBankCode ? bankNote : null,
+                bankCharge: bankCharge && bankCharge > 0 ? bankCharge : null,
+                branchName: branchName.trim() || null, note: note.trim() || null,
+            };
         if (editEntry) update.mutate({ orgId, entryId: editEntry.id, entry });
         else create.mutate({ orgId, farmerId: farmer.id, entry });
     };
@@ -165,8 +166,6 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
         }
         submit();
     };
-
-    const removeSale = (id: string) => setSales((cur) => cur.filter((s) => s.saleEventId !== id));
 
     const bankLabel = (code: string | null) => (code ? bankByCode(code)?.name ?? code : null);
 
@@ -198,68 +197,56 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                         </View>
                     </View>
 
-                    {/* Purpose */}
-                    <Label>Purpose</Label>
-                    <View className={`flex-row gap-2 mb-4 ${editEntry ? "opacity-60" : ""}`}>
-                        {(["broiler_sale", "security_money"] as const).map((p) => {
-                            const on = purpose === p;
-                            const tone = p === "broiler_sale"
-                                ? "border-destructive/50 bg-destructive/10"
-                                : "border-primary/50 bg-primary/10";
+                    {/* Type */}
+                    <View className={`flex-row p-1 mb-4 rounded-xl bg-muted ${editEntry ? "opacity-60" : ""}`}>
+                        {TABS.map((t) => {
+                            const on = purpose === t.key;
                             return (
                                 <Pressable
-                                    key={p}
+                                    key={t.key}
                                     disabled={!!editEntry}
-                                    onPress={() => setPurpose(p)}
-                                    className={`flex-1 items-center py-3 rounded-xl border ${on ? tone : "border-border bg-card"}`}
+                                    onPress={() => setPurpose(t.key)}
+                                    className={`flex-1 items-center py-2.5 rounded-lg ${on ? "bg-card" : ""}`}
                                 >
-                                    <Text
-                                        className={`text-sm font-bold ${on ? (p === "broiler_sale" ? "text-destructive" : "text-primary") : "text-muted-foreground"}`}
-                                    >
-                                        {p === "broiler_sale" ? "Broiler sale (+)" : "Security money (−)"}
-                                    </Text>
+                                    <Text className={`text-sm ${on ? "font-extrabold text-foreground" : "font-semibold text-muted-foreground"}`}>{t.label}</Text>
                                 </Pressable>
                             );
                         })}
                     </View>
                     {!!editEntry && (
-                        <Text className="text-xs text-muted-foreground -mt-2 mb-4 ml-0.5">Purpose can&apos;t be changed.</Text>
+                        <Text className="text-xs text-muted-foreground -mt-2 mb-4 ml-0.5">Type can&apos;t be changed.</Text>
                     )}
 
-                    {/* Sales or amount */}
                     {isSale ? (
                         <>
-                            <Label>Sales</Label>
-                            <Pressable onPress={() => setSalesOpen(true)} className="mb-4 px-3 py-3 rounded-xl border border-border bg-card">
-                                <View className="flex-row items-center justify-between">
-                                    <Text className={`text-sm ${sales.length ? "font-bold text-foreground" : "text-muted-foreground"}`}>
-                                        {sales.length
-                                            ? `${sales.length} ${sales.length === 1 ? "sale" : "sales"} · ${taka(salesKg)} kg`
-                                            : "Select sales"}
-                                    </Text>
-                                    <View className="flex-row items-center gap-1">
-                                        {sales.length > 0 && <Text className="text-sm font-bold text-destructive">{takaBD(salesTotal)}</Text>}
-                                        <ChevronDown size={16} color="#94a3b8" />
-                                    </View>
-                                </View>
-                                {sales.length > 0 && (
-                                    <View className="flex-row flex-wrap gap-1.5 mt-2.5">
-                                        {sales.map((s) => (
-                                            <Pressable
-                                                key={s.saleEventId}
-                                                onPress={() => removeSale(s.saleEventId)}
-                                                hitSlop={4}
-                                                className="flex-row items-center gap-1 pl-2.5 pr-1.5 py-1 rounded-full bg-muted"
-                                            >
-                                                <Text className="text-xs font-semibold text-foreground">
-                                                    {format(new Date(s.saleDate), "dd MMM")} · {takaBD(s.amount)}
-                                                </Text>
-                                                <X size={12} color="#94a3b8" />
-                                            </Pressable>
-                                        ))}
-                                    </View>
-                                )}
-                            </Pressable>
+                            <Label>Pick a sale</Label>
+                            <SalePickList
+                                farmerId={farmer.id}
+                                entryId={editEntry?.id}
+                                selected={sales.map((s) => s.saleEventId)}
+                                onChange={setSales}
+                            />
+
+                            <Label>Order no</Label>
+                            <TextInput
+                                value={orderNo}
+                                onChangeText={setOrderNo}
+                                placeholder="Optional"
+                                placeholderTextColor="#94a3b8"
+                                autoCorrect={false}
+                                autoCapitalize="characters"
+                                className="h-12 px-3 mb-4 rounded-xl border border-border bg-card text-sm text-foreground"
+                            />
+
+                            <Label>Note (personal)</Label>
+                            <TextInput
+                                value={note}
+                                onChangeText={setNote}
+                                placeholder="Only you see this"
+                                placeholderTextColor="#94a3b8"
+                                multiline
+                                className="min-h-12 px-3 py-3 mb-4 rounded-xl border border-border bg-card text-sm text-foreground"
+                            />
                         </>
                     ) : (
                         <>
@@ -272,84 +259,80 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                                 placeholderTextColor="#94a3b8"
                                 className="h-14 px-3 mb-4 rounded-xl border border-border bg-card text-2xl font-extrabold text-foreground"
                             />
-                        </>
-                    )}
 
-                    {/* Date + bank */}
-                    <View className="flex-row gap-2 mb-4">
-                        <View className="flex-1 min-w-0">
-                            <Label>Date</Label>
-                            <Pressable onPress={() => setShowDate(true)} className={fieldBox}>
-                                <Text className="text-sm text-foreground">{format(date, "dd/MM/yyyy")}</Text>
-                                <Calendar size={16} color="#94a3b8" />
-                            </Pressable>
-                        </View>
-                        <View className="flex-1 min-w-0">
-                            <Label>Bank name</Label>
-                            <Pressable onPress={() => setBankPicker("bank")} className={fieldBox}>
-                                <Text numberOfLines={1} className={`flex-1 text-sm ${bankCode ? "text-foreground" : "text-muted-foreground"}`}>
-                                    {bankCode ?? "Pick bank"}
-                                </Text>
-                                <ChevronDown size={16} color="#94a3b8" />
-                            </Pressable>
-                        </View>
-                    </View>
-                    {showDate && (
-                        <DateTimePicker
-                            value={date}
-                            mode="date"
-                            display="default"
-                            onChange={(_, d) => {
-                                setShowDate(false);
-                                if (d) setDate(d);
-                            }}
-                        />
-                    )}
-
-                    <View className="flex-row gap-2 mb-4">
-                        <View className="flex-1 min-w-0">
-                            <Label>From bank</Label>
-                            <Pressable onPress={() => setBankPicker("from")} className={fieldBox}>
-                                <Text numberOfLines={1} className={`flex-1 text-sm ${fromBankCode ? "text-foreground" : "text-muted-foreground"}`}>
-                                    {bankLabel(fromBankCode) ?? "Same bank"}
-                                </Text>
-                                {fromBankCode ? (
-                                    <Pressable onPress={() => { setFromBankCode(null); setBankNote(null); }} hitSlop={10}>
-                                        <X size={16} color="#94a3b8" />
-                                    </Pressable>
-                                ) : (
-                                    <ChevronDown size={16} color="#94a3b8" />
-                                )}
-                            </Pressable>
-                        </View>
-                        <View className="flex-1 min-w-0">
-                            <Label>Branch</Label>
-                            <BranchInput bankCode={bankCode} value={branchName} onChange={setBranchName} />
-                        </View>
-                    </View>
-
-                    {!!fromBankCode && (
-                        <>
-                            <Label>Bank note</Label>
+                            {/* Date + bank */}
                             <View className="flex-row gap-2 mb-4">
-                                {BANK_NOTES.map((n) => {
-                                    const on = bankNote === n;
-                                    return (
-                                        <Pressable
-                                            key={n}
-                                            onPress={() => setBankNote(n)}
-                                            className={`flex-1 items-center py-2.5 rounded-xl border ${on ? "border-primary/50 bg-primary/10" : "border-border bg-card"}`}
-                                        >
-                                            <Text className={`text-xs font-bold ${on ? "text-primary" : "text-muted-foreground"}`}>{n}</Text>
-                                        </Pressable>
-                                    );
-                                })}
+                                <View className="flex-1 min-w-0">
+                                    <Label>Date</Label>
+                                    <Pressable onPress={() => setShowDate(true)} className={fieldBox}>
+                                        <Text className="text-sm text-foreground">{format(date, "dd/MM/yyyy")}</Text>
+                                        <Calendar size={16} color="#94a3b8" />
+                                    </Pressable>
+                                </View>
+                                <View className="flex-1 min-w-0">
+                                    <Label>Bank name</Label>
+                                    <Pressable onPress={() => setBankPicker("bank")} className={fieldBox}>
+                                        <Text numberOfLines={1} className={`flex-1 text-sm ${bankCode ? "text-foreground" : "text-muted-foreground"}`}>
+                                            {bankCode ?? "Pick bank"}
+                                        </Text>
+                                        <ChevronDown size={16} color="#94a3b8" />
+                                    </Pressable>
+                                </View>
                             </View>
-                        </>
-                    )}
+                            {showDate && (
+                                <DateTimePicker
+                                    value={date}
+                                    mode="date"
+                                    display="default"
+                                    onChange={(_, d) => {
+                                        setShowDate(false);
+                                        if (d) setDate(d);
+                                    }}
+                                />
+                            )}
 
-                    <View className="flex-row gap-2 mb-4">
-                        <View className="flex-1 min-w-0">
+                            <View className="flex-row gap-2 mb-4">
+                                <View className="flex-1 min-w-0">
+                                    <Label>From bank</Label>
+                                    <Pressable onPress={() => setBankPicker("from")} className={fieldBox}>
+                                        <Text numberOfLines={1} className={`flex-1 text-sm ${fromBankCode ? "text-foreground" : "text-muted-foreground"}`}>
+                                            {bankLabel(fromBankCode) ?? "Same bank"}
+                                        </Text>
+                                        {fromBankCode ? (
+                                            <Pressable onPress={() => { setFromBankCode(null); setBankNote(null); }} hitSlop={10}>
+                                                <X size={16} color="#94a3b8" />
+                                            </Pressable>
+                                        ) : (
+                                            <ChevronDown size={16} color="#94a3b8" />
+                                        )}
+                                    </Pressable>
+                                </View>
+                                <View className="flex-1 min-w-0">
+                                    <Label>Branch</Label>
+                                    <BranchInput bankCode={bankCode} value={branchName} onChange={setBranchName} />
+                                </View>
+                            </View>
+
+                            {!!fromBankCode && (
+                            <>
+                                    <Label>Bank note</Label>
+                                    <View className="flex-row gap-2 mb-4">
+                                        {BANK_NOTES.map((n) => {
+                                            const on = bankNote === n;
+                                            return (
+                                                <Pressable
+                                                    key={n}
+                                                    onPress={() => setBankNote(n)}
+                                                    className={`flex-1 items-center py-2.5 rounded-xl border ${on ? "border-primary/50 bg-primary/10" : "border-border bg-card"}`}
+                                                >
+                                                    <Text className={`text-xs font-bold ${on ? "text-primary" : "text-muted-foreground"}`}>{n}</Text>
+                                                </Pressable>
+                                            );
+                                        })}
+                                    </View>
+                                </>
+                            )}
+
                             <Label>Bank charge</Label>
                             <TextInput
                                 value={bankChargeText}
@@ -357,39 +340,25 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                                 keyboardType="decimal-pad"
                                 placeholder="0"
                                 placeholderTextColor="#94a3b8"
-                                className="h-12 px-3 rounded-xl border border-border bg-card text-sm text-foreground"
+                                className="h-12 px-3 mb-4 rounded-xl border border-border bg-card text-sm text-foreground"
                             />
-                        </View>
-                        {isSale && (
-                            <View className="flex-1 min-w-0">
-                                <Label>Order no</Label>
-                                <TextInput
-                                    value={orderNo}
-                                    onChangeText={setOrderNo}
-                                    placeholder="Optional"
-                                    placeholderTextColor="#94a3b8"
-                                    autoCorrect={false}
-                                    autoCapitalize="characters"
-                                    className="h-12 px-3 rounded-xl border border-border bg-card text-sm text-foreground"
-                                />
+
+                            <Label>Note (personal)</Label>
+                            <TextInput
+                                value={note}
+                                onChangeText={setNote}
+                                placeholder="Only you see this"
+                                placeholderTextColor="#94a3b8"
+                                multiline
+                                className="min-h-12 px-3 py-3 mb-4 rounded-xl border border-border bg-card text-sm text-foreground"
+                            />
+
+                            <Label>Message</Label>
+                            <View className="p-4 rounded-2xl border border-border bg-muted/40">
+                                <Text style={{ fontFamily: monoFont }} className="text-xs leading-5 text-foreground">{message!}</Text>
                             </View>
-                        )}
-                    </View>
-
-                    <Label>Note (personal)</Label>
-                    <TextInput
-                        value={note}
-                        onChangeText={setNote}
-                        placeholder="Only you see this"
-                        placeholderTextColor="#94a3b8"
-                        multiline
-                        className="min-h-12 px-3 py-3 mb-4 rounded-xl border border-border bg-card text-sm text-foreground"
-                    />
-
-                    <Label>Message</Label>
-                    <View className="p-4 rounded-2xl border border-border bg-muted/40">
-                        <Text style={{ fontFamily: monoFont }} className="text-xs leading-5 text-foreground">{message}</Text>
-                    </View>
+                        </>
+                    )}
                 </ScrollView>
 
                 <View className="px-4 pt-3 pb-6 border-t border-border bg-card">
@@ -403,24 +372,13 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                             <ActivityIndicator color="#fff" />
                         ) : (
                             <Text className="text-base font-extrabold text-white">
-                                Save · {isSale ? "+" : "−"}{takaBD(amount)}
+                                {isSale ? `${editEntry ? "Save" : "Add sale"} · +${takaBD(amount)}` : `Save · −${takaBD(amount)}`}
                             </Text>
                         )}
                     </Pressable>
                 </View>
             </View>
 
-            <SalesPickerSheet
-                open={salesOpen}
-                farmerId={farmer.id}
-                entryId={editEntry?.id}
-                selected={sales.map((s) => s.saleEventId)}
-                onDone={(_, picked) => {
-                    setSales(picked);
-                    setSalesOpen(false);
-                }}
-                onClose={() => setSalesOpen(false)}
-            />
             <BankPickerSheet
                 open={bankPicker !== null}
                 title={bankPicker === "from" ? "From bank" : "Bank name"}

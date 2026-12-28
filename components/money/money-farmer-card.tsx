@@ -64,7 +64,7 @@ export function MoneyFarmerCard({ item, canEdit, onOpen, onEditCode, onNewEntry 
                     ) : (
                         <>
                             <Text className={`text-[15px] font-extrabold ${balance > 0 ? "text-destructive" : "text-primary"}`}>
-                                {takaBD(balance)}
+                                {balance < 0 ? "−" : ""}{takaBD(balance)}
                             </Text>
                             <Text className="text-[10px] text-muted-foreground">{balance > 0 ? "to collect" : "in advance"}</Text>
                         </>
@@ -76,7 +76,7 @@ export function MoneyFarmerCard({ item, canEdit, onOpen, onEditCode, onNewEntry 
             <View className="mt-2.5 flex-row items-center gap-1.5 border-t border-border/50 pt-2.5">
                 {item.canAsk != null && (
                     <View className="rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5">
-                        <Text className="text-[10px] font-bold text-primary">Can ask {num(item.canAsk)}</Text>
+                        <Text className="text-[10px] font-bold text-primary">Eligible: {num(item.canAsk)} DOC</Text>
                     </View>
                 )}
                 <View className="flex-shrink rounded-md border border-border/50 bg-muted/50 px-1.5 py-0.5">

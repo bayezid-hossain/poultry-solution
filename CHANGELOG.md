@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.0.69] - 2026-12-28
+
+### Changed
+- Money info: new entries have three tabs: Broiler sale, Deposit and Security money
+- Broiler sale: pick one recent sale; no bank details and no message
+- Deposit (new): same fields as Security money, the message says "Purpose : Broiler Sale.", and the farmer's security money is not changed
+- Money tab: totals are in the filter chips (৳7.39L collect · −৳2.44L advance); advance amounts show with a minus sign
+- "Can ask" is now "Eligible: N DOC", worked out with each officer's DOC rate (default ৳50, tap "DOC rate" on the Money tab to change it)
+- Tapping an active Date range chip clears it
+
 ## [v1.0.68] - 2026-12-27
 
 ### Added

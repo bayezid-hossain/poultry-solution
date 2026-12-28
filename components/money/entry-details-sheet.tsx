@@ -68,15 +68,18 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
     const active = e.status === "active";
     const amount = row.amount;
     const entryDate = new Date(e.entryDate);
-    const bankLine = messageBankLine(e.bankCode, e.fromBankCode, e.bankNote);
+    const purposeLabel = isSale ? "Broiler sale" : e.purpose === "deposit" ? "Deposit" : "Security money";
+    // Broiler sales made now carry no bank, and have no message to send.
+    const bankLine = e.bankCode ? messageBankLine(e.bankCode, e.fromBankCode, e.bankNote) : null;
     const history = [...logs].sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime());
 
-    const message = entryMessage({
+    const message = isSale || !e.bankCode ? null : entryMessage({
         date: entryDate, farmerCode: farmer.code, accountName: farmer.name, amount,
         bankCharge: e.bankCharge, bankCode: e.bankCode, fromBankCode: e.fromBankCode, bankNote: e.bankNote,
         branchName: e.branchName, purpose: e.purpose,
     });
     const copy = async () => {
+        if (!message) return;
         await Clipboard.setStringAsync(message);
         toast.success("Copied");
     };
@@ -93,9 +96,11 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                 <View className="flex-row items-center justify-between px-5 pt-5 pb-3">
                     <Text className="text-lg font-bold text-foreground">Entry</Text>
                     <View className="flex-row items-center gap-5">
-                        <Pressable onPress={copy} hitSlop={10} accessibilityLabel="Copy message">
-                            <Copy size={20} color="#16a34a" />
-                        </Pressable>
+                        {!!message && (
+                            <Pressable onPress={copy} hitSlop={10} accessibilityLabel="Copy message">
+                                <Copy size={20} color="#16a34a" />
+                            </Pressable>
+                        )}
                         <Pressable onPress={onClose} hitSlop={10}>
                             <X size={22} color="#94a3b8" />
                         </Pressable>
@@ -115,7 +120,7 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                     {/* Hero */}
                     <View className={`items-center px-4 py-5 mb-3 rounded-3xl border border-border bg-card ${active ? "" : "opacity-60"}`}>
                         <Text className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-                            {isSale ? "Broiler sale" : "Security money"}{e.bankNote ? ` · ${e.bankNote}` : ""}
+                            {purposeLabel}{e.bankNote ? ` · ${e.bankNote}` : ""}
                         </Text>
                         <Text
                             className={`text-4xl font-extrabold mt-1.5 ${isSale ? "text-destructive" : "text-primary"} ${active ? "" : "line-through"}`}
@@ -123,7 +128,7 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                             {isSale ? "+" : "−"}{takaBD(amount)}
                         </Text>
                         <Text className="text-xs text-muted-foreground text-center mt-1.5">
-                            {format(entryDate, "dd MMM yyyy")} · {bankLine} · {farmer.name}{farmer.code ? ` #${farmer.code}` : ""}
+                            {format(entryDate, "dd MMM yyyy")} · {bankLine ? `${bankLine} · ` : ""}{farmer.name}{farmer.code ? ` #${farmer.code}` : ""}
                         </Text>
                     </View>
 
@@ -151,7 +156,7 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                             <Text className="text-sm font-bold text-foreground mb-1">Revert this entry?</Text>
                             <Text className="text-xs text-muted-foreground mb-3">
                                 It stays in the list greyed out, leaves the balance and the Excel
-                                {isSale ? ", and its sales become free again." : ", and the security money goes back down."}
+                                {isSale ? ", and its sales become free again." : e.purpose === "deposit" ? "." : ", and the security money goes back down."}
                             </Text>
                             <TextInput
                                 autoFocus
@@ -187,8 +192,8 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                     {/* Details */}
                     <View className="mb-4">
                         <DetailLine label="Date" value={format(entryDate, "dd MMM yyyy")} />
-                        <DetailLine label="Bank" value={bankLine} />
-                        <DetailLine label="Statement" value={statementDescription(e.bankCode, e.fromBankCode)} />
+                        {!!bankLine && <DetailLine label="Bank" value={bankLine} />}
+                        {!!e.bankCode && <DetailLine label="Statement" value={statementDescription(e.bankCode, e.fromBankCode)} />}
                         {!!e.branchName && <DetailLine label="Branch" value={e.branchName} />}
                         {e.bankCharge != null && e.bankCharge > 0 && <DetailLine label="Bank charge" value={`৳${taka(e.bankCharge)}`} />}
                         {isSale && !!e.orderNo && <DetailLine label="Order no" value={e.orderNo} />}
@@ -215,11 +220,15 @@ export function EntryDetailsSheet({ open, row, logs, farmer, canEdit, onEdit, on
                         </View>
                     )}
 
-                    <Text className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5 ml-0.5">Message</Text>
-                    <Pressable onPress={copy} className="p-4 mb-4 rounded-2xl border border-border bg-muted/40 active:opacity-80">
-                        <Text style={{ fontFamily: monoFont }} className="text-xs leading-5 text-foreground">{message}</Text>
-                        <Text className="text-[11px] text-primary font-semibold mt-2">Tap to copy</Text>
-                    </Pressable>
+                    {!!message && (
+                        <>
+                            <Text className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5 ml-0.5">Message</Text>
+                            <Pressable onPress={copy} className="p-4 mb-4 rounded-2xl border border-border bg-muted/40 active:opacity-80">
+                                <Text style={{ fontFamily: monoFont }} className="text-xs leading-5 text-foreground">{message}</Text>
+                                <Text className="text-[11px] text-primary font-semibold mt-2">Tap to copy</Text>
+                            </Pressable>
+                        </>
+                    )}
 
                     <Text className="text-sm font-bold text-foreground mb-1">History</Text>
                     {history.length === 0 ? (
