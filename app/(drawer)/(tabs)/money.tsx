@@ -1,8 +1,9 @@
 import { OfficerSelector } from "@/components/dashboard/officer-selector";
 import { DateField } from "@/components/farmer-visits/date-field";
+import { DocRateSheet } from "@/components/money/doc-rate-sheet";
 import { FarmerCodeSheet } from "@/components/money/farmer-code-sheet";
 import { MoneyFarmerCard, type MoneyListItem } from "@/components/money/money-farmer-card";
-import { MoneyTiles, type MoneyFilter } from "@/components/money/money-tiles";
+import { MoneyFilterChips, type MoneyFilter } from "@/components/money/money-filter-chips";
 import { ProBlocker } from "@/components/pro-blocker";
 import { ScreenHeader } from "@/components/screen-header";
 import { Icon } from "@/components/ui/icon";
@@ -14,30 +15,12 @@ import { useMoneyApi } from "@/lib/use-money-api";
 import { keepPreviousData } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { router, useLocalSearchParams } from "expo-router";
-import { CalendarDays, Search, Wallet, X } from "lucide-react-native";
+import { Search, Wallet, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
 
-const FILTERS: { key: MoneyFilter; label: string }[] = [
-    { key: "all", label: "All" },
-    { key: "collect", label: "To collect" },
-    { key: "advance", label: "Advance" },
-];
-
 const asFilter = (v: unknown): MoneyFilter | null =>
     v === "all" || v === "collect" || v === "advance" ? v : null;
-
-function Chip({ label, on, onPress, icon }: { label: string; on: boolean; onPress: () => void; icon?: typeof CalendarDays }) {
-    return (
-        <Pressable
-            onPress={onPress}
-            className={`flex-row items-center gap-1 rounded-full border px-3 py-1.5 active:opacity-80 ${on ? "bg-primary/15 border-primary/35" : "bg-muted/50 border-border/50"}`}
-        >
-            {icon ? <Icon as={icon} size={12} className={on ? "text-primary" : "text-muted-foreground"} /> : null}
-            <Text className={`text-[11px] font-semibold ${on ? "text-primary" : "text-muted-foreground"}`}>{label}</Text>
-        </Pressable>
-    );
-}
 
 export default function MoneyScreen() {
     const { orgId, isManagement, canEdit, api, isPro } = useMoneyApi();
@@ -50,6 +33,7 @@ export default function MoneyScreen() {
     const [from, setFrom] = useState("");
     const [to, setTo] = useState("");
     const [rangeOpen, setRangeOpen] = useState(false);
+    const [rateOpen, setRateOpen] = useState(false);
     const [codeFor, setCodeFor] = useState<{ farmerId: string; code: string | null } | null>(null);
 
     // The tab stays mounted, so follow later links like ?filter=collect from the Dashboard alert.
@@ -110,12 +94,6 @@ export default function MoneyScreen() {
                     <View className="mb-3 gap-3">
                         {isManagement && <OfficerSelector orgId={orgId} />}
 
-                        <MoneyTiles
-                            toCollect={query.data?.toCollect ?? { total: 0, count: 0 }}
-                            advance={query.data?.advance ?? { total: 0, count: 0 }}
-                            onPress={(f) => setFilter((cur) => (cur === f ? "all" : f))}
-                        />
-
                         <View className="relative justify-center">
                             <View className="absolute left-3.5 z-10">
                                 <Icon as={Search} size={16} className="text-muted-foreground opacity-60" />
@@ -133,12 +111,18 @@ export default function MoneyScreen() {
                             )}
                         </View>
 
-                        <View className="flex-row flex-wrap gap-1.5">
-                            {FILTERS.map((f) => (
-                                <Chip key={f.key} label={f.label} on={filter === f.key} onPress={() => setFilter(f.key)} />
-                            ))}
-                            <Chip label={rangeLabel} icon={CalendarDays} on={hasRange || rangeOpen} onPress={() => setRangeOpen((o) => !o)} />
-                        </View>
+                        <MoneyFilterChips
+                            filter={filter}
+                            onFilter={setFilter}
+                            allCount={filter === "all" && !debouncedSearch.trim() && !hasRange && query.data && !query.isPlaceholderData ? items.length : null}
+                            toCollect={query.data?.toCollect ?? { total: 0, count: 0 }}
+                            advance={query.data?.advance ?? { total: 0, count: 0 }}
+                            rangeLabel={rangeLabel}
+                            rangeOn={hasRange || rangeOpen}
+                            onRange={() => setRangeOpen((o) => !o)}
+                            docRate={query.data?.canAskPrice ?? null}
+                            onDocRate={isManagement ? undefined : () => setRateOpen(true)}
+                        />
 
                         {rangeOpen && (
                             <View className="gap-2">
@@ -185,6 +169,7 @@ export default function MoneyScreen() {
                 }
             />
 
+            <DocRateSheet open={rateOpen} rate={query.data?.canAskPrice ?? 50} onClose={() => setRateOpen(false)} />
             {codeFor && (
                 <FarmerCodeSheet
                     open={!!codeFor}
