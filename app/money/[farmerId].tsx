@@ -19,6 +19,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { ArrowLeft, Pencil } from "lucide-react-native";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { toast } from "sonner-native";
 
 /** "−৳1,000" for negatives, "৳1,000" otherwise. */
 const signedTaka = (n: number) => `${n < 0 ? "−" : ""}${takaBD(n)}`;
@@ -30,9 +31,10 @@ function StatementRow({ row, onPress }: { row: FarmerRow; onPress: () => void })
     const sale = e.purpose === "broiler_sale";
     const reverted = e.status === "reverted";
     const kg = e.sales.reduce((s: number, x: { kg: number }) => s + x.kg, 0);
+    const bank = e.bankCode ? ` · ${statementDescription(e.bankCode, e.fromBankCode)}` : "";
     const title = sale
-        ? `Broiler sale · ${e.sales.length} ${e.sales.length === 1 ? "sale" : "sales"} · ${kgText(kg)} kg · ${statementDescription(e.bankCode, e.fromBankCode)}`
-        :`Security money · ${statementDescription(e.bankCode, e.fromBankCode)}`;
+        ? `Broiler sale · ${e.sales.length} ${e.sales.length === 1 ? "sale" : "sales"} · ${kgText(kg)} kg${bank}`
+        : `${e.purpose === "deposit" ? "Deposit" : "Security money"}${bank}`;
     return (
         <Pressable onPress={onPress} className={`flex-row items-center gap-3 py-3 border-b border-border/60 active:opacity-70 ${reverted ? "opacity-50" : ""}`}>
             <View className={`w-9 h-9 rounded-xl items-center justify-center ${sale ? "bg-destructive/10" : "bg-primary/10"}`}>
@@ -140,17 +142,20 @@ export default function MoneyFarmerScreen() {
     const caption =
         balance < 0
             ? canAsk != null && docPrice != null
-                ? `In advance: can still ask for ${canAsk.toLocaleString("en-IN")} DOC at ৳${docPrice.toLocaleString("en-IN")}`
+                ? `Eligible for ${canAsk.toLocaleString("en-IN")} DOC at ৳${docPrice.toLocaleString("en-IN")} each`
                 : "In advance"
             : balance > 0
                 ? "To collect"
                 : "Settled";
 
-    const onSaved = async (message: string) => {
+    // `message` is null for a broiler sale: nothing to send, so just confirm it.
+    const onSaved = async (message: string | null) => {
+        const wasEdit = !!editing;
         setFormOpen(false);
         setEditing(null);
         const r = await refetch();
-        setMsg({ message, balanceText: signedTaka(r.data?.balance ?? balance) });
+        if (message) setMsg({ message, balanceText: signedTaka(r.data?.balance ?? balance) });
+        else toast.success(wasEdit ? "Sale updated" : "Sale added");
     };
 
     return (
