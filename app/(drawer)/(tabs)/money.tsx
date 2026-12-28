@@ -119,7 +119,11 @@ export default function MoneyScreen() {
                             advance={query.data?.advance ?? { total: 0, count: 0 }}
                             rangeLabel={rangeLabel}
                             rangeOn={hasRange || rangeOpen}
-                            onRange={() => setRangeOpen((o) => !o)}
+                            onRange={() => {
+                                // Tapping an active range clears it (unselect); otherwise open/close the pickers.
+                                if (hasRange) { setFrom(""); setTo(""); setRangeOpen(false); }
+                                else setRangeOpen((o) => !o);
+                            }}
                             docRate={query.data?.canAskPrice ?? null}
                             onDocRate={isManagement ? undefined : () => setRateOpen(true)}
                         />
