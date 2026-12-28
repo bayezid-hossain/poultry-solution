@@ -65,11 +65,11 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
 ## 4. Can ask price
 
 - Stored in the database: new column `member.can_ask_price` (numeric, default 50). It belongs to the officer who owns the farmer.
-- Officers: a chip `Can ask @ ৳50` on the Money tab, next to Date range. Tapping it opens a small sheet with a numeric input (must be > 0), Save, and "Reset to 50".
+- Officers: a chip `DOC rate ৳50` on the Money tab, next to Date range. Tapping it opens a small sheet with a numeric input (must be > 0), Save, and "Reset to 50".
 - New procedure `officer.money.setCanAskPrice({ orgId, price })` updates the caller's own member row. Afterwards the list and farmer queries are invalidated.
 - Managers see each farmer's Can ask computed with that farmer's officer's price. The chip is read-only for managers and is shown only when one officer is filtered.
 - `money.list` returns the caller's (or the filtered officer's) price so the chip can show it.
-- The farmer page line is unchanged in format: "In advance: can still ask for N DOC at ৳P", with P = officer's price.
+- **Wording:** farmer cards show `Eligible: 1,153 DOC` (was "Can ask 1,153"). The farmer page shows "Eligible for 1,153 DOC at ৳50 each." Price = the officer's DOC rate. Internal names (`canAsk`, `can_ask_price`) stay as they are.
 
 ## 5. Not changing
 
