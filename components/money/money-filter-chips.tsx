@@ -39,7 +39,7 @@ export function MoneyFilterChips(p: MoneyFilterChipsProps) {
             </Pressable>
             <Pressable onPress={() => p.onFilter(p.filter === "advance" ? "all" : "advance")}
                 className={`${base} ${tone("advance", "bg-primary/10 border-primary/50", "bg-card border-primary/25")}`}>
-                <Text className="text-[11px] font-extrabold text-primary">{takaShort(p.advance.total)}</Text>
+                <Text className="text-[11px] font-extrabold text-primary">{p.advance.total !== 0 ? "−" : ""}{takaShort(p.advance.total)}</Text>
                 <Text className="text-[11px] font-semibold text-muted-foreground">advance · {p.advance.count}</Text>
             </Pressable>
             <Pressable onPress={p.onRange} className={`${base} ${p.rangeOn ? "bg-primary/15 border-primary/35" : "bg-muted/50 border-border/50"}`}>

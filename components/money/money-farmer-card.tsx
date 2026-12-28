@@ -64,7 +64,7 @@ export function MoneyFarmerCard({ item, canEdit, onOpen, onEditCode, onNewEntry 
                     ) : (
                         <>
                             <Text className={`text-[15px] font-extrabold ${balance > 0 ? "text-destructive" : "text-primary"}`}>
-                                {takaBD(balance)}
+                                {balance < 0 ? "−" : ""}{takaBD(balance)}
                             </Text>
                             <Text className="text-[10px] text-muted-foreground">{balance > 0 ? "to collect" : "in advance"}</Text>
                         </>
