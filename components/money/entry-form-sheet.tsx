@@ -372,7 +372,7 @@ export function EntryFormSheet({ open, farmer, editing, onSaved, onClose }: Entr
                             <ActivityIndicator color="#fff" />
                         ) : (
                             <Text className="text-base font-extrabold text-white">
-                                {isSale ? `Add sale · +${takaBD(amount)}` : `Save · −${takaBD(amount)}`}
+                                {isSale ? `${editEntry ? "Save" : "Add sale"} · +${takaBD(amount)}` : `Save · −${takaBD(amount)}`}
                             </Text>
                         )}
                     </Pressable>
