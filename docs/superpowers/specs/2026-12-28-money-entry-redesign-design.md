@@ -32,7 +32,7 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
 
 ## 2. Backend (feed-reminder-up)
 
-- **`Purpose` type:** `"broiler_sale" | "security_money" | "deposit"`. It lives in `modules/money/lib/ledger.ts` and in the type on the `db/schema.ts` column. The column is text, so the type change needs no DDL.
+- **`Purpose` type:** `"broiler_sale" | "security_money" | "deposit"`. It lives in `modules/money/lib/ledger.ts` and in the type on the `db/schema.ts` column. The column is text, but it has a CHECK constraint, which the DDL below widens.
 - **`signedAmount` / `entryAmount`:** `deposit` behaves like `security_money`, using the typed amount with a − sign.
 - **`buildStatement`:** a `deposit` entry is a Receipt with the same fields as a security receipt (description stays empty). No code change is needed beyond the type, because every non-sale entry already becomes a Receipt.
 - **`entryInput`** (`modules/money/server/schemas.ts`):
@@ -46,6 +46,7 @@ The tabs sit where the purpose buttons are. When editing an entry, its tab is lo
   - Revert and history: a deposit is treated like security money, minus the security-deposit update.
 - **DDL:**
   - `ALTER TABLE money_entries ALTER COLUMN bank_code DROP NOT NULL;`, plus `bankCode` without `.notNull()` in `db/schema.ts`. The column is required today; a broiler sale entry no longer has a bank, so it must be allowed to be empty.
+  - The `purpose` column has a CHECK constraint (`money_entries_purpose_check`) allowing only the two current purposes: drop it and re-add it with `'deposit'` included.
   - `ALTER TABLE member ADD COLUMN can_ask_price numeric NOT NULL DEFAULT 50;` (see section 4).
   - Both statements go in one script in `scripts/` with the usual `ep-dark-shape` / `ALLOW_PROD` guard. In prod it runs only at release time, after a backup.
 - **Can ask:** the server keeps computing `canAsk`, but with the officer's `member.can_ask_price` instead of the price policy (`docPriceCache` / `docPriceFor` are replaced by a lookup of that column). The farmer output returns the price used, as today's `docPrice`.
