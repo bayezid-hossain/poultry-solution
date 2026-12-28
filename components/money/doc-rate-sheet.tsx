@@ -10,7 +10,7 @@ export function DocRateSheet({ open, rate, onClose }: { open: boolean; rate: num
     const [text, setText] = useState(String(rate));
     useEffect(() => { if (open) setText(String(rate)); }, [open, rate]);
     const value = Number(text.replace(/[,\s]/g, ""));
-    const valid = Number.isFinite(value) && value > 0;
+    const valid = Number.isFinite(value) && value > 0 && value <= 100000;
     // Officer-only: managers see the rate but cannot change it, so there is no management procedure.
     const save = trpc.officer.money.setCanAskPrice.useMutation({
         onSuccess: async () => {

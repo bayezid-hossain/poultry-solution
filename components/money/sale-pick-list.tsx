@@ -40,11 +40,24 @@ export function SalePickList({ farmerId, entryId, selected, onChange }: SalePick
         // A new entry drops a pick that is no longer offered (taken elsewhere, or older sales hidden),
         // so the Save button never counts a sale that isn't on screen.
         if (picked.length > 0 || !entryId) onChange(picked);
+        // Editing: a hidden pick falls back to the entry's own sales, so Save never counts a sale off screen.
+        else onChange(sales.filter((s) => s.inThisEntry));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [query.data]);
 
     if (query.isLoading) {
         return <View className="py-8 items-center"><ActivityIndicator /></View>;
+    }
+
+    if (query.error) {
+        return (
+            <View className="py-6 items-center gap-2">
+                <Text className="text-center text-sm text-destructive">{query.error.message}</Text>
+                <Pressable onPress={() => query.refetch()} hitSlop={8} className="px-4 py-2 rounded-lg bg-muted active:opacity-70">
+                    <Text className="text-xs font-semibold text-foreground">Retry</Text>
+                </Pressable>
+            </View>
+        );
     }
 
     return (
